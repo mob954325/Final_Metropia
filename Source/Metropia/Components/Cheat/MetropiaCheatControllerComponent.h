@@ -1,0 +1,46 @@
+/**
+ * @brief   PlayerController에 붙여 디버그 치트(Plastic Cheats)를 관리하는 컴포넌트.
+ * @details 치트가 참조할 데이터는 EditDefaultsOnly 프로퍼티로 에디터에서 지정한다.
+ *          치트 추가: dbg 멤버 + 등록 함수를 추가하고 RegisterCheats()에서 호출.
+ *          치트 제거: 이 컴포넌트와 PlayerController의 CheatControllerComponent 멤버를 삭제.
+ * @authors 강성근
+ */
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "PlasticCheats/Public/PlasticCheats.h"
+#include "MetropiaCheatControllerComponent.generated.h"
+
+class UDataTable;
+
+UCLASS(ClassGroup=(Cheat), meta=(BlueprintSpawnableComponent))
+class METROPIA_API UMetropiaCheatControllerComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UMetropiaCheatControllerComponent();
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+	void RegisterCheats();
+	void UnregisterCheats();
+
+	// --- 치트: 아이템 지급 (ItemId로 1개) ---
+	void GiveItemById(FName ItemId);
+
+	// 치트가 ItemId를 조회할 카탈로그 데이터테이블 (DT_ItemCatalog). BP 컴포넌트 디테일에서 지정.
+	UPROPERTY(EditDefaultsOnly, Category="Cheat")
+	TObjectPtr<UDataTable> ItemCatalogDataTable;
+
+	dbg::var<FString> GiveItemIdVar;
+	// dbg::sig 는 이동 대입(operator=)이 private 라 지연 대입이 불가.
+	// 이동 생성만 public 이므로 TOptional::Emplace 로 BeginPlay 때 지연 구성한다.
+	TOptional<dbg::sig<void>> GiveItemSignal;
+	dbg::connection           GiveItemConn;
+};

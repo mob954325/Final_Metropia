@@ -1,0 +1,403 @@
+/**
+ * @class : 원거리 투사체인 AMetropiaProjectile 클래스. Base Class는 Actor
+ * @authors : 이창진
+ */
+
+/*
+* [260714] 사격 시점 치명타 존(구) 저장 필드와 판정 함수, 탄착 피격 이펙트 GameplayCue 실행 추가
+* [260715] 치명타 판정을 데미지 적용 앞으로 이동하고 CriticalDamageMultiplier로 데미지 배율 적용
+* [260715] 데미지 계산식(BaseDamage x CriticalDamageMultiplier)을 GE_Damage의 ExecutionCalculation으로 이전
+* @date 2026-07-15
+*/
+
+#include "MetropiaProjectile.h"
+
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
+#include "MetropiaItemActor.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "Metropia/CollisionChannels.h"
+#include "Components/SphereComponent.h"
+#include "GameFramework/ProjectileMovementComponent.h"
+#include "Metropia/GameInstance/MetropiaNiagaraFunctionLibrary.h"
+#include "Metropia/Tags/FMetropiaGameplayTags.h"
+
+AMetropiaProjectile::AMetropiaProjectile()
+{
+	// 발사 가속과 벽 지점 도달 확인에 틱이 필요하다. ( KAN-658 )
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
+	bReplicates = true;
+
+	SphereComponent = CreateDefaultSubobject<USphereComponent>("USphereComponent");
+	SetRootComponent(SphereComponent);
+	SphereComponent->SetCollisionObjectType(ECC_Projectile);
+	SphereComponent->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	SphereComponent->SetGenerateOverlapEvents(true);
+	
+	SphereComponent->SetCollisionResponseToAllChannels(ECR_Ignore);
+	SphereComponent->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Overlap);
+	SphereComponent->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Overlap);
+	SphereComponent->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+
+
+	ProjectileMovementComponent = CreateDefaultSubobject<UProjectileMovementComponent>("ProjectileMovementComponent");
+	ProjectileMovementComponent->InitialSpeed = 3000.f;
+	ProjectileMovementComponent->MaxSpeed = 3000.f;
+	ProjectileMovementComponent->ProjectileGravityScale = 0.f;
+}
+
+/**
+ * @brief 나이아가라를 스폰하는 함수
+ * @author 이성호
+ * @param Location 스폰 할 위치
+ * @param Rotation 스폰 할 때 회전 값
+ */
+void AMetropiaProjectile::SpawnEffect(const FVector& Location, const FRotator& Rotation) const
+{
+	if (hitNiagaraTag.IsValid())
+	{
+		UMetropiaNiagaraFunctionLibrary::SpawnNiagaraAtLocation(this, hitNiagaraTag, Location, Rotation);	
+	}
+	
+}
+
+void AMetropiaProjectile::BeginPlay()
+{
+	Super::BeginPlay();
+	SetLifeSpan(LifeSpan);
+	SetReplicateMovement(true);
+	SphereComponent->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnSphereOverlap);
+
+	LaunchLocation = GetActorLocation();
+	CacheBlockingHit();
+
+	BeginLaunchAcceleration();
+}
+
+/**
+ * @brief 발사 시점에 한 번만 앞을 훑어 막히는 지점을 기억한다.
+ * @details 탄은 한 프레임에 몇 미터를 건너뛰므로, 현재 위치만 보는 겹침 판정으로는 그 사이의
+ *			벽을 통째로 지나칠 수 있다. 발사 방향은 발사 후 바뀌지 않으니 한 번만 훑어두면 된다.
+ *
+ *			ECC_Projectile 채널을 쓴다. 이 프로젝트에서 벽(BlockObjects 프로파일)은 이 채널을
+ *			Block하고 폰은 Overlap하므로, 단일 라인 트레이스에는 벽만 잡힌다.
+ *			덕분에 적 명중 판정은 손대지 않고 벽만 막을 수 있다.
+ * @note TAG : 투사체 벽 관통 방지 지점 ( 260911 : KAN-658 )
+ */
+void AMetropiaProjectile::CacheBlockingHit()
+{
+	bHasBlockingHit = false;
+
+	const UWorld* World = GetWorld();
+	if (!bStopAtBlockingGeometry || !IsValid(World))
+	{
+		return;
+	}
+
+	const FVector MuzzleLocation = GetActorLocation();
+	const FVector ShotDirection = GetActorForwardVector();
+
+	// 시작점을 총구가 아니라 쏜 사람 몸에서 잡는다.
+	//
+	// 캐릭터가 벽에 붙어 조준하면 총만 벽 바깥으로 삐져나온다. 그 상태로 쏘면 탄이 처음부터
+	// 벽 '바깥'에서 태어나므로, 총구에서 앞만 보는 트레이스로는 벽을 볼 수가 없다.
+	// 몸에서 출발하면 몸과 총구 사이에 낀 벽도 같은 트레이스 한 번에 걸린다.
+	const AActor* OwnerActor = GetOwner();
+	const FVector TraceStart = IsValid(OwnerActor) ? OwnerActor->GetActorLocation() : MuzzleLocation;
+	const FVector TraceEnd = MuzzleLocation + ShotDirection * FMath::Max(100.f, BlockingTraceRange);
+
+	// 총구는 쏜 사람의 몸과 손에 든 총 안에 있다. 그쪽은 빼고 본다.
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(MetropiaProjectileBlocking), false, this);
+	if (IsValid(OwnerActor))
+	{
+		QueryParams.AddIgnoredActor(OwnerActor);
+
+		TArray<AActor*> AttachedActors;
+		const_cast<AActor*>(OwnerActor)->GetAttachedActors(AttachedActors, true, true);
+		QueryParams.AddIgnoredActors(AttachedActors);
+	}
+
+	FHitResult Hit;
+	if (!World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Projectile, QueryParams))
+	{
+		// 앞이 비어 있으면 막을 것이 없다. 기존 수명(LifeSpan)대로 날아간다.
+		return;
+	}
+
+	bHasBlockingHit = true;
+	BlockingLocation = Hit.ImpactPoint;
+	BlockingNormal = Hit.ImpactNormal.IsNearlyZero() ? -GetActorForwardVector() : FVector(Hit.ImpactNormal);
+	BlockingActor = Hit.GetActor();
+	// 벽이 총구보다 뒤에 있으면(= 총구가 이미 벽 바깥으로 나가 있으면) 진행 거리 0으로 둔다.
+	// 그러면 첫 틱에 바로 막혀서, 벽 바깥에 탄이 그려지는 일이 없다.
+	const float DistanceAlongShot = FVector::DotProduct(BlockingLocation - MuzzleLocation, ShotDirection);
+	BlockingDistanceSquared = DistanceAlongShot <= 0.f ? 0.f : FMath::Square(DistanceAlongShot);
+
+	// 어디서 막힐 예정인지 남긴다. "탄이 왜 저기서 멈추느냐"를 로그만으로 가릴 수 있어야 한다.
+	UE_LOG(
+		LogGameplayTags,
+		Log,
+		TEXT("[Projectile][Block] %s 에서 막힘. 거리 %.0fcm, 지점 %s"),
+		*GetNameSafe(BlockingActor.Get()),
+		FMath::Sqrt(BlockingDistanceSquared),
+		*BlockingLocation.ToCompactString());
+}
+
+bool AMetropiaProjectile::HasReachedBlockingPoint() const
+{
+	return bHasBlockingHit
+		&& FVector::DistSquared(LaunchLocation, GetActorLocation()) >= BlockingDistanceSquared;
+}
+
+/**
+ * @brief 발사 직후 가속 구간을 시작한다.
+ * @details 순항 속도는 어빌리티가 전역 배율까지 곱해 넣어준 값이라, 여기서 현재 속도를 읽어
+ *          그대로 목표로 삼는다. 그래야 기획이 잡은 탄속을 건드리지 않는다.
+ *          시작 속도만 낮춰 첫 몇 프레임이 총구 근처에 찍히게 만든다. ( 260911 )
+ */
+void AMetropiaProjectile::BeginLaunchAcceleration()
+{
+	if (!IsValid(ProjectileMovementComponent))
+	{
+		return;
+	}
+
+	CruiseSpeed = ProjectileMovementComponent->Velocity.Size();
+	if (CruiseSpeed <= KINDA_SMALL_NUMBER)
+	{
+		// 속도가 아직 없으면(설정 누락 등) 가속할 것도 없다.
+		return;
+	}
+
+	const float StartSpeed = CalculateLaunchSpeed(
+		CruiseSpeed, LaunchSpeedFraction, LaunchAccelerationDuration, LaunchAccelerationExponent, 0.f);
+	if (!bUseLaunchAcceleration || FMath::IsNearlyEqual(StartSpeed, CruiseSpeed))
+	{
+		return;
+	}
+
+	LaunchElapsedSeconds = 0.f;
+	bLaunchAccelerating = true;
+
+	ProjectileMovementComponent->Velocity =
+		ProjectileMovementComponent->Velocity.GetSafeNormal() * StartSpeed;
+	SetActorTickEnabled(true);
+}
+
+/**
+ * @brief 가속 구간 동안 매 틱 속도를 끌어올린다. 끝나면 틱을 끈다.
+ * @details 방향은 건드리지 않고 크기만 바꾼다. 명중 판정과 치명타 존은 위치 기반이라
+ *          속도 곡선이 바뀌어도 결과가 달라지지 않는다.
+ */
+void AMetropiaProjectile::UpdateLaunchAcceleration(float DeltaTime)
+{
+	if (!bLaunchAccelerating || !IsValid(ProjectileMovementComponent))
+	{
+		return;
+	}
+
+	LaunchElapsedSeconds += DeltaTime;
+
+	const float Speed = CalculateLaunchSpeed(
+		CruiseSpeed, LaunchSpeedFraction, LaunchAccelerationDuration,
+		LaunchAccelerationExponent, LaunchElapsedSeconds);
+
+	const FVector Direction = ProjectileMovementComponent->Velocity.GetSafeNormal();
+	if (Direction.IsNearlyZero())
+	{
+		bLaunchAccelerating = false;
+		return;
+	}
+
+	ProjectileMovementComponent->Velocity = Direction * Speed;
+
+	if (LaunchElapsedSeconds >= LaunchAccelerationDuration)
+	{
+		// 순항에 도달했다. 속도 계산은 끝났지만 틱은 계속 돈다 - 벽 지점 확인이 남아 있다.
+		bLaunchAccelerating = false;
+	}
+}
+
+/**
+ * @brief 발사 직후 가속 구간의 현재 속도.
+ * @details 순수 함수라 자동화 테스트로 곡선을 고정해 둘 수 있다. ( 260911 )
+ */
+float AMetropiaProjectile::CalculateLaunchSpeed(
+	float CruiseSpeedIn, float SpeedFraction, float Duration, float Exponent, float Elapsed)
+{
+	// 가속을 쓸 이유가 없는 설정이면 곧바로 순항 속도다.
+	if (Duration <= 0.f || SpeedFraction >= 1.f || Elapsed >= Duration)
+	{
+		return CruiseSpeedIn;
+	}
+
+	const float ClampedFraction = FMath::Clamp(SpeedFraction, 0.f, 1.f);
+	const float ClampedElapsed = FMath::Max(0.f, Elapsed);
+	const float SafeExponent = FMath::Max(0.01f, Exponent);
+
+	const float Alpha = FMath::Pow(ClampedElapsed / Duration, SafeExponent);
+	return CruiseSpeedIn * (ClampedFraction + (1.f - ClampedFraction) * Alpha);
+}
+
+void AMetropiaProjectile::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	UpdateLaunchAcceleration(DeltaTime);
+
+	// 속도를 갱신한 뒤에 확인해야 이번 프레임 이동까지 반영된다.
+	if (HasReachedBlockingPoint())
+	{
+		// 벽을 지나쳐 간 만큼 되돌려 탄착점을 벽 표면에 맞춘다.
+		SetActorLocation(BlockingLocation);
+		HandleProjectileHit(BlockingActor.Get(), BlockingLocation, BlockingNormal);
+	}
+}
+
+/**
+ * @brief : Projectile 충돌된 상대의 체력 깎는 로직
+ * @details :
+ * 		1. OtherActor의 ASC 찾기
+ * 		2. DamageEffectParams.SourceAbilitySystemComponent로 GE_Damage Spec 생성
+ * 		3. DamageEffectParams.DamageType 태그에 BaseDamage, Damage.CriticalMultiplier 태그에 치명타 배율(비치명타면 1.0) 주입
+ * 		4. TargetASC에 ApplyGameplayEffectSpecToTarget (실제 곱셈은 GE_Damage의 UMetropiaDamageExecCalculation이 계산)
+ * 		5. 대상 AttributeSet의 IncomingDamage 실행
+ * 		6. Health 감소
+ *
+ * 	@param OverlappedComponent 충돌이 발생한 투사체의 컴포넌트.
+ * 	@param OtherActor 충돌한 대상 Actor.
+ * 	@param OtherComp 충돌한 대상의 컴포넌트.
+ * 	@param OtherBodyIndex 충돌한 대상 컴포넌트의 Body 인덱스.
+ * 	@param bFromSweep Sweep 이동 중 발생한 충돌인지 여부.
+ * 	@param SweepResult 충돌 결과 정보.
+ */
+void AMetropiaProjectile::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
+{
+	if (!HasAuthority() || !IsValidOverlap(OtherActor))
+	{
+		return;
+	}
+	if (OtherActor->ActorHasTag("HitIgnore"))
+	{
+		return;
+	}
+
+	// 탄착점/노멀을 먼저 계산한다. 치명타 판정(데미지 배율)과 히트 이펙트 큐가 같은 값을 공유한다.
+	FVector EffectLocation = SweepResult.ImpactPoint;
+	FVector EffectNormal = SweepResult.ImpactNormal;
+
+	if (!bFromSweep || EffectLocation.IsNearlyZero() || EffectNormal.IsNearlyZero())
+	{
+		EffectLocation = GetActorLocation();
+		EffectNormal = -GetActorForwardVector();
+	}
+
+	HandleProjectileHit(OtherActor, EffectLocation, EffectNormal);
+}
+
+/**
+ * @brief 겹침과 벽 판정이 공유하는 충돌 처리.
+ * @details 탄착점과 노멀은 호출자가 정한다. 겹침은 겹침 결과에서, 벽 판정은 발사 시점에
+ *			기억해 둔 지점에서 가져온다. 어느 쪽이 먼저 걸리든 여기서 Destroy()가 불린다.
+ *			벽처럼 ASC가 없는 대상은 데미지만 건너뛰고 이펙트와 큐는 그대로 돈다.
+ *			( 260911 : KAN-658 - 벽 판정을 추가하면서 공용화 )
+ */
+void AMetropiaProjectile::HandleProjectileHit(AActor* HitActor, const FVector& ImpactPoint, const FVector& ImpactNormal)
+{
+	if (!DamageEffectParams.SourceAbilitySystemComponent || !DamageEffectParams.DamageGameplayEffectClass)
+	{
+		Destroy();
+		return;
+	}
+
+	AActor* OtherActor = HitActor;
+	const FVector EffectLocation = ImpactPoint;
+	const FVector EffectNormal = ImpactNormal;
+
+	// 탄착점이 사격 시점 치명타 존 안이면 치명타. 데미지 배율과 큐 선택에 모두 쓴다.
+	const bool bCriticalHit = IsInsideCritZone(CritZoneCenter, CritZoneRadius, EffectLocation);
+
+	// 벽은 ASC가 없다. 대상이 이미 사라졌을 수도 있으니 둘 다 견디게 둔다.
+	if (UAbilitySystemComponent* TargetAbilitySystemComponent = IsValid(OtherActor)
+		? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(OtherActor)
+		: nullptr)
+	{
+		FGameplayEffectContextHandle EffectContext = DamageEffectParams.SourceAbilitySystemComponent->MakeEffectContext();
+		EffectContext.AddSourceObject(this);
+
+		FGameplayEffectSpecHandle DamageSpecHandle = DamageEffectParams.SourceAbilitySystemComponent->MakeOutgoingSpec(
+			DamageEffectParams.DamageGameplayEffectClass,
+			DamageEffectParams.AbilityLevel,
+			EffectContext);
+
+		if (DamageSpecHandle.IsValid())
+		{
+			// 실제 곱셈(BaseDamage x CriticalMultiplier)은 GE_Damage의 ExecutionCalculation(UMetropiaDamageExecCalculation)이 계산한다.
+			// 여기서는 치명타 판정(위치 기반)만 하고, 배율 값을 SetByCaller로 전달만 한다.
+			const float AppliedCriticalMultiplier = bCriticalHit ? CriticalDamageMultiplier : 1.f;
+			UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(DamageSpecHandle, DamageEffectParams.DamageType, DamageEffectParams.BaseDamage);
+			UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(DamageSpecHandle, FMetropiaGameplayTags::Get().Damage_CriticalMultiplier, AppliedCriticalMultiplier);
+			DamageEffectParams.SourceAbilitySystemComponent->ApplyGameplayEffectSpecToTarget(
+				*DamageSpecHandle.Data.Get(),
+				TargetAbilitySystemComponent);
+		}
+	}
+
+	// 히트 이펙트 추가
+	const FRotator EffectRotation = FRotationMatrix::MakeFromZ(EffectNormal).Rotator();
+
+	SpawnEffect(EffectLocation, EffectRotation);
+
+	// 치명타면 치명타 큐, 아니면 일반 큐를 실행한다.
+	// 서버 ASC의 ExecuteGameplayCue는 내부 멀티캐스트라 각 클라이언트 로컬에서 이펙트 액터가 스폰된다.
+	const FMetropiaGameplayTags& GameplayTags = FMetropiaGameplayTags::Get();
+	const FGameplayTag HitCueTag = bCriticalHit
+		? GameplayTags.GameplayCue_HitEffect_CriticalImpact
+		: GameplayTags.GameplayCue_HitEffect_Impact;
+
+	if (HitCueTag.IsValid() && DamageEffectParams.SourceAbilitySystemComponent)
+	{
+		FGameplayCueParameters CueParameters;
+		CueParameters.Location = EffectLocation;
+		CueParameters.Normal = EffectNormal;
+		CueParameters.Instigator = GetInstigator();
+		CueParameters.SourceObject = this;
+		// 혈흔 등 피격 대상 기반 코스메틱 이펙트가 "누가 맞았는지" 알 수 있도록 대상 루트 컴포넌트를 함께 전달한다.
+		CueParameters.TargetAttachComponent = IsValid(OtherActor) ? OtherActor->GetRootComponent() : nullptr;
+		DamageEffectParams.SourceAbilitySystemComponent->ExecuteGameplayCue(HitCueTag, CueParameters);
+	}
+
+	Destroy();
+}
+
+/**
+ * @brief 치명타 위치인지 확인하는 함수
+ * @author 강성근
+ * @param Center 판정구의 중심벡터
+ * @param Radius 판정구의 반지름
+ * @param ImpactPoint 충돌위치
+ */
+bool AMetropiaProjectile::IsInsideCritZone(const FVector& Center, const float Radius, const FVector& ImpactPoint)
+{
+	if (Radius <= 0.f)
+	{
+		return false;
+	}
+
+	return FVector::DistSquared(Center, ImpactPoint) <= FMath::Square(Radius);
+}
+
+bool AMetropiaProjectile::IsValidOverlap(AActor* OtherActor) const
+{
+	if (!IsValid(OtherActor))
+	{
+		return false;
+	}
+
+	return OtherActor != GetOwner();
+}
+

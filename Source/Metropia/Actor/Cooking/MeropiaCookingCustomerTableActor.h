@@ -1,0 +1,125 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "GameplayTagContainer.h"
+#include "Metropia/Interface/MeropiaCookingItemReceiverInterface.h"
+#include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
+#include "MeropiaCookingCustomerTableActor.generated.h"
+
+class UArrowComponent;
+class AMetropiaCookingCustomerCharacter;
+class UWidgetComponent;
+class UCookingMoneyGainPopupWidget;
+class USplineComponent;
+
+/**
+ * @brief 요리 레벨의 손님 테이블. 던져서 도착한 완성 음식을 받아 서빙 처리한다.
+ * @author 이성호
+ * @details 완성 음식이면 수락하고, 서빙 딜레이 후 현재 손님의 주문과 비교한다.
+ *          일치하면 1점을 주고, 일치하지 않으면 아이템만 소비되고 점수는 오르지 않는다.
+ *          
+ *          [20260914]
+ *          손님은 CustomerWaitSplineComponent의 Point에 위치하게되며 해당 인덱스는 NextWaitSplinePointIndex로 수동으로 관리하고 있다.
+ *          손님이 테이블 이탈 시 DecreaseNextIndex를 호출하여 인덱스를 줄이고 스폰 시 IncreaseNextIndex를 호출하여 인덱스를 증가시킨다.
+ *          
+ *          DespawnAll 호출 시 ClearCustomer과 ClearWaitIndex로 선두에 있던 손님 정보와 인덱스를 초기화한다.
+ */
+UCLASS()
+class METROPIA_API AMeropiaCookingCustomerTableActor : public AActor, public IMetropiaWorldInteractableInterface, public IMeropiaCookingItemReceiverInterface
+{
+	GENERATED_BODY()
+
+public:
+	AMeropiaCookingCustomerTableActor();
+
+	// 순수 판정만 수행한다(태그 매칭). 테스트에서 직접 호출 가능하도록 public.
+	UFUNCTION(BlueprintCallable, Category="Cooking|CustomerTable")
+	bool TryAcceptFoodItem(AActor* ItemActor) const;
+
+	// 서빙 완료 처리: 아이템 제거 + 점수 반영. 실제로는 지연 타이머 콜백으로 호출된다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|CustomerTable")
+	void CompleteServing(AActor* ItemActor);
+	
+	bool IsEmpty() const;
+	
+	UFUNCTION()
+	void SetCustomer(AMetropiaCookingCustomerCharacter* NewCustomer);
+	
+	UFUNCTION()
+	void ClearCustomer();
+	
+	UFUNCTION(BlueprintPure, Category="Cooking|CustomerTable")
+	FTransform GetCustomerWaitTransform() const;
+
+	// 음식이 놓일 자리. 앵커가 없으면 액터 트랜스폼으로 폴백한다.
+	UFUNCTION(BlueprintPure, Category="Cooking|CustomerTable")
+	FTransform GetFoodPlacementTransform() const;
+
+	// 순수 계산부. AnchorTransform이 nullptr이면 앵커가 없는 경우다.
+	// 스케일은 항상 1로 고정한다 — TryPutDown이 이 값을 SetActorTransform으로 그대로
+	// 적용하므로, 테이블이나 앵커 기즈모의 스케일이 음식에 새는 것을 막아야 한다.
+	static FTransform ComputeFoodPlacementTransform(
+		const FTransform* AnchorTransform, const FTransform& ActorTransform);
+	
+	void OnCustomerReached();
+	void OnCustomerLeave();	
+	
+	FVector GetWorldWaitSplinePointLocation(int32 index) const;
+	int GetNextWaitSplinePointIndex() const;
+	void IncreaseNextIndex();
+	void DecreaseNextIndex();
+	void ClearWaitIndex();
+	bool IsWaitLineIsFull() const;
+	
+protected:
+	virtual void BeginPlay() override;
+	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+	virtual bool TryReceiveItem_Implementation(AActor* ItemActor) override;
+	FName GetServedFoodId(const AActor* ItemActor);
+	
+	void CreateCookingTimer(AActor* ItemActor);
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CustomerTable", meta=(Categories="GameItems"))
+	FGameplayTag FoodItemTag;
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CustomerTable")
+	float ServingDelaySeconds = 1.f;
+
+	// 음식이 테이블에 놓이는 순간의 반짝임. 비워두면 이펙트만 나오지 않는다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CustomerTable", meta=(Categories="Niagara"))
+	FGameplayTag ServePopNiagaraTag;
+
+	// 서빙 보상(+N)을 테이블 위 월드 공간에 띄운다.
+	// bRemoveFromParentOnFinish가 false인 파생 WBP를 지정해야 두 번째부터도 뜬다.
+	UPROPERTY(VisibleAnywhere, Category="Cooking|CustomerTable")
+	TObjectPtr<UWidgetComponent> RewardPopupWidget;
+
+	UPROPERTY(VisibleAnywhere, Category="Cooking|CustomerTable")
+	TObjectPtr<USceneComponent> SceneRoot;
+	
+	UPROPERTY()
+	TObjectPtr<AMetropiaCookingCustomerCharacter> CurrentCustomer;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CustomerTable")
+	TObjectPtr<UStaticMeshComponent> RootMesh;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CustomerTable")
+	TObjectPtr<UArrowComponent> CustomerWaitLocationComponent;
+
+	// 음식이 놓일 상판 위 지점. CustomerWaitLocationComponent와 같은 앵커 패턴이다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CustomerTable")
+	TObjectPtr<UArrowComponent> FoodPlacementLocationComponent;	
+	
+	UPROPERTY()
+	bool bIsCustomerReached = false;
+	
+private:	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner", meta=(AllowPrivateAccess=true))
+	TObjectPtr<USplineComponent> CustomerWaitSplineComponent; // 손님이 대기할 줄에 사용할 컴포넌트
+	
+	UPROPERTY()
+	FTimerHandle ServingTimerHandle;	// 서빙 시간 딜레이 타이머
+	
+	int32 NextWaitSplinePointIndex = 0; // 손님이 올 다음 스플라인 위치 인덱스
+};

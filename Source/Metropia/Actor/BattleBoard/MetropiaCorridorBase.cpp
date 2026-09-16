@@ -1,0 +1,101 @@
+#include "MetropiaCorridorBase.h"
+
+#include "Components/BoxComponent.h"
+#include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Metropia/Character/MetropiaCharacter.h"
+
+AMetropiaCorridorBase::AMetropiaCorridorBase()
+{
+	PrimaryActorTick.bCanEverTick = false;
+
+	rootScene = CreateDefaultSubobject<USceneComponent>(TEXT("rootScene"));
+	RootComponent = rootScene;
+
+	FrontCharacterTriggerVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("FrontCharacterTriggerVolume"));
+	FrontCharacterTriggerVolume->SetupAttachment(RootComponent);
+	BackCharacterTriggerVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("BackCharacterTriggerVolume"));
+	BackCharacterTriggerVolume->SetupAttachment(RootComponent);	
+	CheckInsideTriggerVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("CheckInsideTriggerVolume"));
+	CheckInsideTriggerVolume->SetupAttachment(RootComponent);
+	CheckInsideTriggerVolume->SetGenerateOverlapEvents(true);
+	CheckInsideTriggerVolume->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	CheckInsideTriggerVolume->SetCollisionResponseToAllChannels(ECR_Ignore);
+	CheckInsideTriggerVolume->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Overlap);
+	WalkableCollider = CreateDefaultSubobject<UBoxComponent>(TEXT("WalkableCollider"));
+	WalkableCollider->SetupAttachment(RootComponent);
+	
+}
+
+bool AMetropiaCorridorBase::HasOverlappingCharacter() const
+{
+	return !OverlappingActors.IsEmpty();
+}
+
+int32 AMetropiaCorridorBase::GetOverlappingCharacterCount() const
+{
+	return OverlappingActors.Num();
+}
+
+void AMetropiaCorridorBase::BeginPlay()
+{
+	Super::BeginPlay();
+
+	CheckInsideTriggerVolume->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnActorTriggerBeginOverlap);
+	CheckInsideTriggerVolume->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnActorTriggerEndOverlap);
+	
+	BaseMeshToAttach = Cast<UPrimitiveComponent>(WalkableCollider);
+}
+
+void AMetropiaCorridorBase::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+}
+
+void AMetropiaCorridorBase::OnActorTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
+	const FHitResult& SweepResult)
+{
+	AMetropiaCharacter* Character = Cast<AMetropiaCharacter>(OtherActor);
+	if (Character)
+	{
+		UCharacterMovementComponent* movment = Character->GetCharacterMovement();
+		if (!movment)
+		{
+			return;
+		}
+		
+		if (BaseMeshToAttach)
+		{
+			Character->SetBase(BaseMeshToAttach);			
+			movment->SetMovementMode(MOVE_Walking);
+		}
+	}
+	else
+	{
+		OtherActor->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
+	}
+
+	OverlappingActors.Add(OtherActor);
+	
+	// character일때는 movementBase를 사용해 붙인다
+	// static일 때는 attach한다.
+	
+	// Character->ApplyCameraProfile(CorridorCameraProfile); // 복도용 카메라로 변경
+}
+
+void AMetropiaCorridorBase::OnActorTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	AMetropiaCharacter* Character = Cast<AMetropiaCharacter>(OtherActor);
+	if (!Character)
+	{
+		return;
+	}
+
+	OverlappingActors.Remove(Character);
+
+	Character->RestoreDefaultCameraProfile(); // 카메라 프로파일 리셋
+}

@@ -1,0 +1,168 @@
+/*
+* [260702] 파생 클래스가 발사 직전 회전을 보정할 수 있는 훅(AdjustProjectileSpawnRotation) 추가
+* [260714] 사격 시점 치명타 존 저장(고정 반지름)과 디버그 구 표시 추가
+* [260715] 치명타 반지름/배율을 무기 CritZone Fragment에서 조회해 투사체에 주입 (디버그 표시만 어빌리티가 관리)
+* @date 2026-07-15
+*/
+
+/**
+ * @class : Ability에서 원거리 전투의 데미지를 관리하는 UMetropiaRangedAttack 클래스
+ * @authors : 이창진
+ */
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Abilities/GameplayAbilityTargetTypes.h"
+#include "Animation/AnimNotifies/AnimNotify.h"
+#include "GameplayTagContainer.h"
+#include "Items/Fragments/Inv_ItemFragment.h"
+#include "MetropiaDamageGameplayAbility.h"
+#include "MetropiaRangedAttack.generated.h"
+
+class AMetropiaProjectile;
+class UAnimInstance;
+class UAnimMontage;
+class UAbilityTask_PlayMontageAndWait;
+class UInv_InventoryComponent;
+
+UCLASS()
+class METROPIA_API UMetropiaRangedAttack : public UMetropiaDamageGameplayAbility
+{
+	GENERATED_BODY()
+
+public:
+	UMetropiaRangedAttack();
+
+	virtual bool CanActivateAbility(
+		const FGameplayAbilitySpecHandle Handle,
+		const FGameplayAbilityActorInfo* ActorInfo,
+		const FGameplayTagContainer* SourceTags = nullptr,
+		const FGameplayTagContainer* TargetTags = nullptr,
+		FGameplayTagContainer* OptionalRelevantTags = nullptr) const override;
+
+	virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData) override;
+	virtual void EndAbility(
+		const FGameplayAbilitySpecHandle Handle,
+		const FGameplayAbilityActorInfo* ActorInfo,
+		const FGameplayAbilityActivationInfo ActivationInfo,
+		bool bReplicateEndAbility,
+		bool bWasCancelled) override;
+
+	virtual void DecreaseAmmoCount();
+
+	// 현재 탄 분산 반각(도). 분산이 없는 무기(예: 일반 권총)는 기본 0을 반환한다.
+	// 크로스헤어 UI가 이 값으로 조준선 벌어짐을 표시하고, 분산 무기는 실제 발사 각도 계산에도 이 값을 쓴다.
+	UFUNCTION(BlueprintPure, Category="Ranged")
+	virtual float GetCurrentSpreadAngle() const { return 0.0f; }
+
+	// 액터의 ASC에 부여된 원거리 공격 어빌리티 인스턴스를 찾는다(분산 여부/구체 클래스와 무관). 없으면 nullptr.
+	static UMetropiaRangedAttack* FindOnActor(const AActor* Actor);
+
+	/**
+	 *	@brief : 시전자의 특정 소켓 위치에서, 목표 지점을 향해, 데미지 정보가 세팅된 투사체를 서버에서 생성한다.
+	 *	@details :
+	 *					1. 누가 쏘는지 확인
+	 *					2. 어디서 발사할지 결정
+	 *					3. 어느 방향으로 날아갈지 계산
+	 *					4. 프로젝트 액터를 생성
+	 *					5. 데미지 관련 설정 주입
+	 *					6. 생성 완료
+	 */
+	UFUNCTION(BlueprintCallable, Category="Projectile")
+	virtual void SpawnProjectile(const FVector& ProjectileTargetLocation, const FGameplayTag& SocketTag, bool bOverridePitch = false, float PitchOverride = 0.0f);
+
+	UFUNCTION(BlueprintCallable, Category="Projectile")
+	virtual void SpawnProjectileAtCachedTarget(bool bOverridePitch = false, float PitchOverride = 0.f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TSubclassOf<AMetropiaProjectile> ProjectileClass;
+
+	UPROPERTY(EditDefaultsOnly, Category="Ranged")
+	FGameplayTag AttackMontageTag;
+
+	UPROPERTY(EditDefaultsOnly, Category="Ranged")
+	FGameplayTag ProjectileSocketTag;
+
+	// 조준점을 지표면/캐릭터 기준에서 얼마나 위(가슴 높이)로 올릴지. 카메라 각도/체격에 맞춰 튜닝.
+	UPROPERTY(EditDefaultsOnly, Category="Ranged")
+	float AimHeightOffset = 100.f;
+
+	// 탄창이 빈 상태에서 사격 입력이 들어오면 공탄음 대신 자동으로 재장전을 걸지 여부. ( 260909 : KAN-612 )
+	// 재장전은 R키를 누른 것과 같은 입력 경로로 요청하므로 취소/차단 정책이 수동 재장전과 동일하다.
+	// 인벤토리에 채울 탄약이 없으면(CanReloadEquippedWeapon이 false) 기존 공탄 처리로 넘어간다.
+	// 베이스에 두었으므로 버스트/샷건/분산 파생 클래스도 그대로 물려받는다.
+	UPROPERTY(EditDefaultsOnly, Category="Ranged")
+	bool bAutoReloadOnEmptyMagazine = true;
+
+	UPROPERTY(EditDefaultsOnly)
+	int16 NumOfSpawnedProjectiles = 5;
+
+	// 장착 무기에 CritZone Fragment가 없을 때 쓰는 폴백 값(반지름/배율)
+	UPROPERTY(EditDefaultsOnly, Category="Ranged|CritZone")
+	FInv_WeaponCritZoneFragment DefaultCritZone;
+
+	// 사격 때마다 치명타 판정 구를 월드에 디버그 표시할지 여부
+	UPROPERTY(EditAnywhere, Category="Ranged|CritZone")
+	bool bDebugDrawCritZone = true;
+
+	// 디버그 판정 구 표시 유지 시간(초)
+	UPROPERTY(EditAnywhere, Category="Ranged|CritZone", meta=(ClampMin="0", EditCondition="bDebugDrawCritZone"))
+	float CritZoneDebugDrawDuration = 1.5f;
+
+protected:
+	UFUNCTION()
+	void OnTargetDataReady(const FGameplayAbilityTargetDataHandle& DataHandle);
+
+	// 탄약을 소모하지 않고 투사체 1개를 생성한다. SpawnProjectile()과 산탄총처럼 여러 발을
+	// 한 번에 쏘는 파생 클래스가 공통으로 쓴다. 실패 시 nullptr.
+	virtual AMetropiaProjectile* SpawnProjectileInternal(const FVector& ProjectileTargetLocation, const FGameplayTag& SocketTag, bool bOverridePitch = false, float PitchOverride = 0.0f);
+
+	UFUNCTION()
+	void OnRangedMontageFinished();
+
+	UFUNCTION()
+	void OnDryFireInputReleased(float TimeHeld);
+
+	UFUNCTION()
+	virtual void HandleProjectileSpawnNotify();
+
+	// 파생 클래스가 발사 직전 최종 회전을 보정할 수 있는 훅. 기본은 무보정. (예: SpreadRangedAttack의 탄 분산)
+	virtual FRotator AdjustProjectileSpawnRotation(const FRotator& InRotation);
+
+	// 장착 무기의 카탈로그 AttackSpeed를 공격 몽타주 재생률로 쓴다. 값이 없으면 DefaultAttackMontagePlayRate로 폴백한다.
+	// [260908] KAN-590: Spread 전용이던 구현을 베이스로 올려 샷건/버스트도 무기별 공격속도를 따르게 했다.
+	virtual float GetAttackMontagePlayRate() const;
+
+	UPROPERTY(EditDefaultsOnly, Category="Ranged", meta=(ClampMin="0.01"))
+	float DefaultAttackMontagePlayRate = 1.0f;
+
+	UFUNCTION()
+	void OnMontageNotifyBeginReceived(FName NotifyName, const FBranchingPointNotifyPayload& BranchingPointNotifyPayload);
+
+	bool TryExtractTargetLocation(const FGameplayAbilityTargetDataHandle& DataHandle, FVector& OutTargetLocation) const;
+	bool IsNotifyValid(const FBranchingPointNotifyPayload& BranchingPointNotifyPayload) const;
+	bool GetEquippedWeaponAmmo(FGameplayTag& OutAmmoItemType, int32& OutAmmoCostPerShot) const;
+
+	// 장착 무기의 CritZone Fragment가 있으면 그 값을, 없으면 DefaultCritZone을 돌려준다.
+	const FInv_WeaponCritZoneFragment& GetEffectiveCritZone() const;
+	static bool ShouldPlayDryFireSFXForState(bool bHasEquippedRangedWeapon, bool bHasAmmoForShot);
+	bool ShouldPlayDryFireSFX() const;
+
+	// 탄창이 비었을 때 자동 재장전을 시도한다. 재장전 어빌리티가 실제로 활성화되면 true.
+	// 채울 탄약이 있는지는 재장전 어빌리티가 쓰는 것과 같은 조건(CanReloadEquippedWeapon)으로 본다.
+	bool TryStartAutoReloadOnEmptyMagazine();
+	void PlayDryFireSFX() const;
+	bool HasEquippedRangedWeapon(const FGameplayAbilityActorInfo* ActorInfo) const;
+	virtual bool HasEquippedRangedWeapon() const;
+	virtual bool HasAmmoForShot() const;
+	virtual bool ShouldFireOnlyOncePerActivation() const;
+	void BindMontageDelegates(UAnimInstance* AnimInstance);
+	void UnbindMontageDelegates();
+
+	FVector CachedTargetLocation = FVector::ZeroVector;
+	TWeakObjectPtr<UAnimInstance> CurrentAnimInstance;
+	TWeakObjectPtr<UAnimMontage> CurrentMontage;
+	int32 CurrentMontageInstanceID = INDEX_NONE;
+	bool bProjectileSpawnedForCurrentActivation = false;
+};

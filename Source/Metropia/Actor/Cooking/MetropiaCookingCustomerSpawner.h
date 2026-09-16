@@ -1,0 +1,108 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "MetropiaCookingOrderType.h"
+#include "GameFramework/Actor.h"
+#include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
+#include "MetropiaCookingCustomerSpawner.generated.h"
+
+class UMetropiaCookingResultWidget;
+class USplineComponent;
+class USphereComponent;
+class ATargetPoint;
+class AMeropiaCookingCustomerTableActor;
+class AMetropiaCookingCustomerCharacter;
+/**
+ * @brief 손님 스폰너 엑터 클래스
+ * @author 이성호
+ * @details 손님의 스폰 및 제거를 담당하며, 손님 테이블도 참조하고 있다.
+ *			손님이 생성 될 때 TArray로 저장하고, Destroy() 호출 시 요소에서 알아서 제거되게 한다.
+ */
+UCLASS()
+class METROPIA_API AMetropiaCookingCustomerSpawner : public AActor, public IMetropiaWorldInteractableInterface 
+{
+	GENERATED_BODY()
+	
+public:	
+	AMetropiaCookingCustomerSpawner();
+
+protected:
+	virtual void BeginPlay() override;
+
+public:	
+	bool TryWorldInteract_Implementation(AActor* Interactor) override;
+	
+	UFUNCTION(BlueprintCallable)
+	void StartSpawning();
+	
+	UFUNCTION(BlueprintCallable)
+	void StopSpawning();
+	
+	UFUNCTION(BlueprintCallable)
+	AMetropiaCookingCustomerCharacter* GetCustomerBySplineIndex(int32 index);
+	
+	UFUNCTION(BlueprintCallable)
+	void DespawnAll();
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	TArray<FMetropiaCookingOrderDef> CookingOrders;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner")
+	TSubclassOf<AMetropiaCookingCustomerCharacter> CustomerClass;	
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	TObjectPtr<ATargetPoint> SpawnSceneComponent; // 월드에서 지정한다.
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	TArray<TObjectPtr<AMeropiaCookingCustomerTableActor>> TableActors; // 맵에 배치된 테이블 액터들 -> 월드에서 지정한다.
+	
+private:
+	void SpawnNextCustomer();
+	void ScheduleNextSpawn();
+	bool TryGetRandomOrder(FMetropiaCookingOrderDef& OutOrder) const;
+	void ClearTable();
+	void ClearScores();
+	
+	UFUNCTION()
+	void OnCustomerDestroyed(AMetropiaCookingCustomerCharacter* character);
+	
+	AMeropiaCookingCustomerTableActor* FindEmptyTable() const;
+	
+	// 결과 위젯 내용을 설정하고 보여주는 함수
+	UFUNCTION()
+	void ShowResultWidget();
+	
+	// 스폰 타이머 종료 시 호출될 함수
+	UFUNCTION()
+	void HandleOnSpawnEnd();	
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, meta=(AllowPrivateAccess=true))
+	TObjectPtr<USceneComponent> RootSceneComponent;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Trigger", meta=(AllowPrivateAccess=true))
+	TObjectPtr<USphereComponent> TriggerSphere; // 인터렉션에 사용할 트리거 구
+	
+	UPROPERTY()
+	TArray<AMetropiaCookingCustomerCharacter*> SpawnedCustomers;
+	FTimerHandle SpawnDelayTimerHandle;
+	FTimerHandle SpawnEndTimer; // 스폰 종료 타이머
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Time", meta=(AllowPrivateAccess=true))
+	float SpawnDuration = 60.0f;
+	
+	bool bSpawningActive = false;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner", meta=(AllowPrivateAccess=true))
+	int32 MaxSpawnCount = 5; // 최대 손님 스폰 개수
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|UI",
+	meta=(AllowPrivateAccess=true))
+	TSubclassOf<UMetropiaCookingResultWidget> ResultWidgetClass;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMetropiaCookingResultWidget> ResultWidget;
+
+	int32 RoundSpawnCount = 0;
+	int32 RoundStartScore = 0;
+	int32 RoundStartMoney = 0;
+};
