@@ -240,6 +240,7 @@ AMeropiaCookingCustomerTableActor* AMetropiaCookingCustomerCharacter::GetAssigne
 void AMetropiaCookingCustomerCharacter::SetAssignedTable(AMeropiaCookingCustomerTableActor* NewTable)
 {
 	AssignedTable = NewTable;
+	SetTargetWaitSplineIndex(-1);
 }
 
 void AMetropiaCookingCustomerCharacter::LeaveTable()

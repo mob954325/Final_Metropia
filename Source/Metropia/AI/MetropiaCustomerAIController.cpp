@@ -42,12 +42,6 @@ void AMetropiaCustomerAIController::MoveToSpawnPoint()
 		return;
 	}
 	
-	const AMeropiaCookingCustomerTableActor* Table = Customer->GetAssignedTable();
-	if (!IsValid(Table))
-	{
-		return;
-	}
-	
 	MoveToLocation(Customer->GetReturnPosition(), AcceptRaidus, false);	
 }
 

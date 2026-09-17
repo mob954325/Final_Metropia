@@ -83,8 +83,9 @@ private:
 	UFUNCTION()
 	void HandleOnSpawnEnd();	
 	
-	void FillTable();
+	bool FillTable();
 	void MoveUp(int emptyIndex);
+	bool IsSpawnPossible() const;
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, meta=(AllowPrivateAccess=true))
 	TObjectPtr<USceneComponent> RootSceneComponent;

@@ -190,44 +190,46 @@ void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 		ItemActor->Destroy();
 	}	
 	
+	// 성공 및 실패 반응
+	CurrentCustomer->SetState(EMetropiaCookingCustomerState::Leaving); // 먹었으니 떠남
+	CurrentCustomer->LeaveTable();	
 	if (!bOrderMatched)
 	{
-		// bOrderMatched는 IsValid(CurrentCustomer)를 조건에 포함하므로, false라는
-		// 사실만으로는 손님이 살아 있음이 보장되지 않는다.
-		if (IsValid(CurrentCustomer))
-		{
-			CurrentCustomer->ShowEmote(EMetropiaCookingEmote::Sweat);
-			CurrentCustomer->SetState(EMetropiaCookingCustomerState::Leaving); //
-			CurrentCustomer->LeaveTable(); // 
-		}
-		return;
+		CurrentCustomer->ShowEmote(EMetropiaCookingEmote::Sweat);
 	}
-
-	CurrentCustomer->ShowEmote(EMetropiaCookingEmote::Happy);
-	CurrentCustomer->SetState(EMetropiaCookingCustomerState::Leaving); // 먹었으니 떠남
-	CurrentCustomer->LeaveTable();
+	else
+	{
+		CurrentCustomer->ShowEmote(EMetropiaCookingEmote::Happy);
+	}
 	ClearCustomer();
-
+	
+	// 성공 시 돈과 점수를 추가한다.
 	UWorld* World = GetWorld();
 	if (AMeropiaCookingGameMode* GameMode = IsValid(World) ? Cast<AMeropiaCookingGameMode>(World->GetAuthGameMode()) : nullptr)
 	{
-		GameMode->AddScore(1);
-
-		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_ServeSuccess, FVector::ZeroVector);
-		if (SalePrice > 0)
+		if (bOrderMatched) // 성공 내용 
 		{
-			UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CoinGain, FVector::ZeroVector);
+			GameMode->AddScore(1);		
+			UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_ServeSuccess, FVector::ZeroVector);
+			if (SalePrice > 0)
+			{
+				UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CoinGain, FVector::ZeroVector);
+			}
+			GameMode->SetMoney(GameMode->GetMoney() + SalePrice);
+
+			if (UCookingMoneyGainPopupWidget* RewardWidget = IsValid(RewardPopupWidget)
+				? Cast<UCookingMoneyGainPopupWidget>(RewardPopupWidget->GetUserWidgetObject())
+				: nullptr)
+			{
+				// 보이기/숨기기를 ShowGain 한 곳에서 맡는다. 예전엔 여기서 먼저 켰는데,
+				// SalePrice가 0이라 ShowGain이 조기 반환하면 애니메이션이 재생되지 않아
+				// HandleRiseAndFadeFinished도 안 불리고 팝업이 켜진 채로 눌러붙었다.
+				RewardWidget->ShowGain(SalePrice);
+			}
 		}
-		GameMode->SetMoney(GameMode->GetMoney() + SalePrice);
-
-		if (UCookingMoneyGainPopupWidget* RewardWidget = IsValid(RewardPopupWidget)
-			? Cast<UCookingMoneyGainPopupWidget>(RewardPopupWidget->GetUserWidgetObject())
-			: nullptr)
+		else
 		{
-			// 보이기/숨기기를 ShowGain 한 곳에서 맡는다. 예전엔 여기서 먼저 켰는데,
-			// SalePrice가 0이라 ShowGain이 조기 반환하면 애니메이션이 재생되지 않아
-			// HandleRiseAndFadeFinished도 안 불리고 팝업이 켜진 채로 눌러붙었다.
-			RewardWidget->ShowGain(SalePrice);
+			// 실패 내용	
 		}
 	}
 }

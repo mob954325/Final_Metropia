@@ -121,14 +121,11 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 	}
 
 	World->GetTimerManager().ClearTimer(SpawnDelayTimerHandle);
-	
-	const int32 WaitLineCapacity = IsValid(WaitSplineActor) ? WaitSplineActor->GetSplinePointsCount() : 0;
-	const int32 CustomerCapacity = TableActors.Num() + WaitLineCapacity;
-	if (SpawnedCustomers.Num() >= CustomerCapacity)
+
+	if (!IsSpawnPossible())
 	{
 		UE_LOG(LogTemp, Display,
-			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer reached customer capacity (%d)."),
-			CustomerCapacity);
+			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer reached customer capacity."));
 		StopSpawning();
 		return;
 	}
@@ -408,22 +405,25 @@ void AMetropiaCookingCustomerSpawner::OnCustomerDestroyed(AMetropiaCookingCustom
 		return;
 	}
 	const int RemoveCustomerIndex = character->GetTargetWaitSplineIndex();
-	const AMeropiaCookingCustomerTableActor* RemovedCustomerTable = character->GetAssignedTable();
 	SpawnedCustomers.Remove(character);
-	if (!IsValid(RemovedCustomerTable))
-	{
-		return;
-	}
 	
 	// 테이블 채우기
 	if (RemoveCustomerIndex < 0) 
 	{
-		FillTable();
-		MoveUp(0);
+		if (FillTable())
+		{
+			MoveUp(0); // 테이블을 채웠으면 앞으로 이동			
+		}
 	}
 	else // 줄을 앞으로 땡긴다.
 	{
 		MoveUp(RemoveCustomerIndex);			
+	}
+	
+	if (!bIsTimerEnd && IsSpawnPossible()) // 끝나지 않고 스폰이 가능하면 스폰하기
+	{
+		SpawnNextCustomer();
+		bSpawningActive = true;
 	}
 	
 	// 마지막 손님이고 시간이 종료되면 결과 창보여주기
@@ -434,7 +434,11 @@ void AMetropiaCookingCustomerSpawner::OnCustomerDestroyed(AMetropiaCookingCustom
 	}
 }
 
-void AMetropiaCookingCustomerSpawner::FillTable()
+/**
+ * @brief 테이블에 손님을 채운다.
+ * @return 테이블에 손님을 못채우면 false 그렇지 않으면 true
+ */
+bool AMetropiaCookingCustomerSpawner::FillTable()
 {
 	// 맨 앞에 있는 대상을 찾아서 테이블로 보낸다.
 	for (AMetropiaCookingCustomerCharacter* customer : SpawnedCustomers)
@@ -449,7 +453,7 @@ void AMetropiaCookingCustomerSpawner::FillTable()
 		
 		table = FindEmptyTable();
 		
-		if(!table) break;
+		if(!table) return false; // 테이블이 다 찼으면 종료
 		
 		// 앞으로 이동
 		int waitSplineIndex = customer->GetTargetWaitSplineIndex();
@@ -457,13 +461,14 @@ void AMetropiaCookingCustomerSpawner::FillTable()
 		{
 			table->SetCustomer(customer);
 			customer->SetAssignedTable(table);
-			customer->SetTargetWaitSplineIndex(-1);
 			FTransform targetTransform = table->GetCustomerWaitTransform();
 			AIController->MoveToLocation(targetTransform.GetLocation());	
 			customer->SetState(EMetropiaCookingCustomerState::MovingToTable);	
 			break;
 		}
 	}
+	
+	return true;
 }
 
 void AMetropiaCookingCustomerSpawner::MoveUp(int emptyIndex)
@@ -481,11 +486,20 @@ void AMetropiaCookingCustomerSpawner::MoveUp(int emptyIndex)
 		
 		// 앞으로 이동
 		int waitSplineIndex = customer->GetTargetWaitSplineIndex();
-		if (waitSplineIndex <= emptyIndex) continue; // 앞에 있는 손님은 이동하지 않는다.
+		if (waitSplineIndex < emptyIndex) continue; // 앞에 있는 손님은 이동하지 않는다.
 		
 		FVector targetLocation = WaitSplineActor->GetSplinePointLocationByIndex(waitSplineIndex - 1);
 		customer->SetTargetWaitSplineIndex(waitSplineIndex - 1);	
 		AIController->MoveToLocation(targetLocation);		
 		customer->SetState(EMetropiaCookingCustomerState::MovingToTable);		
 	}
+	
+	LastWaitLineIndex--;
+}
+
+bool AMetropiaCookingCustomerSpawner::IsSpawnPossible() const
+{
+	const int32 WaitLineCapacity = IsValid(WaitSplineActor) ? WaitSplineActor->GetSplinePointsCount() : 0;
+	const int32 CustomerCapacity = TableActors.Num() + WaitLineCapacity;
+	return SpawnedCustomers.Num() < CustomerCapacity;
 }
