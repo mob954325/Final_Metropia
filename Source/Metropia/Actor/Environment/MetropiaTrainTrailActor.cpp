@@ -32,3 +32,13 @@ FVector AMetropiaTrainTrailActor::GetSplinePointLocationByIndex(int32 Index) con
 	
 	return TrainFollowLine->GetLocationAtSplinePoint(Index, ESplineCoordinateSpace::World);
 }
+
+int AMetropiaTrainTrailActor::GetSplinePointsCount() const
+{
+	if (!TrainFollowLine)
+	{
+		return 0;
+	}
+	
+	return TrainFollowLine->GetNumberOfSplinePoints();
+}

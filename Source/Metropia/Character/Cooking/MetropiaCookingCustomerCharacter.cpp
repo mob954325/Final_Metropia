@@ -240,22 +240,6 @@ AMeropiaCookingCustomerTableActor* AMetropiaCookingCustomerCharacter::GetAssigne
 void AMetropiaCookingCustomerCharacter::SetAssignedTable(AMeropiaCookingCustomerTableActor* NewTable)
 {
 	AssignedTable = NewTable;
-	SetTargetWaitSplineIndex(IsValid(NewTable) ? NewTable->GetNextWaitSplinePointIndex() : -1);
-	if (!IsValid(NewTable))
-	{
-		return;
-	}
-
-	if (AMetropiaCustomerAIController* AI = Cast<AMetropiaCustomerAIController>(GetController()))
-	{
-		// AI->MoveToTable(); //  바로 테이블로 이동하기 
-		
-		// next index position으로 이동하기
-		int32 nextIndex = GetTargetWaitSplineIndex();
-		FVector targetLocation = NewTable->GetWorldWaitSplinePointLocation(nextIndex);
-		
-		AI->MoveToLocation(targetLocation);
-	}
 }
 
 void AMetropiaCookingCustomerCharacter::LeaveTable()
@@ -278,7 +262,7 @@ void AMetropiaCookingCustomerCharacter::LeaveTable()
 	}
 	
 	AssignedTable->OnCustomerLeave();
-	AssignedTable->DecreaseNextIndex();
+	// AssignedTable->DecreaseNextIndex();
 }
 
 void AMetropiaCookingCustomerCharacter::SetReturnPosition(const FVector& TargetVector)
@@ -309,6 +293,7 @@ void AMetropiaCookingCustomerCharacter::OnReachedTable()
 	}	
 	
 	AssignedTable->OnCustomerReached();
+	// 앞 바라보기 -> WaitComponent를 사용해서 방향 값 구해서 앞 바라보게 하기
 }
 
 void AMetropiaCookingCustomerCharacter::OnReachedReturnPoint()
@@ -333,9 +318,15 @@ void AMetropiaCookingCustomerCharacter::OnPatienceExpired()
 	if (AssignedTable.IsValid())
 	{
 		AssignedTable->ClearCustomer();
+		LeaveTable();
 	}
-
-	LeaveTable();
+	else // 대기열에서 인내심이 끝난 경우
+	{
+		if (AMetropiaCustomerAIController* AI = Cast<AMetropiaCustomerAIController>(GetController()))
+		{
+			AI->MoveToSpawnPoint();
+		}
+	}
 }
 
 void AMetropiaCookingCustomerCharacter::SetOrderWidgetImage() const

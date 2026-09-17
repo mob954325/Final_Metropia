@@ -6,6 +6,7 @@
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MetropiaCookingCustomerSpawner.generated.h"
 
+class AMetropiaTrainTrailActor;
 class UMetropiaCookingResultWidget;
 class USplineComponent;
 class USphereComponent;
@@ -54,7 +55,13 @@ public:
 	TObjectPtr<ATargetPoint> SpawnSceneComponent; // 월드에서 지정한다.
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	TObjectPtr<ATargetPoint> DespawnSceneComponent; // 스폰 종료 지점 ( 주문 받은 뒤 나갈 위치 )
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TArray<TObjectPtr<AMeropiaCookingCustomerTableActor>> TableActors; // 맵에 배치된 테이블 액터들 -> 월드에서 지정한다.
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	TObjectPtr<AMetropiaTrainTrailActor> WaitSplineActor; // 대기줄로 사용할 재사용 액터
 	
 private:
 	void SpawnNextCustomer();
@@ -76,12 +83,16 @@ private:
 	UFUNCTION()
 	void HandleOnSpawnEnd();	
 	
+	void FillTable();
+	void MoveUp(int emptyIndex);
+	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, meta=(AllowPrivateAccess=true))
 	TObjectPtr<USceneComponent> RootSceneComponent;
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Trigger", meta=(AllowPrivateAccess=true))
 	TObjectPtr<USphereComponent> TriggerSphere; // 인터렉션에 사용할 트리거 구
 	
+	// 스폰 ==================================================================================================
 	UPROPERTY()
 	TArray<AMetropiaCookingCustomerCharacter*> SpawnedCustomers;
 	FTimerHandle SpawnDelayTimerHandle;
@@ -90,11 +101,10 @@ private:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Time", meta=(AllowPrivateAccess=true))
 	float SpawnDuration = 60.0f;
 	
-	bool bSpawningActive = false;
+	bool bSpawningActive = false;	
+	int LastWaitLineIndex = 0; // 대기줄 마지막 위치
 	
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner", meta=(AllowPrivateAccess=true))
-	int32 MaxSpawnCount = 5; // 최대 손님 스폰 개수
-	
+	// 결과 ==================================================================================================
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|UI",
 	meta=(AllowPrivateAccess=true))
 	TSubclassOf<UMetropiaCookingResultWidget> ResultWidgetClass;
@@ -105,4 +115,5 @@ private:
 	int32 RoundSpawnCount = 0;
 	int32 RoundStartScore = 0;
 	int32 RoundStartMoney = 0;
+	bool bIsTimerEnd = false;
 };

@@ -27,6 +27,9 @@ public:
 	// 스플라인의 월드 위치 반환함
 	FVector GetSplinePointLocationByIndex(int32 Index) const;
 	
+	// 스플라인 개수 반환
+	int GetSplinePointsCount() const;
+	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainLine")
 	TObjectPtr<USceneComponent> RootSceneComponent;
 	

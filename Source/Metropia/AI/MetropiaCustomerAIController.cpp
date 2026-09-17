@@ -69,17 +69,12 @@ void AMetropiaCustomerAIController::HandleMoveCompleted(FAIRequestID RequestID, 
 	// 성공
 	if (Customer->GetState() == EMetropiaCookingCustomerState::MovingToTable)
 	{
+		// 테이블에 도달했으면 주문 받기
 		AMeropiaCookingCustomerTableActor* table = Customer->GetAssignedTable();
-		if (!table)
-		{
-			UE_LOG(LogTemp, Error, TEXT("customer table is nullptr"));
-			return;
-		}			
-		
-		if (Customer->GetTargetWaitSplineIndex() == 0) // 테이블이 맨 앞인지 확인하기
+		if (table)
 		{
 			Customer->OnReachedTable();	
-		}		
+		}			
 		
 		Customer->SetState(EMetropiaCookingCustomerState::Waiting); // 대기로 변경
 		Customer->StartPatienceTimer(); // 손님은 줄을 기달리는 동시에 바로 인내심 게이지가 시작된다.

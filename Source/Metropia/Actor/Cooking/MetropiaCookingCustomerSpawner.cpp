@@ -5,6 +5,7 @@
 #include "Components/SplineComponent.h"
 #include "Engine/TargetPoint.h"
 #include "Kismet/GameplayStatics.h"
+#include "Metropia/Actor/Environment/MetropiaTrainTrailActor.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/AI/MetropiaCustomerAIController.h"
 #include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
@@ -57,6 +58,11 @@ void AMetropiaCookingCustomerSpawner::StartSpawning()
 	}
 	
 	bSpawningActive = true;
+	
+	// 테이블 초기화
+	ClearTable();
+	ClearScores();
+	
 	SpawnNextCustomer();
 }
 
@@ -75,12 +81,6 @@ AMetropiaCookingCustomerCharacter* AMetropiaCookingCustomerSpawner::GetCustomerB
 {
 	AMetropiaCookingCustomerCharacter* resultCharacter = nullptr;
 	
-	if (index >= MaxSpawnCount)
-	{
-		UE_LOG(LogTemp, Error, TEXT("GetCustomerBySplineindex : index is of range"));
-		return nullptr;
-	}
-
 	for (AMetropiaCookingCustomerCharacter* Customer : SpawnedCustomers)
 	{
 		if (!Customer)
@@ -122,9 +122,14 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 
 	World->GetTimerManager().ClearTimer(SpawnDelayTimerHandle);
 	
-	AMeropiaCookingCustomerTableActor* EmptyTable = FindEmptyTable();
-	if (!EmptyTable)
+	const int32 WaitLineCapacity = IsValid(WaitSplineActor) ? WaitSplineActor->GetSplinePointsCount() : 0;
+	const int32 CustomerCapacity = TableActors.Num() + WaitLineCapacity;
+	if (SpawnedCustomers.Num() >= CustomerCapacity)
 	{
+		UE_LOG(LogTemp, Display,
+			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer reached customer capacity (%d)."),
+			CustomerCapacity);
+		StopSpawning();
 		return;
 	}
 	
@@ -143,6 +148,14 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 		StopSpawning();
 		return;
 	}
+	
+	if (!IsValid(DespawnSceneComponent))
+	{
+		UE_LOG(LogTemp, Error,
+			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer DespawnSceneComponent is not set."));
+		StopSpawning();
+		return;
+	}
 
 	FMetropiaCookingOrderDef SelectedOrder;
 	if (!TryGetRandomOrder(SelectedOrder))
@@ -152,7 +165,7 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 		StopSpawning();
 		return;
 	}
-
+	
 	FActorSpawnParameters SpawnParameters;
 	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
 
@@ -166,21 +179,41 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 		ScheduleNextSpawn();
 		return;
 	}
+	SpawnedCustomers.Add(SpawnedActor);	
+	SpawnedActor->SetReturnPosition(DespawnSceneComponent->GetActorLocation());		// 돌아갈 지점 설정
+	SpawnedActor->SetOrder(SelectedOrder);													    // 주문 설정	
+	SpawnedActor->OnCustomerDespawnDelegate.AddDynamic(this, &ThisClass::OnCustomerDestroyed);  // 디스폰 이벤트 설정
 	
-	SpawnedCustomers.Add(SpawnedActor);
+	AMeropiaCookingCustomerTableActor* EmptyTable = FindEmptyTable();
+	AAIController* aiController = Cast<AAIController>(SpawnedActor->GetController());
+	if (!aiController)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer failed to spawn CustomerClass."));
+		StopSpawning();
+		return;
+	}
+	
+	if (!EmptyTable)
+	{
+		// 대기 줄에 추가
+		FVector TargetMoveLocation = WaitSplineActor->GetSplinePointLocationByIndex(LastWaitLineIndex);
+		// 이동
+		if (aiController)
+		{
+			aiController->MoveToLocation(TargetMoveLocation);
+			SpawnedActor->SetTargetWaitSplineIndex(LastWaitLineIndex);
+			LastWaitLineIndex++;
+		}	
+	}
+	else
+	{
+		aiController->MoveToLocation(EmptyTable->GetCustomerWaitTransform().GetLocation());
+		SpawnedActor->SetAssignedTable(EmptyTable); // 테이블 설정
+		EmptyTable->SetCustomer(SpawnedActor);		// 손님은 하나만 받는다.		
+	}	
 	
 	RoundSpawnCount++;
-	SpawnedActor->SetReturnPosition(SpawnTransform.GetLocation());
-	SpawnedActor->SetOrder(SelectedOrder);
-	SpawnedActor->OnCustomerDespawnDelegate.AddDynamic(this, &ThisClass::OnCustomerDestroyed);
-	SpawnedActor->SetAssignedTable(EmptyTable);
-	int pointIndex = EmptyTable->GetNextWaitSplinePointIndex();
-	if (pointIndex == 0)
-	{
-		EmptyTable->SetCustomer(SpawnedActor);		
-	}
-
-	EmptyTable->IncreaseNextIndex();
 	ScheduleNextSpawn();
 
 	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CustomerArrive, FVector::ZeroVector);
@@ -189,7 +222,7 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 void AMetropiaCookingCustomerSpawner::ScheduleNextSpawn()
 {
 	UWorld* World = GetWorld();
-	if (!bSpawningActive || !World || !FindEmptyTable())
+	if (!bSpawningActive || !World)
 	{
 		return;
 	}
@@ -211,7 +244,7 @@ AMeropiaCookingCustomerTableActor* AMetropiaCookingCustomerSpawner::FindEmptyTab
 {
 	for (const TObjectPtr<AMeropiaCookingCustomerTableActor>& TableActor : TableActors)
 	{
-		if (IsValid(TableActor.Get()) && !TableActor->IsWaitLineIsFull()) // 테이블이 꽉차있나 확인
+		if (IsValid(TableActor.Get()) && TableActor->IsEmpty()) // 테이블이 꽉차있나 확인
 		{
 			return TableActor.Get();
 		}
@@ -291,12 +324,8 @@ void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 {
 	// 스폰 중단 및 손님 제거
 	StopSpawning();
-	ShowResultWidget();
-	DespawnAll();
-	
-	// 테이블 초기화
-	ClearTable();
-	ClearScores();
+	// DespawnAll();
+	bIsTimerEnd = true;
 }
 
 /**
@@ -369,6 +398,9 @@ void AMetropiaCookingCustomerSpawner::ClearScores()
  */
 void AMetropiaCookingCustomerSpawner::OnCustomerDestroyed(AMetropiaCookingCustomerCharacter* character)
 {
+	// 1. 대기줄이면 앞으로 땡긴다.
+	// 2. 테이블에 있던 캐릭터가 파괴되면 가장 앞에 있는 캐릭터를 찾아서 빈 테이블에 이동시킨다.
+	
 	ScheduleNextSpawn();
 	
 	if (!character)
@@ -378,12 +410,33 @@ void AMetropiaCookingCustomerSpawner::OnCustomerDestroyed(AMetropiaCookingCustom
 	const int RemoveCustomerIndex = character->GetTargetWaitSplineIndex();
 	const AMeropiaCookingCustomerTableActor* RemovedCustomerTable = character->GetAssignedTable();
 	SpawnedCustomers.Remove(character);
-	if (RemoveCustomerIndex < 0 || !IsValid(RemovedCustomerTable))
+	if (!IsValid(RemovedCustomerTable))
 	{
 		return;
 	}
 	
-	// 같은 테이블에서 제거된 손님 뒤에 대기 중인 손님만 한 칸씩 당긴다.
+	// 테이블 채우기
+	if (RemoveCustomerIndex < 0) 
+	{
+		FillTable();
+		MoveUp(0);
+	}
+	else // 줄을 앞으로 땡긴다.
+	{
+		MoveUp(RemoveCustomerIndex);			
+	}
+	
+	// 마지막 손님이고 시간이 종료되면 결과 창보여주기
+	if (bIsTimerEnd && SpawnedCustomers.IsEmpty()) // 
+	{
+		ShowResultWidget();		
+		bIsTimerEnd = false;
+	}
+}
+
+void AMetropiaCookingCustomerSpawner::FillTable()
+{
+	// 맨 앞에 있는 대상을 찾아서 테이블로 보낸다.
 	for (AMetropiaCookingCustomerCharacter* customer : SpawnedCustomers)
 	{
 		if (!customer) continue;
@@ -392,28 +445,47 @@ void AMetropiaCookingCustomerSpawner::OnCustomerDestroyed(AMetropiaCookingCustom
 		if (!AIController) continue;
 		
 		AMeropiaCookingCustomerTableActor* table = customer->GetAssignedTable();
-		if (!table || table != RemovedCustomerTable) continue;
+		if (table) continue; // 테이블에 있는 대상은 무시
+		
+		table = FindEmptyTable();
+		
+		if(!table) break;
 		
 		// 앞으로 이동
 		int waitSplineIndex = customer->GetTargetWaitSplineIndex();
-		if (waitSplineIndex <= RemoveCustomerIndex) continue; // 앞에 있는 손님은 이동하지 않는다.
-		
-		if (waitSplineIndex < 0) continue;		
-		if (customer->GetState() != EMetropiaCookingCustomerState::Waiting) continue; // 바로 스폰 되는 캐릭터 이동 방지
-		
-		int targetSplineIndex = waitSplineIndex - 1;
-		
-		customer->SetState(EMetropiaCookingCustomerState::MovingToTable);
-		
-		FVector targetLocation = table->GetWorldWaitSplinePointLocation(targetSplineIndex);
-		customer->SetTargetWaitSplineIndex(targetSplineIndex);
-		
-		AIController->MoveToLocation(targetLocation);	
-		
-		// 테이블 대상 준비
-		if (targetSplineIndex == 0)
+		if (waitSplineIndex == 0)
 		{
 			table->SetCustomer(customer);
+			customer->SetAssignedTable(table);
+			customer->SetTargetWaitSplineIndex(-1);
+			FTransform targetTransform = table->GetCustomerWaitTransform();
+			AIController->MoveToLocation(targetTransform.GetLocation());	
+			customer->SetState(EMetropiaCookingCustomerState::MovingToTable);	
+			break;
 		}
+	}
+}
+
+void AMetropiaCookingCustomerSpawner::MoveUp(int emptyIndex)
+{
+	// emptyIndex를 기준으로  앞으로 한 칸 씩 앞으로 온다.
+	for (AMetropiaCookingCustomerCharacter* customer : SpawnedCustomers)
+	{
+		if (!customer) continue;
+		
+		AMetropiaCustomerAIController* AIController = Cast<AMetropiaCustomerAIController>(customer->GetController());
+		if (!AIController) continue;
+		
+		AMeropiaCookingCustomerTableActor* table = customer->GetAssignedTable();
+		if (table) continue; // 테이블에 있는 대상은 무시
+		
+		// 앞으로 이동
+		int waitSplineIndex = customer->GetTargetWaitSplineIndex();
+		if (waitSplineIndex <= emptyIndex) continue; // 앞에 있는 손님은 이동하지 않는다.
+		
+		FVector targetLocation = WaitSplineActor->GetSplinePointLocationByIndex(waitSplineIndex - 1);
+		customer->SetTargetWaitSplineIndex(waitSplineIndex - 1);	
+		AIController->MoveToLocation(targetLocation);		
+		customer->SetState(EMetropiaCookingCustomerState::MovingToTable);		
 	}
 }

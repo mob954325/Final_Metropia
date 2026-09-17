@@ -24,6 +24,9 @@ class USplineComponent;
  *          손님이 테이블 이탈 시 DecreaseNextIndex를 호출하여 인덱스를 줄이고 스폰 시 IncreaseNextIndex를 호출하여 인덱스를 증가시킨다.
  *          
  *          DespawnAll 호출 시 ClearCustomer과 ClearWaitIndex로 선두에 있던 손님 정보와 인덱스를 초기화한다.
+ *          
+ *          [20260916]
+ *          대기 줄을 분리하고 테이블은 손님을 대기시키고 주문을 받는다.
  */
 UCLASS()
 class METROPIA_API AMeropiaCookingCustomerTableActor : public AActor, public IMetropiaWorldInteractableInterface, public IMeropiaCookingItemReceiverInterface
