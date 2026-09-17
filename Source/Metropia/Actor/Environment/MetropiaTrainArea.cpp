@@ -22,8 +22,8 @@ AMetropiaTrainArea::AMetropiaTrainArea()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
-	lightMoveSpeedA.GetRichCurve()->AddKey(0.0f, DefaultLightMoveSpeed);
-	lightMoveSpeedB.GetRichCurve()->AddKey(0.0f, DefaultLightMoveSpeed);
+	lightMoveStartSpeed.GetRichCurve()->AddKey(0.0f, DefaultLightMoveSpeed);
+	lightMoveEndSpeed.GetRichCurve()->AddKey(0.0f, DefaultLightMoveSpeed);
 
 	lightSplineA = CreateDefaultSubobject<USplineComponent>(TEXT("LightSplineA"));
 	lightSplineA->SetupAttachment(RootComponent);
@@ -62,8 +62,8 @@ void AMetropiaTrainArea::BeginPlay()
 	bWasOverlappingCharacter = HasOverlappingCharacter();
 	UpdateMeshVisibility(bWasOverlappingCharacter);
 
-	MoveLightAlongSpline(lightActorA, lightSplineA, lightMoveSpeedA, lightMoveElapsedTime, currentLightDistanceA, 0.0f);
-	MoveLightAlongSpline(lightActorB, lightSplineB, lightMoveSpeedB, lightMoveElapsedTime, currentLightDistanceB, 0.0f);
+	MoveLightAlongSpline(lightActorA, lightSplineA, lightMoveStartSpeed, lightMoveElapsedTime, currentLightDistanceA, 0.0f);
+	MoveLightAlongSpline(lightActorB, lightSplineB, lightMoveEndSpeed, lightMoveElapsedTime, currentLightDistanceB, 0.0f);
 	
 	if (moveSpline->GetNumberOfSplinePoints() < 4)
 	{
@@ -118,6 +118,9 @@ void AMetropiaTrainArea::MoveToEnemySpawnPoint()
 	MoveTo(TargetTrail->GetSplinePointLocationByIndex(2));
 	TrainPositionState = ETrainPositionState::EnemySpawn;
 	bIsCallEndEvent = false;
+	bIsMovingAlongSpline = true;	
+	bIsMoveToEnemySpawnArea = true;
+	ResetLightElapsedValue();
 }
 
 void AMetropiaTrainArea::MoveToEndPoint()
@@ -127,6 +130,8 @@ void AMetropiaTrainArea::MoveToEndPoint()
 	MoveTo(TargetTrail->GetSplinePointLocationByIndex(3));
 	TrainPositionState = ETrainPositionState::End;
 	bIsCallEndEvent = false;
+	bIsMovingAlongSpline = false;
+	ResetLightElapsedValue();
 }
 
 void AMetropiaTrainArea::PlaySound()
@@ -222,9 +227,7 @@ void AMetropiaTrainArea::MoveLightAlongSpline(
 	}
 
 	const float MoveSpeed = MoveSpeedCurve.GetRichCurveConst()->Eval(ElapsedTime);
-	CurrentDistance = FMath::Fmod(
-		CurrentDistance + FMath::Max(0.0f, MoveSpeed) * DeltaTime,
-		SplineLength);
+	CurrentDistance = FMath::Fmod(CurrentDistance + FMath::Max(0.0f, MoveSpeed) * DeltaTime, SplineLength);	
 
 	const FTransform LightTransform = LightSpline->GetTransformAtDistanceAlongSpline(
 		CurrentDistance,
@@ -242,14 +245,12 @@ void AMetropiaTrainArea::OnMoveSplineTriggerBeginOverlap(UPrimitiveComponent* Ov
 	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
 	const FHitResult& SweepResult)
 {
-	if (bIsMovingAlongSpline)
+	if (bIsMoveToEnemySpawnArea)
 	{
 		return;
 	}
-		
-	MoveToEnemySpawnPoint();	
 	
-	bIsMovingAlongSpline = true;
+	MoveToEnemySpawnPoint();	
 }
 
 void AMetropiaTrainArea::OnMoveTimelineUpdate(float Alpha)
@@ -288,6 +289,17 @@ void AMetropiaTrainArea::MoveTo(const FVector& TargetLocation)
 }
 
 /**
+ * @brief 연출용 빛 누적 거리 초기화
+ * @author 이성호
+ */
+void AMetropiaTrainArea::ResetLightElapsedValue()
+{
+	currentLightDistanceA = 0.f;
+	currentLightDistanceB = 0.f;
+	lightMoveElapsedTime = 0.f;
+}
+
+/**
  * @brief 이동 업데이트 중에 실행할 연출 내용
  * @author 이성호
  * @details  1. 트리거에 진입하면 이동한다. -> 실행 준비
@@ -295,12 +307,24 @@ void AMetropiaTrainArea::MoveTo(const FVector& TargetLocation)
  */
 void AMetropiaTrainArea::UpdateEffectOnMove(float DeltaTime)
 {
-	// 1. 이동 확인
-	if (!bIsMovingAlongSpline)
+	if (!bIsMoveToEnemySpawnArea)
 	{
-		lightMoveElapsedTime = 0.0f;
+		return; // note 적 스폰 지점 이동할 때 부터 실행하도록 한다.
+	}
+	
+	// 1. 이동 확인
+	if (bIsMovingAlongSpline)
+	{
+		MoveLightAlongSpline(lightActorA, lightSplineA, lightMoveStartSpeed, lightMoveElapsedTime, currentLightDistanceA, DeltaTime);
+		MoveLightAlongSpline(lightActorB, lightSplineB, lightMoveStartSpeed, lightMoveElapsedTime, currentLightDistanceB, DeltaTime);
+
+	}
+	else
+	{
+		// 빛 이동
+		MoveLightAlongSpline(lightActorA, lightSplineA, lightMoveEndSpeed, lightMoveElapsedTime, currentLightDistanceA, DeltaTime);
+		MoveLightAlongSpline(lightActorB, lightSplineB, lightMoveEndSpeed, lightMoveElapsedTime, currentLightDistanceB, DeltaTime);
 		StopSound();
-		return;
 	}
 	
 	// 2. 연출 업데이트
@@ -310,8 +334,6 @@ void AMetropiaTrainArea::UpdateEffectOnMove(float DeltaTime)
 		bIsPlaySound = true;
 	}
 	
-	// 빛 이동
-	MoveLightAlongSpline(lightActorA, lightSplineA, lightMoveSpeedA, lightMoveElapsedTime, currentLightDistanceA, DeltaTime);
-	MoveLightAlongSpline(lightActorB, lightSplineB, lightMoveSpeedB, lightMoveElapsedTime, currentLightDistanceB, DeltaTime);
+
 	lightMoveElapsedTime += DeltaTime;
 }

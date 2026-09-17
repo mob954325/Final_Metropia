@@ -127,8 +127,11 @@ private:
 
 	// UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea|Move", meta = (AllowPrivateAccess = "true", ClampMin = "1.0", Units = "cm/s"))
 	// float moveSpeed = 600.0f;
+	
+	void ResetLightElapsedValue();
 
-	bool bIsMovingAlongSpline = false;
+	bool bIsMoveToEnemySpawnArea = false; // 적 스폰 지점으로 이동하는지 확인
+	bool bIsMovingAlongSpline = false;    // 빛이 움직이는지 확인 (true면 움직이고, false면 서서히 멈춤)
 	bool bIsPlaySound = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea|Mesh", meta = (AllowPrivateAccess = "true"))
@@ -154,10 +157,10 @@ private:
 	TObjectPtr<AActor> lightActorB;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
-	FRuntimeFloatCurve lightMoveSpeedA;
+	FRuntimeFloatCurve lightMoveStartSpeed;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
-	FRuntimeFloatCurve lightMoveSpeedB;
+	FRuntimeFloatCurve lightMoveEndSpeed;
 
 	bool bWasOverlappingCharacter = false;
 	float lightMoveElapsedTime = 0.0f;
