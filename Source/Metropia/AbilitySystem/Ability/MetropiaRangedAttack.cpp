@@ -60,6 +60,10 @@ UMetropiaRangedAttack::UMetropiaRangedAttack()
 	const FMetropiaGameplayTags& GameplayTags = FMetropiaGameplayTags::Get();
 	ActivationBlockedTags.AddTag(GameplayTags.State_Rolling);
 	ActivationBlockedTags.AddTag(GameplayTags.State_Reloading);
+
+	// 스킬이 바닥을 고르는 중에는 공격이 나가면 안 된다. 입력 가드가 뚫려도 여기서 막힌다.
+	// ( KAN-720 QA: 좌클릭 유지가 InputTagHeld로 총을 발사하던 건 )
+	ActivationBlockedTags.AddTag(GameplayTags.State_SkillTargeting);
 }
 
 bool UMetropiaRangedAttack::CanActivateAbility(
@@ -71,15 +75,18 @@ bool UMetropiaRangedAttack::CanActivateAbility(
 {
 	const bool bSuperCanActivate = Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags);
 	const bool bHasEquippedRangedWeapon = HasEquippedRangedWeapon(ActorInfo);
-	const bool bCanActivate = bSuperCanActivate && bHasEquippedRangedWeapon;
+	const bool bMatchesWeapon = MatchesRequiredWeaponItemId(ActorInfo);
+	const bool bCanActivate = bSuperCanActivate && bHasEquippedRangedWeapon && bMatchesWeapon;
 	UE_LOG(
 		LogGameplayTags,
 		Warning,
-		TEXT("[MetropiaGAS][Ranged][CanActivate] ability=%s class=%s super=%s hasRangedWeapon=%s result=%s startupInput=%s priority=%d blockedTags=%s avatar=%s owner=%s"),
+		TEXT("[MetropiaGAS][Ranged][CanActivate] ability=%s class=%s super=%s hasRangedWeapon=%s requiredItem=%s matchesWeapon=%s result=%s startupInput=%s priority=%d blockedTags=%s avatar=%s owner=%s"),
 		*GetNameSafe(this),
 		*GetNameSafe(GetClass()),
 		*MetropiaRangedAttackNotify::BoolString(bSuperCanActivate),
 		*MetropiaRangedAttackNotify::BoolString(bHasEquippedRangedWeapon),
+		*RequiredWeaponItemId.ToString(),
+		*MetropiaRangedAttackNotify::BoolString(bMatchesWeapon),
 		*MetropiaRangedAttackNotify::BoolString(bCanActivate),
 		*MetropiaRangedAttackNotify::TagString(StartupInputTag),
 		InputActivationPriority,
@@ -307,6 +314,16 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	FRotator Rotation = (TargetLocation - SocketLocation).Rotation();
 	if (bOverridePitch) Rotation.Pitch = PitchOverride;
 
+	// 탄은 레이저와 같은 방향으로 나가야 한다. ( KAN-698 )
+	// 조준 중에는 몸통 회전이 커서를 늦게 따라오므로, 총이 아직 못 돌아간 각도까지 탄이
+	// 날아가면 레이저가 거짓말을 하게 된다. 상체 오프셋이 덮는 만큼만 인정하고 나머지는 자른다.
+	// 자를 것이 없으면(상체가 다 덮거나 조준 중이 아니면) 넣은 값이 그대로 나온다.
+	if (const AMetropiaCharacter* AvatarCharacter = Cast<AMetropiaCharacter>(AvatarActor))
+	{
+		// 레이저와 똑같은 출처를 써야 탄과 레이저가 갈라지지 않는다. (UMetropiaMouseBeam::UpdateBeam 참고)
+		Rotation.Yaw = AvatarCharacter->ClampAimYawToVisual(Rotation.Yaw);
+	}
+
 	// 파생 클래스가 발사 직전 회전을 보정할 수 있는 훅. 기본은 무보정. (SpreadRangedAttack이 탄 분산을 적용)
 	Rotation = AdjustProjectileSpawnRotation(Rotation);
 
@@ -411,7 +428,11 @@ void UMetropiaRangedAttack::OnTargetDataReady(const FGameplayAbilityTargetDataHa
 		return;
 	}
 
-	MetropiaCharacter->FaceTargetLocation(CachedTargetLocation);
+	// 사격할 때 캐릭터를 조준 지점으로 돌리지 않는다. ( 260917 : KAN-477 )
+	// FaceTargetLocation은 SetActorRotation으로 보간 없이 즉시 스냅시켜서, 쏠 때마다
+	// 캐릭터가 툭툭 튀어 보였다. 탄은 총구에서 조준 지점을 향해 회전을 따로 계산하므로
+	// (SpawnProjectile 참고) 이 호출을 빼도 조준한 자리에 그대로 맞는다.
+	// 캐릭터가 마우스를 보는 것은 평소의 조준 회전이 담당한다.
 
 	const FMetropiaGameplayTags& GameplayTags = FMetropiaGameplayTags::Get();
 	const FGameplayTag MontageTag = AttackMontageTag.IsValid() ? AttackMontageTag : GameplayTags.Montage_Attack_4;
@@ -732,6 +753,24 @@ void UMetropiaRangedAttack::PlayDryFireSFX() const
 		AvatarActor,
 		MetropiaRangedAttackNotify::DryFireSoundId,
 		FVector::ZeroVector);
+}
+
+bool UMetropiaRangedAttack::MatchesRequiredWeaponItemId(const FGameplayAbilityActorInfo* ActorInfo) const
+{
+	// 비워두면 아무 원거리 무기나 허용한다. 채워두면 그 ItemId를 든 동안에만 켜진다.
+	// 같은 입력 태그(LMB)를 나눠 쓰는 무기별 사격 어빌리티를 가르는 장치다. ( 260917 : KAN-477 )
+	if (RequiredWeaponItemId.IsNone())
+	{
+		return true;
+	}
+
+	const UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponentFromActorInfo(ActorInfo);
+	const UInv_InventoryItem* EquippedWeapon = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedRangedWeapon() : nullptr;
+	const FInv_ItemIdentityFragment* IdentityFragment = IsValid(EquippedWeapon)
+		? EquippedWeapon->GetItemManifest().GetFragmentOfType<FInv_ItemIdentityFragment>()
+		: nullptr;
+
+	return IdentityFragment && IdentityFragment->GetItemId() == RequiredWeaponItemId;
 }
 
 bool UMetropiaRangedAttack::ShouldFireOnlyOncePerActivation() const

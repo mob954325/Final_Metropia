@@ -67,6 +67,37 @@ void UMetropiaAbilityInputComponent::InputTagPressed(FGameplayTag InputTag)
 		return;
 	}
 
+	// 스킬이 바닥 위치를 고르는 중이면 좌/우클릭의 뜻이 바뀐다. ( KAN-720 )
+	//
+	// 좌클릭은 사격이 아니라 확정, 우클릭은 조준이 아니라 취소다. GAS의 Confirm/Cancel로
+	// 돌려주고 여기서 끊는다. 끊지 않으면 타게팅하는 내내 총이 발사된다.
+	//
+	// 어빌리티가 직접 좌클릭을 기다리지 못하는 이유는, UAbilityTask_WaitInputPress가
+	// "그 어빌리티를 켠 입력"만 기다리기 때문이다. 총알 세례는 2번 키로 켜지므로 좌클릭은
+	// 그 경로로 오지 않는다.
+	if (MetropiaASC)
+	{
+		const bool bTargeting =
+			MetropiaASC->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_SkillTargeting);
+
+		switch (ResolveSkillTargetingAction(bTargeting, InputTag, /*bIsPressed=*/true))
+		{
+		case EMetropiaSkillTargetingAction::Confirm:
+			MetropiaASC->LocalInputConfirm();
+			return;
+
+		case EMetropiaSkillTargetingAction::Cancel:
+			MetropiaASC->LocalInputCancel();
+			return;
+
+		case EMetropiaSkillTargetingAction::Swallow:
+			return;
+
+		default:
+			break;
+		}
+	}
+
 	if (UMetropiaInventoryControllerComponent* InventoryControllerComponent = UMetropiaBlueprintFunctionLibrary::GetInventoryControllerComponent(this))
 	{
 		if (InventoryControllerComponent->InputTagPressed(InputTag))
@@ -108,10 +139,52 @@ void UMetropiaAbilityInputComponent::InputTagReleased(FGameplayTag InputTag)
 
 void UMetropiaAbilityInputComponent::InputTagHeld(FGameplayTag InputTag)
 {
-	if (UMetropiaAbilitySystemComponent* MetropiaASC = GetMetropiaAbilitySystemComponent())
+	UMetropiaAbilitySystemComponent* MetropiaASC = GetMetropiaAbilitySystemComponent();
+	if (!MetropiaASC)
 	{
-		MetropiaASC->InputTagHeld(InputTag);
+		return;
 	}
+
+	// 총은 눌림만으로 나가지 않는다. 연사 때문에 유지 입력도 활성화를 시도한다.
+	// 눌림만 막고 여기를 열어두면 확정한 바로 다음 프레임에 총이 발사된다. ( KAN-720 QA )
+	const bool bTargeting =
+		MetropiaASC->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_SkillTargeting);
+
+	if (ResolveSkillTargetingAction(bTargeting, InputTag, /*bIsPressed=*/false)
+		!= EMetropiaSkillTargetingAction::PassThrough)
+	{
+		return;
+	}
+
+	MetropiaASC->InputTagHeld(InputTag);
+}
+
+EMetropiaSkillTargetingAction UMetropiaAbilityInputComponent::ResolveSkillTargetingAction(
+	const bool bIsTargeting, const FGameplayTag& InputTag, const bool bIsPressed)
+{
+	if (!bIsTargeting)
+	{
+		return EMetropiaSkillTargetingAction::PassThrough;
+	}
+
+	const FMetropiaGameplayTags& Tags = FMetropiaGameplayTags::Get();
+
+	const bool bIsLeft = InputTag.MatchesTagExact(Tags.InputTag_LMB);
+	const bool bIsRight = InputTag.MatchesTagExact(Tags.InputTag_RMB);
+
+	// 이동, 구르기, 재장전은 타게팅 중에도 그대로 살아 있어야 한다.
+	if (!bIsLeft && !bIsRight)
+	{
+		return EMetropiaSkillTargetingAction::PassThrough;
+	}
+
+	// 유지되는 동안은 삼키기만 한다. 확정을 매 프레임 반복하면 안 된다.
+	if (!bIsPressed)
+	{
+		return EMetropiaSkillTargetingAction::Swallow;
+	}
+
+	return bIsLeft ? EMetropiaSkillTargetingAction::Confirm : EMetropiaSkillTargetingAction::Cancel;
 }
 
 bool UMetropiaAbilityInputComponent::HasMatchingGameplayTag(const FGameplayTag& GameplayTag) const

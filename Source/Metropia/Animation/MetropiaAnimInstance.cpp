@@ -95,6 +95,9 @@ void UMetropiaAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		bIsRangedAiming = false;
 		bShouldUseAimPose = false;
 		AimPoseBlendAlpha = 0.f;
+		AimYawOffset = 0.f;
+		AimPitchOffset = 0.f;
+		UpperBodyAimRotation = FRotator::ZeroRotator;
 		MovementAnimationPlayRate = 1.f;
 		MovementDirection = 0.f;
 		bIsReloading = false;
@@ -120,6 +123,19 @@ void UMetropiaAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	bIsRangedAiming = IsValid(CombatCharacter) && CombatCharacter->IsRangedAiming();
 	bShouldUseAimPose = IsValid(CombatCharacter) && CombatCharacter->ShouldUseAimPose();
 	bIsReloading = IsValid(CombatCharacter) && CombatCharacter->IsCombatReloading();
+
+	// 상체를 몸통보다 더 돌려 총이 즉시 커서를 겨냥하게 하는 각도다. ( KAN-698 )
+	// ABP의 Transform (Modify) Bone이 이 값을 스파인 yaw에 적용한다.
+	AimYawOffset = IsValid(CombatCharacter) ? CombatCharacter->GetAimYawOffset() : 0.f;
+
+	// 하늘을 보고 쏘는 포즈용 각도. 스킬이 켜고 끈다. ( KAN-720 )
+	AimPitchOffset = IsValid(CombatCharacter) ? CombatCharacter->GetAimPitchOffset() : 0.f;
+
+	// 위 두 값을 컴포넌트 공간 회전으로 합친 것. 애님 그래프는 이것만 쓰면 된다. ( KAN-720 QA )
+	UpperBodyAimRotation = IsValid(CombatCharacter)
+		? CombatCharacter->GetUpperBodyAimRotation()
+		: FRotator::ZeroRotator;
+
 	const float DefaultMovementAnimationPlayRate = IsValid(CombatCharacter)
 		? CombatCharacter->GetCombatMoveAnimationPlayRate()
 		: 1.f;

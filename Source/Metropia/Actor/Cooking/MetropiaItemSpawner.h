@@ -25,6 +25,9 @@ class METROPIA_API AMetropiaItemSpawner : public AActor, public IMetropiaWorldIn
 public:
 	AMetropiaItemSpawner();
 
+	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+	virtual void SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused) override;
+	
 	UFUNCTION(BlueprintPure, Category="Cooking|Spawner")
 	UStaticMeshComponent* GetSpawnerMesh() const { return SpawnerMesh; }
 
@@ -47,9 +50,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TObjectPtr<ATargetPoint> SpawnPoint;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	TObjectPtr<UMaterialInterface> FocusOverlayMaterial;
 protected:
 	virtual void BeginPlay() override;
-	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
 
 	// 스폰할 아이템이 무엇인지 보여주는 월드 아이콘. WidgetClass는 BP에서 UWorldIconWidget 기반 WBP로 지정한다.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|Spawner")

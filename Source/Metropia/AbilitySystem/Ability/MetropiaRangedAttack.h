@@ -49,6 +49,12 @@ public:
 		bool bReplicateEndAbility,
 		bool bWasCancelled) override;
 
+	// 채워두면 그 ItemId의 무기를 들고 있을 때만 활성화된다. 비우면 아무 원거리 무기나 허용.
+	// 같은 LMB를 공유하는 무기별 사격 어빌리티를 가르기 위한 것으로, 원래 산탄총 전용이던 것을
+	// 라이플에도 쓰려고 베이스로 올렸다. ( 260917 : KAN-477 )
+	UPROPERTY(EditDefaultsOnly, Category="Ranged")
+	FName RequiredWeaponItemId = NAME_None;
+
 	virtual void DecreaseAmmoCount();
 
 	// 현재 탄 분산 반각(도). 분산이 없는 무기(예: 일반 권총)는 기본 0을 반환한다.
@@ -156,6 +162,7 @@ protected:
 	bool HasEquippedRangedWeapon(const FGameplayAbilityActorInfo* ActorInfo) const;
 	virtual bool HasEquippedRangedWeapon() const;
 	virtual bool HasAmmoForShot() const;
+	bool MatchesRequiredWeaponItemId(const FGameplayAbilityActorInfo* ActorInfo) const;
 	virtual bool ShouldFireOnlyOncePerActivation() const;
 	void BindMontageDelegates(UAnimInstance* AnimInstance);
 	void UnbindMontageDelegates();

@@ -6,6 +6,7 @@
 #include "GameFramework/Character.h"
 #include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
+#include "Metropia/Components/Character/MetropiaJustDodgeComponent.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 
 #include "Metropia/Metropia.h"
@@ -185,6 +186,19 @@ void UMetropiaEnemyMeleeAttack::PerformHitCheck()
 		if (!HitActor->Implements<UMetropiaCombatInterface>() || IMetropiaCombatInterface::Execute_IsDead(HitActor))
 		{
 			continue;
+		}
+
+		// 저스트 회피로 이 공격을 흘린 대상은 타격 자체가 없던 것으로 친다. ( KAN-724 )
+		//
+		// 피해만 막으면 부족하다. 아래 OnAttackToActor가 그대로 돌아서, 예를 들어
+		// UMetropiaEnemyStealAmmoAttack이 탄약을 훔쳐 간다. 흘린 공격에 지갑만 털리는 셈이다.
+		if (const UMetropiaJustDodgeComponent* JustDodge =
+			HitActor->FindComponentByClass<UMetropiaJustDodgeComponent>())
+		{
+			if (JustDodge->IsDodgingAttacker(Avatar))
+			{
+				continue;
+			}
 		}
 
 		if (!UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(HitActor))

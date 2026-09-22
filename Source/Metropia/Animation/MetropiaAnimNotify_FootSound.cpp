@@ -2,6 +2,7 @@
 
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 
 void UMetropiaAnimNotify_FootSound::Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation,
                                            const FAnimNotifyEventReference& EventReference)
@@ -10,7 +11,7 @@ void UMetropiaAnimNotify_FootSound::Notify(USkeletalMeshComponent* MeshComp, UAn
 	
 	if (!MeshComp || !MeshComp->GetOwner())
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("Notify::No mesh component!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("Notify::No mesh component!!"));
 		return;
 	}
 	

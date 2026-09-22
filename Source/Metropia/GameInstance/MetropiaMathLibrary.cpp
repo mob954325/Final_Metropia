@@ -40,8 +40,17 @@ FVector UMetropiaMathLibrary::CalculateHybridAimPosition(const FHitResult& Curso
 	const FVector RayOrigin = CursorHit.TraceStart;
 	const FVector RayDirection = (CursorHit.TraceEnd - CursorHit.TraceStart).GetSafeNormal();
 
-	// 목표 높이 평면: 지형 적중 시 지표면 기준, 허공 시 캐릭터 기준. 둘 다 +AimHeightOffset.
-	const float TargetPlaneZ = (CursorHit.bBlockingHit ? CursorHit.ImpactPoint.Z : CharacterZ) + AimHeightOffset;
+	// 목표 높이 평면: 바닥 적중 시 지표면 기준, 벽/허공 시 캐릭터 기준. 둘 다 +AimHeightOffset.
+	//
+	// 벽을 맞았을 때 그 높이를 평면으로 삼으면 안 된다. 벽은 높으므로 평면 Z가 크게 올라가고,
+	// 커서가 바닥과 벽 경계를 넘나들 때마다 조준점이 XY로 수백 cm씩 점프한다. 이 조준점은
+	// 레이저·탄·몸통 회전이 공유하므로 셋이 한꺼번에 떨린다.
+	// 누운 면(바닥·계단참)일 때만 그 높이를 쓰고, 선 면(벽)은 캐릭터 높이로 되돌린다.
+	// 0.7은 UE의 기본 걷기 가능 경사(약 44.8도, cos≈0.71)와 같은 기준이다.
+	constexpr float FloorNormalZThreshold = 0.7f;
+	const bool bHitFloorLikeSurface = CursorHit.bBlockingHit && CursorHit.ImpactNormal.Z >= FloorNormalZThreshold;
+
+	const float TargetPlaneZ = (bHitFloorLikeSurface ? CursorHit.ImpactPoint.Z : CharacterZ) + AimHeightOffset;
 
 	// 광선이 평면과 거의 평행하면(0 나누기 방지) 앞쪽 먼 지점을 임시 조준점으로 반환
 	if (FMath::IsNearlyZero(RayDirection.Z))

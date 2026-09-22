@@ -8,7 +8,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Metropia/AI/MetropiaEnemyAIControllerBase.h"
-#include "Metropia/Components/UI/Interaction/MetropiaInteractionIconComponent.h"
+#include "Metropia/Components/UI/Common/Interaction/MetropiaInteractionIconComponent.h"
 #include "Metropia/UI/Character/MetropiaCharacterHealthBar.h"
 
 AMetropiaEnemyMimicChest::AMetropiaEnemyMimicChest()
@@ -59,7 +59,7 @@ bool AMetropiaEnemyMimicChest::TryWorldInteract_Implementation(AActor* Interacto
 	}
 
 	Wake();
-
+	
 	return true;
 }
 
@@ -104,7 +104,7 @@ void AMetropiaEnemyMimicChest::Wake()
 	{
 		return;
 	}
-
+	
 	if (!AIController->RunBehaviorTreeAsset()) // BT 실행시작
 	{
 		return;
@@ -125,6 +125,35 @@ void AMetropiaEnemyMimicChest::Wake()
 	
 	// 상호작용 위젯 제거
 	InteractionIconComponent->SetInteractionAvailable(false);
+}
+
+void AMetropiaEnemyMimicChest::Sleep()
+{
+	if (!HasAuthority() || !bHasWoken)
+	{
+		return;
+	}
+
+	AMetropiaEnemyAIControllerBase* AIController = Cast<AMetropiaEnemyAIControllerBase>(GetController());
+
+	if (!AIController)
+	{
+		return;
+	}
+
+	if (UBlackboardComponent* Blackboard = AIController->GetBlackboardComponent())
+	{
+		Blackboard->SetValueAsBool(TEXT("IsAwake"), false);
+		Blackboard->ClearValue(AIController->GetPlayerKeyName());
+	}
+
+	AIController->StopAILogic();
+
+	bHasWoken = false;
+	SetInvulnerable(true);
+
+	HealthBarWidgetComponent->SetVisibility(false);
+	InteractionIconComponent->SetInteractionAvailable(true);
 }
 
 bool AMetropiaEnemyMimicChest::IsWake()

@@ -4,6 +4,7 @@
 */
 
 #include "MetropiaCharacter.h"
+#include "Metropia/GameInstance/MetropiaMathLibrary.h"
 
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -31,6 +32,12 @@
 #include "Metropia/Vision/MetropiaVisionVignetteComponent.h"
 #include "Metropia/Vision/MetropiaHitVignetteComponent.h"
 #include "Metropia/Components/Character/MetropiaHitBlurComponent.h"
+#include "Metropia/Vision/MetropiaHitDofComponent.h"
+#include "Metropia/Vision/MetropiaLensFlareComponent.h"
+#include "Metropia/Components/Character/MetropiaRollFxComponent.h"
+#include "Metropia/Components/Character/MetropiaCameraDeadZoneComponent.h"
+#include "Metropia/Components/Character/MetropiaJustDodgeComponent.h"
+#include "Metropia/Components/Character/MetropiaSlowMotionComponent.h"
 #include "Metropia/Game/Dungeon/MetropiaDungeonGameState.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
@@ -40,6 +47,7 @@
 #include "Metropia/UI/Character/MetropiaStaminaThrottleBar.h"
 #include "Components/WidgetComponent.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 namespace MetropiaCharacterWeapon
 {
@@ -87,10 +95,16 @@ AMetropiaCharacter::AMetropiaCharacter()
 	MouseBeamComponent = CreateDefaultSubobject<UMetropiaMouseBeam>("MouseBeamComponent");
 	MouseBeamComponent->SetWeaponComponent(Weapon);
 	CombatMouseChasingComponent = CreateDefaultSubobject<UMetropiaCombatMouseChasing>("CombatMouseChasingComponent");
+	CameraDeadZoneComponent = CreateDefaultSubobject<UMetropiaCameraDeadZoneComponent>("CameraDeadZoneComponent"); // ( 260918 : KAN-723 )
 	RoutingRangeComponent = CreateDefaultSubobject<UMetropiaRoutingRangeComponent>("RoutingRangeComponent");
 	VisionVignetteComponent = CreateDefaultSubobject<UMetropiaVisionVignetteComponent>("VisionVignetteComponent");
 	HitVignetteComponent = CreateDefaultSubobject<UMetropiaHitVignetteComponent>("HitVignetteComponent");
 	HitBlurComponent = CreateDefaultSubobject<UMetropiaHitBlurComponent>("HitBlurComponent");
+	HitDofComponent = CreateDefaultSubobject<UMetropiaHitDofComponent>("HitDofComponent");
+	LensFlareComponent = CreateDefaultSubobject<UMetropiaLensFlareComponent>("LensFlareComponent");
+	RollFxComponent = CreateDefaultSubobject<UMetropiaRollFxComponent>("RollFxComponent");
+	JustDodgeComponent = CreateDefaultSubobject<UMetropiaJustDodgeComponent>("JustDodgeComponent");
+	SlowMotionComponent = CreateDefaultSubobject<UMetropiaSlowMotionComponent>("SlowMotionComponent");
 
 	if (CombatComponent)
 	{
@@ -248,6 +262,7 @@ void AMetropiaCharacter::Tick(float DeltaTime)
 	UpdateCameraProfile(DeltaTime);
 	UpdateStamina(DeltaTime);
 	UpdateFireAimPose(DeltaTime);
+	UpdateSkyAimRecoil(DeltaTime);
 	if (CombatMouseChasingComponent)
 	{
 		CombatMouseChasingComponent->FaceMouseTarget(DeltaTime);
@@ -337,6 +352,16 @@ UMetropiaHitBlurComponent* AMetropiaCharacter::GetHitBlurComponent() const
 	return HitBlurComponent;
 }
 
+UMetropiaHitDofComponent* AMetropiaCharacter::GetHitDofComponent() const
+{
+	return HitDofComponent;
+}
+
+UMetropiaCameraDeadZoneComponent* AMetropiaCharacter::GetCameraDeadZoneComponent() const
+{
+	return CameraDeadZoneComponent;
+}
+
 void AMetropiaCharacter::ClearEquippedWeaponMesh()
 {
 	if (!HasAuthority())
@@ -359,9 +384,11 @@ float AMetropiaCharacter::AdvanceFireAimPoseHold(float RemainingSeconds, float D
 	return FMath::Max(0.f, RemainingSeconds - FMath::Max(0.f, DeltaTime));
 }
 
-bool AMetropiaCharacter::ComputeShouldUseAimPose(bool bInRangedAiming, bool bInFireAimPose)
+bool AMetropiaCharacter::ComputeShouldUseAimPose(
+	const bool bInRangedAiming, const bool bInFireAimPose, const bool bInSkyAimPose)
 {
-	return bInRangedAiming || bInFireAimPose;
+	// 셋 중 하나라도 켜져 있으면 총을 든 조준 자세다. 스킬로 하늘을 볼 때도 마찬가지다.
+	return bInRangedAiming || bInFireAimPose || bInSkyAimPose;
 }
 
 void AMetropiaCharacter::SetRangedAiming(bool bInRangedAiming)
@@ -433,7 +460,7 @@ void AMetropiaCharacter::UpdateFireAimPose(float DeltaTime)
 
 bool AMetropiaCharacter::ShouldUseAimPose() const
 {
-	return ComputeShouldUseAimPose(bIsRangedAiming, bIsFireAimPose);
+	return ComputeShouldUseAimPose(bIsRangedAiming, bIsFireAimPose, bIsSkyAimPose);
 }
 
 void AMetropiaCharacter::SetCombatReloading(bool bInCombatReloading)
@@ -702,13 +729,22 @@ void AMetropiaCharacter::RefreshCombatMoveSpeed()
 
 void AMetropiaCharacter::UpdateRangedAimCameraOffset(float DeltaTime)
 {
-	if (!bEnableRangedAimCameraOffset || !IsLocallyControlled())
+	// 카메라는 보는 사람에게만 의미가 있다.
+	if (!IsLocallyControlled())
 	{
 		return;
 	}
 
+	// 데드존은 조준 밀기와 독립이다. bEnableRangedAimCameraOffset을 꺼도 데드존은 살아 있어야 한다.
+	// 그래서 조준 밀기 가드보다 앞에서 계산한다. ( 260918 : KAN-723 )
+	FVector DeadZoneOffset = FVector::ZeroVector;
+	if (CameraDeadZoneComponent)
+	{
+		DeadZoneOffset = CameraDeadZoneComponent->UpdateAndGetCameraWorldOffset(DeltaTime);
+	}
+
 	FVector WorldOffset = FVector::ZeroVector;
-	if (bIsRangedAiming)
+	if (bEnableRangedAimCameraOffset && bIsRangedAiming)
 	{
 		GetRangedAimCameraWorldOffset(WorldOffset);
 	}
@@ -722,11 +758,14 @@ void AMetropiaCharacter::UpdateRangedAimCameraOffset(float DeltaTime)
 		}
 
 		const FVector TargetOffset = RangedAimCameraOriginalSpringArmTargetOffset + WorldOffset;
+		// 보간 대상은 조준분만이다. 여기에 데드존까지 넣으면 직전 프레임의 데드존 오프셋이
+		// TargetOffset에 남아 있어 보간의 시작점이 오염된다.
 		const FVector NewOffset = RangedAimCameraInterpolationSpeed > 0.f
-			? FMath::VInterpTo(SpringArmComponent->TargetOffset, TargetOffset, DeltaTime, RangedAimCameraInterpolationSpeed)
+			? FMath::VInterpTo(SpringArmComponent->TargetOffset - CachedDeadZoneOffset, TargetOffset, DeltaTime, RangedAimCameraInterpolationSpeed)
 			: TargetOffset;
 
-		SpringArmComponent->TargetOffset = NewOffset;
+		SpringArmComponent->TargetOffset = NewOffset + DeadZoneOffset;
+		CachedDeadZoneOffset = DeadZoneOffset;
 		return;
 	}
 
@@ -778,6 +817,216 @@ bool AMetropiaCharacter::GetRangedAimCameraWorldOffset(FVector& OutWorldOffset) 
 	return true;
 }
 
+float AMetropiaCharacter::ComputeAimYawOffset(float ActorYaw, float DesiredAimYaw, float MaxOffsetDegrees)
+{
+	// 상한이 0 이하면 기능을 끈 것이다. 몸통 회전만으로 조준을 따라간다(예전 동작).
+	if (MaxOffsetDegrees <= 0.f)
+	{
+		return 0.f;
+	}
+
+	// 단순 뺄셈을 쓰면 350도와 10도의 차이가 -340도로 나와 상체가 먼 길로 돌아간다.
+	const float Delta = FMath::FindDeltaAngleDegrees(ActorYaw, DesiredAimYaw);
+
+	return FMath::Clamp(Delta, -MaxOffsetDegrees, MaxOffsetDegrees);
+}
+
+float AMetropiaCharacter::GetAimYawOffset() const
+{
+	// 몸통 회전이 느려지는 것은 조준 중일 때뿐이다(UMetropiaCombatMouseChasing::ComputeFacingRotation).
+	// 조준하지 않을 때는 어긋남이 없으므로 상체도 틀지 않는다.
+	if (!bIsRangedAiming)
+	{
+		return 0.f;
+	}
+
+	FVector AimDirection = FVector::ZeroVector;
+	if (!GetRangedAimWorldDirection(AimDirection))
+	{
+		return 0.f;
+	}
+
+	return ComputeAimYawOffset(GetActorRotation().Yaw, AimDirection.Rotation().Yaw, MaxAimYawOffsetDegrees);
+}
+
+bool AMetropiaCharacter::GetWeaponBarrelWorldYaw(float& OutYaw) const
+{
+	// 소켓 이름은 UMetropiaMouseBeam::MuzzleSocketName / MetropiaAnimNotify_PlaySocketEffect와 같아야 한다.
+	static const FName MuzzleSocketName(TEXT("MuzzleSocket"));
+
+	if (!IsValid(Weapon) || !Weapon->DoesSocketExist(MuzzleSocketName))
+	{
+		return false;
+	}
+
+	// 총열 "축"은 소켓 회전이 정확하다. 다만 "부호"가 무기마다 다르다(wp_002/wp_003은 180도 뒤집혀 있다).
+	FVector BarrelForward = Weapon->GetSocketRotation(MuzzleSocketName).Vector();
+
+	// 부호만 무기 원점 -> 총구 벡터에서 빌려 바로잡는다. 이 벡터 자체를 축으로 쓰면 안 된다.
+	// 그립이 총열보다 아래·뒤에 있어 축이 위로 들려 있고(wp_002는 로컬 (-50,0,+32), 약 33도),
+	// 무기가 기울면 그 수직 성분이 수평 투영으로 새어 들어가 yaw가 흔들린다.
+	// 앞뒤를 가리는 데는 총열 성분이 압도적이라 부호 판정에는 이 벡터로 충분하다.
+	const FVector OriginToMuzzle = Weapon->GetSocketLocation(MuzzleSocketName) - Weapon->GetComponentLocation();
+	if (FVector::DotProduct(BarrelForward, OriginToMuzzle) < 0.0f)
+	{
+		BarrelForward = -BarrelForward;
+	}
+
+	// 총열이 수직에 가까우면 수평 방향을 정할 수 없다.
+	if (FVector2D(BarrelForward.X, BarrelForward.Y).IsNearlyZero())
+	{
+		return false;
+	}
+
+	OutYaw = FMath::RadiansToDegrees(FMath::Atan2(BarrelForward.Y, BarrelForward.X));
+
+	return true;
+}
+
+float AMetropiaCharacter::ClampAimPitchOffset(float PitchOffset, float MaxOffsetDegrees)
+{
+	// 상한이 0 이하면 기능을 끈 것이다.
+	if (MaxOffsetDegrees <= 0.f)
+	{
+		return 0.f;
+	}
+
+	return FMath::Clamp(PitchOffset, -MaxOffsetDegrees, MaxOffsetDegrees);
+}
+
+FRotator AMetropiaCharacter::ComputeUpperBodyAimRotation(
+	const FRotator& MeshRelativeRotation, const float YawOffsetDegrees, const float PitchOffsetDegrees)
+{
+	const FQuat MeshRotation = MeshRelativeRotation.Quaternion();
+
+	// 액터 기준 축을 메시 로컬로 옮긴다. UnrotateVector가 그 방향이다.
+	const FVector RightInMesh = MeshRotation.UnrotateVector(FVector::RightVector);
+	const FVector UpInMesh = MeshRotation.UnrotateVector(FVector::UpVector);
+
+	// 부호를 FRotator와 맞춘다. FRotator의 Pitch가 양수일 때 정면이 위로 가는 것과 같게
+	// 하려면 오른쪽 축 기준으로는 음의 방향으로 돌려야 한다.
+	const FQuat YawRotation(UpInMesh, FMath::DegreesToRadians(YawOffsetDegrees));
+	const FQuat PitchRotation(RightInMesh, FMath::DegreesToRadians(-PitchOffsetDegrees));
+
+	return (YawRotation * PitchRotation).Rotator();
+}
+
+FRotator AMetropiaCharacter::GetUpperBodyAimRotation() const
+{
+	const USkeletalMeshComponent* MeshComponent = GetMesh();
+	const FRotator MeshRelativeRotation =
+		MeshComponent ? MeshComponent->GetRelativeRotation() : FRotator::ZeroRotator;
+
+	// 반동은 조준 각도 위에 얹는다. 쏘지 않는 동안에는 둘 다 0이라 영향이 없다.
+	return ComputeUpperBodyAimRotation(
+		MeshRelativeRotation,
+		GetAimYawOffset() + SkyAimRecoilYaw,
+		AimPitchOffset + SkyAimRecoilPitch);
+}
+
+float AMetropiaCharacter::DecayRecoil(const float Current, const float DeltaSeconds, const float RecoverySpeed)
+{
+	// 회복 속도가 없으면 반동을 남길 이유가 없다. 상체가 젖혀진 채로 굳는 것을 막는다.
+	if (RecoverySpeed <= 0.f)
+	{
+		return 0.f;
+	}
+
+	return FMath::FInterpTo(Current, 0.f, DeltaSeconds, RecoverySpeed);
+}
+
+void AMetropiaCharacter::AddSkyAimRecoil(const float PitchKick, const float YawKick)
+{
+	SkyAimRecoilPitch += PitchKick;
+	SkyAimRecoilYaw += YawKick;
+}
+
+void AMetropiaCharacter::ClearSkyAimRecoil()
+{
+	SkyAimRecoilPitch = 0.f;
+	SkyAimRecoilYaw = 0.f;
+}
+
+void AMetropiaCharacter::UpdateSkyAimRecoil(const float DeltaTime)
+{
+	SkyAimRecoilPitch = DecayRecoil(SkyAimRecoilPitch, DeltaTime, SkyAimRecoilRecoverySpeed);
+	SkyAimRecoilYaw = DecayRecoil(SkyAimRecoilYaw, DeltaTime, SkyAimRecoilRecoverySpeed);
+}
+
+float AMetropiaCharacter::ComputeStaminaRefund(const float Cost, const float Ratio)
+{
+	// 비율이 1을 넘으면 구를수록 스태미나가 늘어나고, 음수면 구르기 비용이 두 번 나간다. 둘 다 막는다.
+	return FMath::Max(Cost, 0.f) * FMath::Clamp(Ratio, 0.f, 1.f);
+}
+
+void AMetropiaCharacter::RestoreStamina(const float Amount)
+{
+	if (!AttributeSet || Amount <= 0.f)
+	{
+		return;
+	}
+
+	// 최대치를 넘기면 다음 소모 때 한 번에 빠져 이상하게 보인다.
+	AttributeSet->SetStamina(
+		FMath::Min(AttributeSet->GetStamina() + Amount, AttributeSet->GetMaxStamina()));
+}
+
+void AMetropiaCharacter::StartJustDodgeInvulnerability()
+{
+	bJustDodgeInvulnerable = true;
+
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		// 월드가 없으면 풀어 줄 타이머도 없다. 무적인 채로 굳는 것보다 낫다.
+		bJustDodgeInvulnerable = false;
+		return;
+	}
+
+	// 파괴된 액터에 쓰지 않도록 약참조로 묶는다. raw 람다는 타이머 매니저가 소유 객체를
+	// 알지 못해(FTimerFunction의 GetBoundObject가 항상 null) 액터가 죽어도 그대로 호출된다.
+	// 같은 파일의 SetPhysicsDelyTimer가 같은 이유로 이 패턴을 쓴다.
+	// 연달아 저스트가 나면 타이머를 다시 건다. SetTimer가 기존 것을 알아서 지운다.
+	World->GetTimerManager().SetTimer(
+		JustDodgeInvulnerableTimerHandle,
+		FTimerDelegate::CreateWeakLambda(this, [this]() { bJustDodgeInvulnerable = false; }),
+		FMath::Max(JustDodgeInvulnerableDuration, 0.01f),
+		false);
+}
+
+void AMetropiaCharacter::OnJustDodgeSucceeded(const float RefundBase)
+{
+	StartJustDodgeInvulnerability();
+
+	RestoreStamina(ComputeStaminaRefund(RefundBase, JustDodgeStaminaRefundRatio));
+
+	if (SlowMotionComponent)
+	{
+		SlowMotionComponent->TriggerSlowMotion();
+	}
+}
+
+void AMetropiaCharacter::SetSkyAimPitchOffset(float InPitchOffset)
+{
+	AimPitchOffset = ClampAimPitchOffset(InPitchOffset, MaxAimPitchOffsetDegrees);
+
+	// 각도가 걸려 있는 동안은 조준 자세를 쓴다. 따로 플래그를 받지 않고 여기서 끌어내는 이유는,
+	// 상체를 돌려 두고 조준 자세를 안 켜는 경우가 없기 때문이다. 호출부가 하나를 빼먹을 일이 없다.
+	bIsSkyAimPose = !FMath::IsNearlyZero(AimPitchOffset);
+}
+
+float AMetropiaCharacter::ClampAimYawToVisual(float DesiredAimYaw) const
+{
+	// 조준 중이 아니면 몸통이 즉시 돌아가므로 어긋남이 없다. 자를 것도 없다.
+	if (!bIsRangedAiming)
+	{
+		return DesiredAimYaw;
+	}
+
+	const float ActorYaw = GetActorRotation().Yaw;
+	return ActorYaw + ComputeAimYawOffset(ActorYaw, DesiredAimYaw, MaxAimYawOffsetDegrees);
+}
+
 bool AMetropiaCharacter::GetRangedAimWorldDirection(FVector& OutDirection) const
 {
 	OutDirection = FVector::ZeroVector;
@@ -798,7 +1047,9 @@ bool AMetropiaCharacter::GetRangedAimWorldDirection(FVector& OutDirection) const
 	bool bHasTargetLocation = PlayerController->GetHitResultUnderCursor(RangedAimCameraTraceChannel.GetValue(), true, CursorHit);
 	if (bHasTargetLocation)
 	{
-		TargetLocation = CursorHit.bBlockingHit ? CursorHit.ImpactPoint : CursorHit.TraceEnd;
+		// 몸통 회전(UMetropiaCombatMouseChasing)·탄·레이저와 똑같은 조준점을 써야 한다.
+		// 생 ImpactPoint를 쓰면 같은 커서인데도 상체만 다른 곳을 겨눠 총이 빗나가 보인다. ( 260917 )
+		TargetLocation = UMetropiaMathLibrary::CalculateHybridAimPosition(CursorHit, GetActorLocation().Z);
 	}
 	else
 	{
@@ -987,11 +1238,20 @@ void AMetropiaCharacter::OnHit_Implementation(AActor* SourceActor, AActor* Targe
 	{
 		HitBlurComponent->TriggerHitBlur();
 	}
+
+	// 피격 스택 DOF (KAN-710). 이 경로는 적이 맞았을 때도 지나가므로,
+	// 플레이어만 걸러내는 일은 컴포넌트 안에서 한다.
+	if (HitDofComponent)
+	{
+		HitDofComponent->AddHitStack();
+	}
 }
 
 bool AMetropiaCharacter::IsInvulnerable_Implementation() const
 {
-	return false;
+	// 저스트 회피로 얻은 짧은 무적. MetropiaAttributeSet::PostGameplayEffectExecute가
+	// 모든 속성 변경 전에 이 값을 보고 건너뛴다. 위장한 미믹 상자가 쓰는 것과 같은 경로다.
+	return bJustDodgeInvulnerable;
 }
 
 TArray<FInteractionMontageContainer> AMetropiaCharacter::GetInteractionMontages_Implementation()

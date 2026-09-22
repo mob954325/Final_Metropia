@@ -40,7 +40,7 @@ public:
 	void ProcessTargetForgotten(AActor* Actor);
 	
 	FName GetPlayerKeyName() const;
-	void StopAILogicOnDeath();
+	void StopAILogic();
 	
 	bool RunBehaviorTreeAsset();
 	void ReevaluateSight();

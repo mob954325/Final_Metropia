@@ -3,8 +3,8 @@
 #include "BusinessFoodDragDropOperation.h"
 #include "BusinessFoodEntryWidget.h"
 #include "CommonListView.h"
+#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/UI/Business/Item/Wrapper/BusinessItemWrapperBase.h"
-#include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/UI/Business/Item/Wrapper/BusinessFoodWrapper.h"
 
 void UBusinessFoodListViewBase::NativeConstruct()
@@ -62,7 +62,7 @@ void UBusinessFoodListViewBase::AddItem(UBusinessItemWrapperBase* ItemWrapper)
 {
 	if (!IsValid(ItemWrapper))
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("AddItem : ItemWrapper not valid!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("AddItem : ItemWrapper not valid!!"));
 		return;
 	}
 	
@@ -80,7 +80,7 @@ void UBusinessFoodListViewBase::AddItem(UBusinessItemWrapperBase* ItemWrapper)
 		}
 	default:
 		{
-			UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("AddItem : Item's Category has wrong value!!"));
+			UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("AddItem : Item's Category has wrong value!!"));
 			break;
 		}
 	}
@@ -97,7 +97,7 @@ void UBusinessFoodListViewBase::AddFood(UBusinessItemWrapperBase* ItemWrapper)
 {
 	if (!IsValid(ItemWrapper))
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("AddFood : ItemWrapper not valid!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("AddFood : ItemWrapper not valid!!"));
 		return;
 	}
 	
@@ -135,7 +135,7 @@ void UBusinessFoodListViewBase::AddFood(UBusinessItemWrapperBase* ItemWrapper)
 	}
 	else
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("AddFood : ItemWrapper cast Failed!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("AddFood : ItemWrapper cast Failed!!"));
 	}
 }
 
@@ -156,7 +156,7 @@ void UBusinessFoodListViewBase::DragDetectedHandler(UObject* Object)
 		FoodListView->GetEntryWidgetFromItem<UBusinessFoodEntryWidget>(WrapperBase)->UpdateEntry();
 	}
 	else
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("DragDetectedHandler : WrapperBase cast Failed!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("DragDetectedHandler : WrapperBase cast Failed!!"));
 }
 
 void UBusinessFoodListViewBase::DragCancelledHandler(const FDragDropEvent& DragDropEvent)
@@ -179,7 +179,7 @@ void UBusinessFoodListViewBase::DropSuccessHandler()
 {
 	if (!IsValid(DraggingItemObject))
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this,TEXT("DragAcceptHandler : SourceWrapper not valid!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this,TEXT("DragAcceptHandler : SourceWrapper not valid!!"));
 		return;
 	}
 	

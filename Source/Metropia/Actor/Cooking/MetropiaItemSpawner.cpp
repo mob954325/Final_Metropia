@@ -102,3 +102,20 @@ bool AMetropiaItemSpawner::TryWorldInteract_Implementation(AActor* Interactor)
 
 	return HeldItemComponent->TryAcquireItem(ItemActorClass);
 }
+
+void AMetropiaItemSpawner::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
+{
+	if (!IsValid(SpawnerMesh))
+	{
+		return;
+	}
+	
+	if (bFocused)
+	{
+		SpawnerMesh->SetOverlayMaterial(FocusOverlayMaterial);		
+	}
+	else
+	{
+		SpawnerMesh->SetOverlayMaterial(nullptr);		
+	}
+}

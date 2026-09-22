@@ -250,7 +250,15 @@ void AMetropiaTrainArea::OnMoveSplineTriggerBeginOverlap(UPrimitiveComponent* Ov
 		return;
 	}
 	
-	MoveToEnemySpawnPoint();	
+	// 스폰 무시할 건지 확인하기
+	if (bIsIgnoreSpawnerArea)
+	{
+		MoveToEndPoint();  
+	}
+	else
+	{
+		MoveToEnemySpawnPoint();		
+	}
 }
 
 void AMetropiaTrainArea::OnMoveTimelineUpdate(float Alpha)

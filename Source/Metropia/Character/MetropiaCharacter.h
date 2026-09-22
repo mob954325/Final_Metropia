@@ -6,6 +6,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Metropia/CollisionChannels.h"
 #include "AbilitySystemInterface.h"
 #include "GenericTeamAgentInterface.h" // 적이 ai perception을 사용해서 추가함 ( 260519 : 이성호 )
 #include "Metropia/Interface/MetropiaCombatInterface.h"
@@ -32,6 +33,12 @@ class UMetropiaRoutingRangeComponent;
 class UMetropiaVisionVignetteComponent;
 class UMetropiaHitVignetteComponent;
 class UMetropiaHitBlurComponent;
+class UMetropiaHitDofComponent;
+class UMetropiaLensFlareComponent;
+class UMetropiaRollFxComponent;
+class UMetropiaCameraDeadZoneComponent;
+class UMetropiaJustDodgeComponent;
+class UMetropiaSlowMotionComponent;
 class UAnimMontage;
 class UCameraComponent;
 class USkeletalMesh;
@@ -97,6 +104,12 @@ public:
 	UFUNCTION(BlueprintPure, Category="Combat")
 	UMetropiaHitBlurComponent* GetHitBlurComponent() const;
 
+	UFUNCTION(BlueprintPure, Category="Combat")
+	UMetropiaHitDofComponent* GetHitDofComponent() const;
+
+	UFUNCTION(BlueprintPure, Category="Camera")
+	UMetropiaCameraDeadZoneComponent* GetCameraDeadZoneComponent() const;
+
 	UFUNCTION(BlueprintCallable, Category="Combat|Weapon")
 	void ClearEquippedWeaponMesh();
 
@@ -113,6 +126,137 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category="Combat|Aim")
 	bool GetRangedAimWorldDirection(FVector& OutDirection) const;
+
+	/**
+	 * 상체가 몸통보다 더 돌아야 하는 각도(도). ABP가 이 값만큼 스파인을 돌린다. ( KAN-698 )
+	 *
+	 * 조준 중에는 몸통이 초당 AimingRotationInterpSpeed로만 따라오므로, 그 사이 조준 방향과
+	 * 총이 향한 방향이 어긋난다. 레이저가 총열이 아니라 총 옆구리에서 꺾여 나가 보이는 것이
+	 * 그 어긋남이다. 상체를 먼저 돌려 총이 즉시 커서를 겨냥하게 만든다.
+	 */
+	UFUNCTION(BlueprintPure, Category="Combat|Aim")
+	float GetAimYawOffset() const;
+
+	/**
+	 * 조준하려는 yaw를 "총이 실제로 향할 수 있는" yaw로 잘라 돌려준다. 레이저와 탄이 같이 쓴다.
+	 *
+	 * 상체 오프셋이 차이를 다 덮으면 넣은 값이 그대로 나온다(= 커서 방향). 상한을 넘는
+	 * 만큼만 잘려서 총열을 따른다. 그래서 레이저와 탄이 언제나 총이 향한 곳으로 나간다.
+	 *
+	 * 총구 소켓의 회전을 쓰지 않는 이유가 있다. 무기마다 MuzzleSocket 회전이 제각각이라
+	 * (SKM_wp_002/wp_003은 총열 반대쪽을 본다) 소켓 forward를 믿으면 그 무기는 뒤로 쏜다.
+	 * 지금까지 소켓의 위치만 쓰고 회전은 쓰지 않아 드러나지 않았던 문제다.
+	 *
+	 * 커서를 다시 묻지 않고 넘겨받은 값만 자르는 형태인 이유는, 어빌리티가 서버에서도 돌기
+	 * 때문이다. 커서는 로컬에만 있으므로 여기서 조회하면 서버에서 엉뚱한 방향이 된다.
+	 */
+	UFUNCTION(BlueprintPure, Category="Combat|Aim")
+	float ClampAimYawToVisual(float DesiredAimYaw) const;
+
+	/**
+	 * 상체를 하늘 쪽으로 트는 각도(도, 음수가 위)를 설정한다. 스킬이 켜고 끈다. ( KAN-720 )
+	 *
+	 * yaw 오프셋(KAN-698)과 달리 이것은 회전 지연을 보정하는 것이 아니다. 하늘을 보고 쏘는
+	 * 포즈를 의도적으로 만드는 값이라, KAN-698의 결론이 어떻게 나든 영향받지 않는다.
+	 */
+	UFUNCTION(BlueprintCallable, Category="Combat|Aim")
+	void SetSkyAimPitchOffset(float InPitchOffset);
+
+	UFUNCTION(BlueprintPure, Category="Combat|Aim")
+	float GetAimPitchOffset() const { return AimPitchOffset; }
+
+	// 허리가 접혀 보이지 않도록 상한 안으로 자른다. 월드 없이 테스트하기 위해 분리했다.
+	static float ClampAimPitchOffset(float PitchOffset, float MaxOffsetDegrees);
+
+	// ABP가 조준 포즈를 켜야 하는지. 우클릭 조준, 사격 홀드, 스킬의 하늘 조준 중 하나라도
+	// 켜져 있으면 true. 상태가 없는 순수 함수라 월드 없이 테스트한다.
+	static bool ComputeShouldUseAimPose(bool bIsRangedAiming, bool bIsFireAimPose, bool bIsSkyAimPose);
+
+	/**
+	 * 저스트 회피가 성공했을 때 캐릭터가 할 일을 한 번에 한다. 무적, 스태미나 환급, 연출.
+	 *
+	 * 어빌리티가 세 곳을 따로 부르지 않게 모아 둔 이유는, 수치와 컴포넌트를 캐릭터가
+	 * 들고 있기 때문이다. 보상을 바꿀 때 어빌리티를 건드릴 일이 없다.
+	 *
+	 * @param RefundBase 환급 비율을 곱할 기준값. 구르기가 쓴 스태미나 비용을 넘긴다.
+	 */
+	void OnJustDodgeSucceeded(float RefundBase);
+
+	/**
+	 * 저스트 무적을 건다. 지속 시간이 지나면 타이머가 자동으로 푼다.
+	 *
+	 * 이 타이머는 게임 시간으로 돈다(연출 컴포넌트와 달리 실제 시간이 아니다). 즉 슬로우모션이
+	 * 도는 동안 무적이 실제 초로는 더 오래 간다. 의도한 것이다 -- 무적의 목적이 "흘리기로 한
+	 * 그 공격"을 덮는 것이고, 그 공격도 함께 느려지기 때문이다.
+	 */
+	void StartJustDodgeInvulnerability();
+
+	// 스태미나를 돌려준다. 최대치를 넘지 않는다.
+	void RestoreStamina(float Amount);
+
+	// 돌려줄 양. 비율을 0~1로 자른다. 월드 없이 테스트하기 위해 분리했다.
+	static float ComputeStaminaRefund(float Cost, float Ratio);
+
+	/**
+	 * 하늘 사격 반동을 한 번 준다. 상체가 확 젖혀졌다가 시간에 따라 제자리로 돌아온다. ( KAN-720 )
+	 *
+	 * 몽타주를 쓰지 않는 이유가 있다. 사격 몽타주에는 총알을 스폰하는 노티파이가 붙어 있어서
+	 * 그대로 재생하면 하늘 사격에 실제 탄이 나간다. 상체 각도만 흔들면 탄 없이 느낌만 남는다.
+	 *
+	 * @param PitchKick 위로 젖혀지는 각도
+	 * @param YawKick 좌우로 흔들리는 각도. 매 발 부호를 바꾸면 지터처럼 보인다.
+	 */
+	void AddSkyAimRecoil(float PitchKick, float YawKick);
+
+	/** 남은 반동을 즉시 없앤다. 스킬이 끝날 때 부른다. */
+	void ClearSkyAimRecoil();
+
+	// 반동이 0으로 돌아오는 계산. 월드 없이 테스트하기 위해 분리했다.
+	static float DecayRecoil(float Current, float DeltaSeconds, float RecoverySpeed);
+
+	/**
+	 * 상체를 틀 회전을 애님 그래프가 쓰는 컴포넌트 공간 기준으로 만든다. ( KAN-720 QA )
+	 *
+	 * 왜 따로 만드는가. Transform (Modify) Bone은 회전을 컴포넌트 공간으로 받는데,
+	 * 캐릭터 메시는 보통 yaw -90도로 붙어 있어 컴포넌트 공간의 축이 액터 축과 다르다.
+	 * 그 상태에서 FRotator의 Pitch(정의상 Y축 회전)를 그대로 주면 캐릭터의 정면 축을
+	 * 중심으로 돌아서 위를 보는 대신 옆으로 접힌다. 실제로 그렇게 접혔다.
+	 *
+	 * 그래서 액터 기준의 오른쪽/위 축을 메시 로컬로 옮긴 뒤 그 축을 중심으로 돌린다.
+	 * 메시가 어떤 각도로 붙어 있어도 결과가 같다.
+	 *
+	 * @param MeshRelativeRotation 스켈레탈 메시 컴포넌트의 상대 회전
+	 * @param YawOffsetDegrees 좌우 오프셋(양수가 오른쪽)
+	 * @param PitchOffsetDegrees 상하 오프셋(양수가 위)
+	 */
+	static FRotator ComputeUpperBodyAimRotation(
+		const FRotator& MeshRelativeRotation, float YawOffsetDegrees, float PitchOffsetDegrees);
+
+	/** 애님 그래프가 스파인에 그대로 꽂아 쓰는 회전. yaw와 pitch를 합쳐서 준다. */
+	FRotator GetUpperBodyAimRotation() const;
+
+	/**
+	 * 총열이 실제로 향한 월드 yaw. 애니메이션이 만들어 낸 결과를 그대로 읽는다. ( KAN-698 후속 )
+	 *
+	 * ClampAimYawToVisual은 총열 각도를 ActorYaw + 상체 오프셋으로 "예측"한다. 그런데 최종
+	 * 총열 각도에는 그 시점 로코모션 포즈가 총을 들고 있는 각도까지 섞여 있어서, 휙 도는
+	 * 동안 예측이 실제와 크게 벌어진다. 레이저가 총 옆으로 꺾여 나가 보이는 것이 그 차이다.
+	 *
+	 * 총열 축은 소켓 "회전"에서 얻는다. 축 자체는 이쪽이 정확하다. 문제는 부호뿐이라
+	 * (wp_002/wp_003은 소켓 yaw가 0인데 총열은 -X를 본다) 앞뒤만 "무기 원점 -> 총구"
+	 * 벡터로 바로잡는다. 그 벡터를 축으로 직접 쓰면 그립 오프셋 때문에 위로 들려 있어
+	 * 무기가 기울 때 yaw가 흔들린다. 아이소메트릭 시점이라 yaw만 쓴다.
+	 *
+	 * @return 무기가 없거나 총구가 원점 바로 위라 수평 방향을 정할 수 없으면 false.
+	 */
+	UFUNCTION(BlueprintPure, Category="Combat|Aim")
+	bool GetWeaponBarrelWorldYaw(float& OutYaw) const;
+
+	/**
+	 * 몸통 yaw와 조준 yaw의 차를 상한 안으로 잘라 돌려준다. 월드 없이 테스트하기 위해 분리했다.
+	 * 각도 경계(0/360)를 넘어갈 때 먼 쪽으로 돌지 않도록 최단 회전각으로 계산한다.
+	 */
+	static float ComputeAimYawOffset(float ActorYaw, float DesiredAimYaw, float MaxOffsetDegrees);
 
 	// 사격 순간 호출. 조준 포즈 홀드를 처음부터 다시 시작한다.
 	void BeginFireAimPose();
@@ -218,9 +362,6 @@ protected:
 	// 사격 조준 포즈 홀드를 DeltaTime만큼 차감한다. 0 아래로 내려가지 않는다.
 	static float AdvanceFireAimPoseHold(float RemainingSeconds, float DeltaTime);
 
-	// ABP가 조준 포즈를 켜야 하는지. 우클릭 조준 중이거나 사격 홀드 중이면 true.
-	static bool ComputeShouldUseAimPose(bool bIsRangedAiming, bool bIsFireAimPose);
-
 	// GAS 초기화와 시작 Ability / Attribute 적용
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaAbilitySetupComponent> AbilitySetupComponent;
@@ -280,6 +421,49 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaHitBlurComponent> HitBlurComponent;
 
+	// 맞을수록 스택이 쌓여 초점이 흐려진다. 플레이어가 맞았을 때만 반응한다 (KAN-710).
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UMetropiaHitDofComponent> HitDofComponent;
+
+	// 몬스터가 화면에 처음 들어왔을 때 렌즈 플레어를 터뜨린다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UMetropiaLensFlareComponent> LensFlareComponent;
+
+	// 구르기 연출(땅 차기 / 바디 트레일 / 잔상 / 착지 더스트). ( KAN-712 )
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UMetropiaRollFxComponent> RollFxComponent;
+
+	// 저스트 회피 판정 창. 적 몽타주의 노티파이가 이 컴포넌트에 창을 연다. ( KAN-724 )
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UMetropiaJustDodgeComponent> JustDodgeComponent;
+
+	// 저스트 성공 연출(전역 시간 딥 + 소유자 가속). ( KAN-724 )
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UMetropiaSlowMotionComponent> SlowMotionComponent;
+
+	// 캐릭터가 조금 움직이는 동안은 화면을 붙들어 두고, 멀어지면 천천히 따라간다. ( KAN-723 )
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UMetropiaCameraDeadZoneComponent> CameraDeadZoneComponent;
+
+	/**
+	 * 상체 에임 오프셋의 상한(도). 이 각도를 넘는 차이는 몸통 회전이 따라잡는다.
+	 * 크게 잡을수록 총이 커서를 빨리 겨냥하지만, 허리가 꺾여 부러진 것처럼 보이기 시작한다.
+	 * 0으로 두면 기능이 꺼진다(예전 동작과 같아진다).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", ClampMax="90.0", UIMin="0.0", UIMax="90.0"))
+	float MaxAimYawOffsetDegrees = 40.f;
+
+	/**
+	 * 상체 pitch 오프셋의 상한(도). 넘으면 허리가 접힌 것처럼 보인다.
+	 * 0으로 두면 기능이 꺼진다.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", ClampMax="90.0", UIMin="0.0", UIMax="90.0"))
+	float MaxAimPitchOffsetDegrees = 80.f;
+
+	// 지금 적용 중인 상체 pitch 오프셋. SetSkyAimPitchOffset으로만 바뀐다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Aim")
+	float AimPitchOffset = 0.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim")
 	bool bEnableRangedAimCameraOffset = true;
 
@@ -289,8 +473,16 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim", meta=(ClampMin="0.0", UIMin="0.0"))
 	float RangedAimCameraInterpolationSpeed = 8.f;
 
+	/**
+	 * 커서 조준점을 구할 때 쓰는 트레이스 채널이다.
+	 *
+	 * 반드시 MouseAim이어야 한다. 레벨에는 조준 전용으로 깔아 둔 보이지 않는 바닥판이 있고
+	 * (MouseAimOnly 프로파일), 그것만 이 채널을 막는다. Visibility로 재면 그 판을 통과해
+	 * 엉뚱한 지점을 집으므로, 몸통·탄·레이저가 겨누는 곳과 상체가 겨누는 곳이 갈라진다.
+	 * 실제로 그 어긋남이 총이 조준 방향에서 6~34도 빗나가 보이는 증상이었다. ( 260917 )
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim")
-	TEnumAsByte<ECollisionChannel> RangedAimCameraTraceChannel = ECC_Visibility;
+	TEnumAsByte<ECollisionChannel> RangedAimCameraTraceChannel = ECC_MouseAim;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Movement", meta=(ClampMin="0.0", UIMin="0.0"))
 	float CombatBaseRunSpeed = 0.f;
@@ -382,6 +574,38 @@ private:
 	UPROPERTY(Replicated)
 	bool bIsFireAimPose = false;
 
+	// 매 틱 반동을 0으로 되돌린다.
+	void UpdateSkyAimRecoil(float DeltaTime);
+
+	// 하늘 사격 반동. 쏠 때마다 더해지고 매 틱 0으로 돌아온다.
+	float SkyAimRecoilPitch = 0.f;
+	float SkyAimRecoilYaw = 0.f;
+
+	// 반동이 돌아오는 속도. 클수록 빨리 제자리로 온다.
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Aim", meta=(ClampMin="0.1"))
+	float SkyAimRecoilRecoverySpeed = 9.f;
+
+	// 스킬이 상체를 하늘로 돌리고 있는 동안 켜진다. 그 사이에는 총을 든 조준 자세를 쓴다.
+	// 아이들 자세로 하늘을 보면 총이 내려가 있어 "쏘는 중"으로 안 보인다. ( KAN-720 )
+	bool bIsSkyAimPose = false;
+
+	// 저스트 회피로 얻은 짧은 무적. 참인 동안 모든 속성 변경(피해 포함)이 무시된다. ( KAN-724 )
+	bool bJustDodgeInvulnerable = false;
+
+	// 저스트 회피 무적 지속 시간(초). 게임 시간 기준이라 슬로우모션 연출(SlowMotionComponent) 동안은
+	// 실제 시계로 더 오래 간다. 기본값 기준: 연출 0.35초 동안 게임 시간은 0.35 * 0.25 = 0.0875초만
+	// 흐르고, 남은 0.45 - 0.0875 = 0.3625초가 연출이 끝난 뒤 정상 속도로 마저 흐른다. 그래서 설정값
+	// 0.45초는 실제로는 0.35 + 0.3625 = 약 0.71초 동안 지속된다. 디자이너가 체감으로 값을 조정할 때
+	// 참고할 실제 지속 시간이다.
+	UPROPERTY(EditDefaultsOnly, Category="Combat|JustDodge", meta=(ClampMin="0.01"))
+	float JustDodgeInvulnerableDuration = 0.45f;
+
+	// 저스트 성공 시 돌려받는 스태미나 비율. 구르기 비용에 곱한다.
+	UPROPERTY(EditDefaultsOnly, Category="Combat|JustDodge", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float JustDodgeStaminaRefundRatio = 0.6f;
+
+	FTimerHandle JustDodgeInvulnerableTimerHandle;
+
 	// 남은 홀드 시간(초). 복제하지 않는다 — 권위와 예측 양쪽에서 각자 굴린다.
 	float FireAimPoseRemainingSeconds = 0.f;
 
@@ -410,6 +634,10 @@ private:
 	TWeakObjectPtr<USceneComponent> RangedAimCameraOffsetComponent;
 	FVector RangedAimCameraOriginalRelativeLocation = FVector::ZeroVector;
 	bool bHasRangedAimCameraOriginalRelativeLocation = false;
+
+	// 직전 프레임에 TargetOffset에 더한 데드존 분. 조준 보간의 시작점에서 다시 빼야
+	// 데드존이 조준 보간에 섞여 들어가지 않는다. ( 260918 : KAN-723 )
+	FVector CachedDeadZoneOffset = FVector::ZeroVector;
 
 	TWeakObjectPtr<USpringArmComponent> RangedAimCameraSpringArmComponent;
 	FVector RangedAimCameraOriginalSpringArmTargetOffset = FVector::ZeroVector;

@@ -26,20 +26,9 @@ class METROPIA_API UMetropiaShotgunRangedAttack : public UMetropiaRangedAttack
 public:
 	virtual float GetCurrentSpreadAngle() const override;
 
-	// 이 값이 채워져 있으면, 장착된 원거리 무기의 ItemId가 이 값과 일치할 때만 활성화 가능하다.
-	// 비워두면(NAME_None) 기존 UMetropiaRangedAttack과 동일하게 아무 원거리 무기나 허용한다.
-	// CanActivateAbility()가 호출될 때마다 그 순간의 실제 장착 상태를 다시 조회하므로,
-	// 무기를 교체한 직후의 다음 발사 입력부터 바로 반영된다(캐싱 없음).
-	UPROPERTY(EditDefaultsOnly, Category="Shotgun")
-	FName RequiredWeaponItemId = NAME_None;
-
-	// 부모(UMetropiaRangedAttack)의 선언이 public이므로 오버라이드도 동일하게 public을 유지한다.
-	virtual bool CanActivateAbility(
-		const FGameplayAbilitySpecHandle Handle,
-		const FGameplayAbilityActorInfo* ActorInfo,
-		const FGameplayTagContainer* SourceTags = nullptr,
-		const FGameplayTagContainer* TargetTags = nullptr,
-		FGameplayTagContainer* OptionalRelevantTags = nullptr) const override;
+	// RequiredWeaponItemId와 그 판정은 UMetropiaRangedAttack으로 올렸다. ( 260917 : KAN-477 )
+	// 라이플 등 다른 무기별 사격 어빌리티도 같은 장치가 필요해졌기 때문이다.
+	// 기존 GA_ShotgunRangedAttack의 값(wp_003)은 프로퍼티 이름이 같아 그대로 이어진다.
 
 protected:
 	virtual bool ShouldFireOnlyOncePerActivation() const override { return false; }

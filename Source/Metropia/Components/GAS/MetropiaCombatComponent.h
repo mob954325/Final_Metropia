@@ -47,6 +47,13 @@ public:
 	// 전투 소켓 태그에 맞는 실제 월드 위치를 반환
 	FVector GetCombatSocketLocation(const FGameplayTag& SocketTag) const;
 
+#if WITH_EDITOR
+	// 공격 몽타주 목록에 한 줄 추가한다. 에디터 스크립트 전용. ( 260917 : KAN-477 )
+	// FMontageTagContainer의 필드가 전부 EditDefaultsOnly라 파이썬에서 인스턴스에 못 쓴다.
+	// 같은 태그가 이미 있으면 아무것도 하지 않고 false를 돌려준다.
+	bool AddAttackMontageEntry(const FGameplayTag& MontageTag, UAnimMontage* Montage, const FGameplayTag& SocketTag);
+#endif
+
 protected:
 	// 공격 태그와 몽타주를 묶어둔 목록
 	// Montage.Attack.1 같은 태그로 어떤 몽타주를 재생할지 찾습니다

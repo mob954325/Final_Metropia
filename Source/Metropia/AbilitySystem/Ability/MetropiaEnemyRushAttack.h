@@ -64,6 +64,8 @@ protected:
 	void UnbindMontageDelegates();
 	bool IsNotifyValid(const FBranchingPointNotifyPayload& BranchingPointNotifyPayload) const;
 	
+	void ApplyRushDamage(AActor* OtherActor);
+	
 	// CombatComponent에서 공격 몽타주를 검색할 Gameplay Tag.
 	UPROPERTY(EditDefaultsOnly, Category="Rush Attack")
 	FGameplayTag AttackMontageTag;

@@ -10,6 +10,7 @@
 #include "MetropiaEnemyStatsDataAsset.h"
 #include "MetropiaEnemyCharacterBase.generated.h"
 
+class USphereComponent;
 class AMetropiaLootableActor;
 class UMetropiaVisibilityGatedComponent;
 class UInv_InventoryComponent;
@@ -46,10 +47,9 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void Tick(float DeltaSeconds) override;
 
 public:
-	virtual void Tick(float DeltaTime) override;
-
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 
 	UFUNCTION(blueprintCallable)
@@ -116,6 +116,15 @@ protected:
 	// 주의: 스켈레탈 메시에 임펄스를 주므로 물리 시뮬레이션이 켜진 뒤(= 사망 후 래그돌)에만 의미가 있다.
 	void KnockBackToAttacker(AActor* Actor);
 
+	// 사망 래그돌이 이동한 위치에 맞춰 액터 루트(캡슐)의 XY 위치를 보정한다.
+	void SyncCapsuleLocationToMesh();
+
+	// 사망 후 래그돌 위치를 캡슐에 반영하기까지 기다리는 시간.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Combat", meta=(ClampMin="0.0"))
+	float CapsuleLocationSyncDelay = 1.f;
+
+	FTimerHandle CapsuleLocationSyncTimerHandle;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Combat")
 	float KnockBackPower = 3850.f;
 
@@ -170,12 +179,28 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaVisibilityGatedComponent> VisibilityGatedComponent;
 	
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Components")
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Components|Loot")
 	TSubclassOf<AMetropiaLootableActor> LootableActorClass; // 사망 시 생성할 시체 주머니
 
 	// 피격 순간 짧게 시간을 늦춰 타격의 무게를 만드는 컴포넌트 ( 260908 : KAN-590 )
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaHitStopComponent> HitStopComponent;
+	
+	// Eye 
+	void UpdateEyeGlowDirection();
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category="Components")
+	TObjectPtr<UStaticMeshComponent> LeftEyeSphereComponent;
+	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category="Components")
+	TObjectPtr<UStaticMeshComponent> RightEyeSphereComponent;
+	
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> LeftEyeMaterialInstance;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> RightEyeMaterialInstance;
+	
+	UFUNCTION()
+	void SetDeactiveEyeGlow(bool bIsVisible);
 
 private:
 	AMetropiaLootableActor* CreateLootableActor();

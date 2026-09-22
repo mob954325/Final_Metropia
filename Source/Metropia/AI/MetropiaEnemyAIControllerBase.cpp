@@ -86,14 +86,14 @@ FName AMetropiaEnemyAIControllerBase::GetPlayerKeyName() const
 	return playerKeyName;
 }
 
-void AMetropiaEnemyAIControllerBase::StopAILogicOnDeath()
+void AMetropiaEnemyAIControllerBase::StopAILogic()
 {
 	StopMovement();
 	ClearFocus(EAIFocusPriority::Gameplay);
 
 	if (BrainComponent)
 	{
-		BrainComponent->StopLogic(TEXT("Enemy died"));
+		BrainComponent->StopLogic(TEXT("Enemy Ai logic stopped"));
 	}
 }
 

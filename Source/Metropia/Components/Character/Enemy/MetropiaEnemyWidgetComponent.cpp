@@ -6,7 +6,8 @@
 
 UMetropiaEnemyWidgetComponent::UMetropiaEnemyWidgetComponent()
 {
-	PrimaryComponentTick.bCanEverTick = true;
+	// TickComponent 오버라이드가 없다. 틱을 켜두면 적 수만큼 빈 틱이 등록될 뿐이다. ( 260917 : KAN-713 )
+	PrimaryComponentTick.bCanEverTick = false;
 }
 
 /**

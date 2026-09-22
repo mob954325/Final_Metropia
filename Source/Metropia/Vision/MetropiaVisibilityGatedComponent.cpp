@@ -24,6 +24,8 @@ namespace
 UMetropiaVisibilityGatedComponent::UMetropiaVisibilityGatedComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
+	// 매 프레임 할 필요가 없는 판정이다. 실제 주기는 BeginPlay에서 VisibilityCheckInterval로 맞춘다.
+	PrimaryComponentTick.TickInterval = 0.1f;
 }
 
 void UMetropiaVisibilityGatedComponent::BeginPlay()
@@ -32,6 +34,10 @@ void UMetropiaVisibilityGatedComponent::BeginPlay()
 
 	// 스폰 직후 첫 틱 전까지는 무조건 숨김 처리해 팝인을 막는다.
 	ApplyVisibility(false);
+
+	// 적 한 마리당 라인 트레이스가 매 프레임 나가던 것을 주기 판정으로 바꾼다. ( 260917 : KAN-713 )
+	// 0 이하면 예전처럼 매 프레임 한다.
+	PrimaryComponentTick.TickInterval = FMath::Max(0.f, VisibilityCheckInterval);
 }
 
 void UMetropiaVisibilityGatedComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -61,6 +67,12 @@ bool UMetropiaVisibilityGatedComponent::ShouldBeVisible(float DistanceSquared, f
 	return bWithinFieldOfView;
 }
 
+bool UMetropiaVisibilityGatedComponent::IsCurrentlyVisible() const
+{
+	// 외부에서 캐릭터가 비활성화 되었는지 확인하기 위해 추가. (260920 : 이성호)
+	return bIsVisible;	
+}
+
 bool UMetropiaVisibilityGatedComponent::ComputeVisibility() const
 {
 	AActor* Owner = GetOwner();
@@ -81,6 +93,8 @@ bool UMetropiaVisibilityGatedComponent::ComputeVisibility() const
 		const APlayerController* PlayerController = World->GetFirstPlayerController();
 		ViewerPawn = IsValid(PlayerController) ? PlayerController->GetPawn() : nullptr;
 		CachedViewerPawn = ViewerPawn;
+		// 뷰어가 바뀌었으니 비네트 컴포넌트도 다시 찾아야 한다.
+		CachedVignetteComponent.Reset();
 	}
 
 	if (!IsValid(ViewerPawn))
@@ -105,7 +119,14 @@ bool UMetropiaVisibilityGatedComponent::ComputeVisibility() const
 	float EffectiveCloseRangeAlwaysVisibleRadius = DefaultCloseRangeAlwaysVisibleRadius;
 	// 부채꼴 꼭지점도 같은 단일 소스에서 읽는다. 컴포넌트가 없으면 기존과 동일하게 뷰어 위치를 쓴다.
 	FVector ConeApexLocation = ViewerLocation;
-	if (const UMetropiaVisionVignetteComponent* VignetteComponent = ViewerPawn->FindComponentByClass<UMetropiaVisionVignetteComponent>())
+	// 매 판정마다 FindComponentByClass를 부르면 적 수만큼 플레이어의 컴포넌트 목록을
+	// 선형 탐색하게 된다. 뷰어가 바뀔 때만 다시 찾는다. ( 260917 : KAN-713 )
+	if (!CachedVignetteComponent.IsValid())
+	{
+		CachedVignetteComponent = ViewerPawn->FindComponentByClass<UMetropiaVisionVignetteComponent>();
+	}
+
+	if (const UMetropiaVisionVignetteComponent* VignetteComponent = CachedVignetteComponent.Get())
 	{
 		EffectiveFieldOfViewHalfAngleDegrees = VignetteComponent->FieldOfViewHalfAngleDegrees;
 		EffectiveCloseRangeAlwaysVisibleRadius = VignetteComponent->CloseRangeAlwaysVisibleRadius;
@@ -169,6 +190,12 @@ void UMetropiaVisibilityGatedComponent::ApplyVisibility(bool bVisible)
 		// 여기서 SetVisibility(false)로 끄면 스크린스페이스 위젯이 뷰포트에서 제거되며
 		// NativeDestruct→UnbindAttributeDelegates가 호출돼 체력 갱신 이벤트가 끊긴다.
 		if (Cast<UWidgetComponent>(MeshComponent))
+		{
+			continue;
+		}
+		
+		// 해당 메시 컴포넌트가 무시 대상인지 확인한다.
+		if (MeshComponent->ComponentHasTag(TEXT("IgnoreVisibilityGating")))
 		{
 			continue;
 		}

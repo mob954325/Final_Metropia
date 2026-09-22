@@ -1,36 +1,36 @@
+/*
+* [260921] 타이틀 버튼 이벤트 바인딩을 인트로 전용 컨트롤러에 위임
+* @date 2026-09-21
+*/
+
+// Fill out your copyright notice in the Description page of Project Settings.
+
 #include "MetropiaTitleButtonsWidget.h"
 
-#include "Components/Button.h"
-#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/Components/UI/Intro/MetropiaIntroButtonController.h"
+#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
+#include "Metropia/Player/Intro/MetropiaIntroPlayerController.h"
 
 void UMetropiaTitleButtonsWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 
-	TArray<UButton*> Buttons =
+	// PC 받아오기
+	AMetropiaIntroPlayerController* IntroPlayerController = Cast<AMetropiaIntroPlayerController>(GetOwningPlayer());
+	if (!IsValid(IntroPlayerController))
 	{
-		StartButton.Get(),
-		SettingButton.Get(),
-		CreditButton.Get(),
-		ExitButton.Get()
-	};
-
-	for (UButton* Button : Buttons)
-	{
-		if (IsValid(Button))
-		{
-			Button->OnHovered.AddUniqueDynamic(this, &ThisClass::HandleButtonHovered);
-			Button->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleButtonClicked);
-		}
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("Owning PlayerController is not AMetropiaIntroPlayerController"));
+		return;
 	}
-}
 
-void UMetropiaTitleButtonsWidget::HandleButtonHovered()
-{
-	UMetropiaSoundFunctionLibrary::PlayUISound(this, FName(TEXT("UI_Menu_Moving")));
-}
+	// Controller 받아오기
+	UMetropiaIntroButtonController* IntroButtonController = IntroPlayerController->GetIntroButtonController();
+	if (!IsValid(IntroButtonController))
+	{
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("IntroButtonController is not valid"));
+		return;
+	}
 
-void UMetropiaTitleButtonsWidget::HandleButtonClicked()
-{
-	UMetropiaSoundFunctionLibrary::PlayUISound(this, FName(TEXT("UI_Menu_Enter")));
+	// Controller 초기화
+	IntroButtonController->Initialize(this, StartButton.Get(), SettingButton.Get(), CreditButton.Get(), ExitButton.Get());
 }

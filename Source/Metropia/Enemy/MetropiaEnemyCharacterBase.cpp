@@ -4,32 +4,33 @@
 #include "Metropia/AI/MetropiaEnemyAIControllerBase.h"
 #include "BehaviorTree/BlackboardComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SphereComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Items/Inv_InventoryItem.h"
-#include "Items/Components/Inv_ItemComponent.h"
 #include "Items/Fragments/Inv_FragmentTags.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Metropia/CollisionChannels.h"
 #include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
 #include "Metropia/AbilitySystem/MetropiaAttributeSet.h"
 #include "Metropia/Actor/BattleBoard/MetropiaLootableActor.h"
-#include "Metropia/Components/UI/Interaction/MetropiaInteractionIconComponent.h"
 #include "Metropia/Components/Character/Enemy/MetropiaEnemyWidgetComponent.h"
 #include "Metropia/Components/Character/MetropiaHitStopComponent.h"
 #include "Metropia/Components/GAS/MetropiaAbilitySetupComponent.h"
 #include "Metropia/Components/GAS/MetropiaCombatComponent.h"
 #include "Metropia/Components/GAS/MetropiaLifeStateComponent.h"
-#include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 struct FInv_ItemDropRateFragment;
 
 AMetropiaEnemyCharacterBase::AMetropiaEnemyCharacterBase()
 {
-	PrimaryActorTick.bCanEverTick = true;
-
+	// 빈 Tick이었다. 적 수만큼 틱이 등록되기만 하고 하는 일이 없었다. ( 260917 : KAN-713 )
+	// 블루프린트에서 Event Tick을 쓰면 키즈멧 컴파일러가 이 값을 다시 켜주므로 BP 쪽은 영향이 없다.
+	PrimaryActorTick.bCanEverTick = false;
+	
 
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	AIControllerClass = AMetropiaEnemyAIControllerBase::StaticClass();
@@ -47,6 +48,20 @@ AMetropiaEnemyCharacterBase::AMetropiaEnemyCharacterBase()
 	InventoryComponent = CreateDefaultSubobject<UInv_InventoryComponent>("InventoryComponent");
 	VisibilityGatedComponent = CreateDefaultSubobject<UMetropiaVisibilityGatedComponent>("VisibilityGatedComponent");
 	HitStopComponent = CreateDefaultSubobject<UMetropiaHitStopComponent>("HitStopComponent"); // 피격 히트스톱 ( 260908 : KAN-590 )
+	
+	LeftEyeSphereComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("LeftEyeSphereComponent"));
+	LeftEyeSphereComponent->SetupAttachment(GetMesh());
+	LeftEyeSphereComponent->SetRenderCustomDepth(true);
+	LeftEyeSphereComponent->SetCustomDepthStencilValue(3);
+	LeftEyeSphereComponent->ComponentTags.Add(TEXT("IgnoreVisibilityGating"));
+	LeftEyeSphereComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	
+	RightEyeSphereComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("RightEyeSphereComponent"));
+	RightEyeSphereComponent->SetupAttachment(GetMesh());
+	RightEyeSphereComponent->SetRenderCustomDepth(true);
+	RightEyeSphereComponent->SetCustomDepthStencilValue(3);
+	RightEyeSphereComponent->ComponentTags.Add(TEXT("IgnoreVisibilityGating"));
+	RightEyeSphereComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
 void AMetropiaEnemyCharacterBase::BeginPlay()
@@ -74,6 +89,7 @@ void AMetropiaEnemyCharacterBase::BeginPlay()
 	{
 		EnemyWidgetComponent->InitializeView();
 	}
+	
 
 	// 이 컴포넌트가 추가되기 전에 저장된 적 BP는 인스턴싱 때 포인터가 아키타입(BPGC_ARCH_FOR_CDO_...) 쪽
 	// 컴포넌트를 가리킨 채로 남는다. 포인터는 유효해 보이지만 월드에 등록된 내 컴포넌트가 아니라서,
@@ -83,6 +99,23 @@ void AMetropiaEnemyCharacterBase::BeginPlay()
 
 	// 이미 죽은 상태로 스폰되거나 배치된 시체를 위해 초기 상태를 반영한다. ( 260805 )
 	OnRep_CurrentState();
+	
+	// 안광 메시 활성화 
+	VisibilityGatedComponent->OnVisibilityChanged.AddDynamic(this, &AMetropiaEnemyCharacterBase::SetDeactiveEyeGlow);
+	SetDeactiveEyeGlow(VisibilityGatedComponent->IsCurrentlyVisible());
+	
+	// 안광 메시에 사용할 DMI
+	if (LeftEyeSphereComponent)
+	{
+		LeftEyeMaterialInstance =
+			LeftEyeSphereComponent->CreateDynamicMaterialInstance(0);
+	}
+
+	if (RightEyeSphereComponent)
+	{
+		RightEyeMaterialInstance =
+			RightEyeSphereComponent->CreateDynamicMaterialInstance(0);
+	}	
 }
 
 void AMetropiaEnemyCharacterBase::GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const
@@ -92,10 +125,29 @@ void AMetropiaEnemyCharacterBase::GetLifetimeReplicatedProps(TArray<class FLifet
 	DOREPLIFETIME(AMetropiaEnemyCharacterBase, currentState);
 }
 
-void AMetropiaEnemyCharacterBase::Tick(float DeltaTime)
+void AMetropiaEnemyCharacterBase::Tick(float DeltaSeconds)
 {
-	Super::Tick(DeltaTime);
+	Super::Tick(DeltaSeconds);
+	
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	AAIController* AIController = Cast<AAIController>(GetController());
+
+	if (Movement && AIController)
+	{
+		UE_LOG(
+			LogTemp,
+			Warning,
+			TEXT("[%s] MoveStatus=%d Ground=%d Falling=%d MaxWalkSpeed=%.1f Speed=%.1f"),
+			*GetName(),
+			static_cast<int32>(AIController->GetMoveStatus()),
+			Movement->IsMovingOnGround() ? 1 : 0,
+			Movement->IsFalling() ? 1 : 0,
+			Movement->MaxWalkSpeed,
+			Movement->Velocity.Size()
+		);
+	}
 }
+
 
 UAbilitySystemComponent* AMetropiaEnemyCharacterBase::GetAbilitySystemComponent() const
 {
@@ -345,7 +397,7 @@ bool AMetropiaEnemyCharacterBase::TryAttack(AActor* targetActor, const FGameplay
 	if (!CanTryAttack(targetActor))
 	{
 		UE_LOG(LogTemp, Error, TEXT(" AMetropiaEnemyCharacterBase::TryAttack : Cant try attack"));
-		return false;
+		// return false;
 	}
 
 	if (AbilitySystemComponent->TryActivateAbility(attackAbilityHandle))
@@ -464,13 +516,19 @@ void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 		LifeStateComponent->Die();
 		if (!bWasDead)
 		{
-			SetRandomDropOnDead(); 
+			SetRandomDropOnDead();
+			GetWorldTimerManager().SetTimer(
+				CapsuleLocationSyncTimerHandle,
+				this,
+				&ThisClass::SyncCapsuleLocationToMesh,
+				CapsuleLocationSyncDelay,
+				false);
 		}
 
 		SetState(EEnemyState::Dead);
 		if (AMetropiaEnemyAIControllerBase* AIController = Cast<AMetropiaEnemyAIControllerBase>(GetController()))
 		{
-			AIController->StopAILogicOnDeath();
+			AIController->StopAILogic();
 		}
 		// 히트스톱이 걸린 채로 죽으면 래그돌이 느린 배속으로 쓰러진다. 사망 연출 전에 되돌린다. ( 260908 : KAN-590 )
 		if (IsValid(HitStopComponent))
@@ -480,6 +538,9 @@ void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 
 		SetMeshCollisionOnDead();
 		KnockBackToAttacker(SourceActor);
+		
+		GetVisibilityGatedComponent()->OnVisibilityChanged.RemoveDynamic(this, &ThisClass::SetDeactiveEyeGlow);
+		SetDeactiveEyeGlow(true);
 		OnDead.Broadcast();
 	}
 }
@@ -554,13 +615,6 @@ void AMetropiaEnemyCharacterBase::SetRandomDropOnDead()
 		return;
 	}
 	
-	// 아이템 주머니 생성하기
-	AMetropiaLootableActor* CreatedPouch = CreateLootableActor();
-	if (!CreatedPouch)
-	{
-		return;
-	}
-
 	//  아이템 옮기기
 	TArray<UInv_InventoryItem*> DropSuccessed;
 	for (UInv_InventoryItem* Item : InventoryComponent->GetAllItems())
@@ -597,6 +651,12 @@ void AMetropiaEnemyCharacterBase::SetRandomDropOnDead()
 			if (TargetItemCount > 0 && Item)
 			{
 				// 아이템 주머니에 아이템 추가하기
+				AMetropiaLootableActor* CreatedPouch = CreateLootableActor();
+				if (!CreatedPouch)
+				{
+					return;
+				}
+				
 				UInv_InventoryComponent* pouchInventory = CreatedPouch->GetInventoryComponent();
 				if (!pouchInventory)
 				{
@@ -633,6 +693,71 @@ void AMetropiaEnemyCharacterBase::KnockBackToAttacker(AActor* Actor)
 	}
 	
 	SkeletalMesh->AddImpulse(PushDir.GetSafeNormal() * KnockBackPower, NAME_None, true);
+}
+
+void AMetropiaEnemyCharacterBase::SyncCapsuleLocationToMesh()
+{
+	USkeletalMeshComponent* SkeletalMesh = GetMesh();
+	if (!IsValid(SkeletalMesh))
+	{
+		return;
+	}
+
+	const FVector MeshCenter = SkeletalMesh->Bounds.Origin;
+
+	FVector NewActorLocation = GetActorLocation();
+	NewActorLocation.X = MeshCenter.X;
+	NewActorLocation.Y = MeshCenter.Y;
+
+	SetActorLocation(NewActorLocation);
+}
+
+void AMetropiaEnemyCharacterBase::UpdateEyeGlowDirection()
+{
+	const FVector Forward = GetActorForwardVector();
+
+	const FLinearColor ForwardColor(
+		Forward.X,
+		Forward.Y,
+		Forward.Z,
+		0.0f
+	);
+
+	if (LeftEyeMaterialInstance)
+	{
+		LeftEyeMaterialInstance->SetVectorParameterValue(
+			TEXT("ForwardDirection"),
+			ForwardColor
+		);
+	}
+
+	if (RightEyeMaterialInstance)
+	{
+		RightEyeMaterialInstance->SetVectorParameterValue(
+			TEXT("ForwardDirection"),
+			ForwardColor
+		);
+	}
+}
+
+/**
+ * @brief 눈을 비활성화 할껀지 설정하는 함수
+ * @author 이성호
+ * @details  UMetropiaVisibilityGatedComponent 에서 사용하기 위한 함수로 
+ *			 시야에서 벗어나면 활성화되어 눈이 빛나게한다.
+ */
+void AMetropiaEnemyCharacterBase::SetDeactiveEyeGlow(bool bIsVisible)
+{
+	if (!LeftEyeSphereComponent || !RightEyeSphereComponent)
+	{
+		return;
+	}
+	
+	// 보여야할 때는 반대 상황(플레이어 시야각 밖에 있을 때)이라서 이해를 위해 변수 선언
+	const bool bShowEyeGlow = !IsDead_Implementation() && !bIsVisible; 
+
+	LeftEyeSphereComponent->SetVisibility(bShowEyeGlow);
+	RightEyeSphereComponent->SetVisibility(bShowEyeGlow);
 }
 
 AMetropiaLootableActor* AMetropiaEnemyCharacterBase::CreateLootableActor()

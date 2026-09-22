@@ -13,7 +13,10 @@
  * @details UMetropiaHitBlurComponent와 동일한 패턴: 값 관리는 컴포넌트가 하고 계산은 정적 순수 함수로 분리한다.
  *          전역 시간(TimeDilation)이 아니라 소유 액터의 CustomTimeDilation만 건드리므로
  *          플레이어 입력과 다른 적은 영향을 받지 않는다.
- *          복구 타이머는 월드 타이머라 CustomTimeDilation의 영향을 받지 않는다. 즉 StopDuration은 실제 초 단위다.
+ *          복구 타이머는 월드 타이머라 CustomTimeDilation의 영향을 받지 않는다. 다만 그 "실제 초"는
+ *          전역 시간 배율이 1.0일 때 얘기다. UMetropiaSlowMotionComponent가 돌려놓은 전역 슬로우모션이
+ *          같이 걸려 있는 동안에는 월드 타이머 자체가 그 배율만큼 느리게 흐르므로, StopDuration은
+ *          겹친 구간에서 전역 배율의 역수만큼(전역 0.25면 최대 4배까지) 늘어진다.
  */
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class METROPIA_API UMetropiaHitStopComponent : public UActorComponent

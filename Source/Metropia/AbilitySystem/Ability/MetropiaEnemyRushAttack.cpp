@@ -10,6 +10,7 @@
 #include "Engine/OverlapResult.h"
 #include "GameFramework/Character.h"
 #include "Metropia/AbilitySystem/AbilityTask/MetropiaDashToTarget.h"
+#include "Metropia/Character/MetropiaCharacter.h"
 #include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
 
@@ -258,7 +259,7 @@ void UMetropiaEnemyRushAttack::PerformHitCheck()
 		}
 
 		DamagedActors.Add(HitActor);
-		CallDamage(HitActor);
+		ApplyRushDamage(HitActor);
 	}
 }
 
@@ -353,4 +354,21 @@ bool UMetropiaEnemyRushAttack::IsNotifyValid(
 	return CurrentMontage.IsValid() &&
 		CurrentMontageInstanceID != INDEX_NONE &&
 		BranchingPointNotifyPayload.MontageInstanceID == CurrentMontageInstanceID;
+}
+
+void UMetropiaEnemyRushAttack::ApplyRushDamage(AActor* OtherActor)
+{
+	AMetropiaCharacter* TargetCharacter = Cast<AMetropiaCharacter>(OtherActor);
+
+	if (!IsValid(TargetCharacter))
+	{
+		return;
+	}
+
+	if (!UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(TargetCharacter))
+	{
+		return;
+	}
+
+	CallDamage(TargetCharacter);
 }

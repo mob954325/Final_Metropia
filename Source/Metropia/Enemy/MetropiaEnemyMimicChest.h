@@ -6,6 +6,8 @@
 #include "MetropiaEnemyMimicChest.generated.h"
 
 class UWidgetComponent;
+class UCameraShakeBase;
+class UMaterialInterface;
 /**
  * @brief 미믹상자(MIMIC_CHEST) 몬스터가 사용하는 캐릭터 클래스
  * @details 위장 중에는 무적·무반응 상태로 대기하다가, F키 상호작용을 받으면 각성해
@@ -24,8 +26,24 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void Wake();
 	
+	UFUNCTION(BlueprintCallable)
+	void Sleep();
+	
 	bool IsWake();
 	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+
+	// 카메라 쉐이크 (바닥 착지 시)
+	TSubclassOf<UCameraShakeBase> GetLandingCameraShakeClass() const { return LandingCameraShakeClass; }
+	float GetLandingCameraShakeInnerRadius() const { return LandingCameraShakeInnerRadius; }
+	float GetLandingCameraShakeOuterRadius() const { return LandingCameraShakeOuterRadius; }
+	float GetLandingCameraShakeFalloff() const { return LandingCameraShakeFalloff; }
+	
+	// 바닥 데칼 (바닥 착지 시)
+	UMaterialInterface* GetLandingDecalMaterial() const { return LandingDecalMaterial.Get(); }
+	FVector GetLandingDecalSize() const { return LandingDecalSize; }
+	float GetLandingDecalFadeStartDelay() const { return LandingDecalFadeStartDelay; }
+	float GetLandingDecalFadeDuration() const { return LandingDecalFadeDuration; }
+	FName GetLandingSoundId() const { return LandingSoundId; }
 
 protected:
 	virtual void BeginPlay() override;
@@ -42,4 +60,40 @@ private:
 	// 각성 여부. 중복 각성을 막기 위한 플래그.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Mimic", meta = (AllowPrivateAccess = true))
 	bool bHasWoken = false;
+
+	// 착지 시 재생할 카메라 쉐이크 클래스
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true))
+	TSubclassOf<UCameraShakeBase> LandingCameraShakeClass;
+
+	// 최대 세기의 카메라 쉐이크가 적용되는 반경
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true, ClampMin = "0.0"))
+	float LandingCameraShakeInnerRadius = 300.f;
+
+	// 카메라 쉐이크가 적용되는 최대 반경
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true, ClampMin = "0.0"))
+	float LandingCameraShakeOuterRadius = 1000.f;
+
+	// 거리에 따른 카메라 쉐이크 세기 감쇠값
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true, ClampMin = "0.0"))
+	float LandingCameraShakeFalloff = 1.f;
+
+	// 착지 지점에 생성할 데칼 머티리얼
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true))
+	TObjectPtr<UMaterialInterface> LandingDecalMaterial = nullptr;
+
+	// 착지 데칼의 투영 크기
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true))
+	FVector LandingDecalSize = FVector(64.f);
+
+	// 착지 데칼이 사라지기 시작하기 전까지 유지되는 시간
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true, ClampMin = "0.0"))
+	float LandingDecalFadeStartDelay = 5.f;
+
+	// 착지 데칼의 페이드아웃 지속 시간
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true, ClampMin = "0.0"))
+	float LandingDecalFadeDuration = 2.f;
+
+	// 착지 시 재생할 프로젝트 SFX ID
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true))
+	FName LandingSoundId = NAME_None;
 };

@@ -4,7 +4,7 @@
 #include "Items/Fragments/Inv_FragmentTags.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Items/Inv_InventoryItem.h"
-#include "Metropia/Components/UI/Interaction/MetropiaInteractionIconComponent.h"
+#include "Metropia/Components/UI/Common/Interaction/MetropiaInteractionIconComponent.h"
 #include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 

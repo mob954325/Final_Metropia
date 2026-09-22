@@ -1,8 +1,10 @@
 /*
 * [260629] Nakama 자동 로그인 호출을 SaveGame 기반 게스트 로그인으로 변경
 * [260804] 인벤토리 컴포넌트 초기화위치 변경
+* [260921] 시스템·전투 위젯 컨트롤러 컴포넌트를 플레이어 컨트롤러에 등록
 */
 // @date 2026-06-29
+// @date 2026-09-21
 
 /**
  * @class : 블루프린트로 만들어 관리하기 위한 플레이어 컨트롤러 클래스입니다
@@ -22,18 +24,18 @@
 #include "Items/Inv_InventoryItem.h"
 #include "Kismet/GameplayStatics.h"
 #include "Metropia/Character/MetropiaCharacter.h"
-#include "Metropia/Components/UI/Reload/MetropiaReloadWidgetController.h"
+#include "Metropia/Components/UI/Combat/Reload/MetropiaReloadWidgetController.h"
 #include "Metropia/Audio/MetropiaNodemapSound.h"
 #include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
 #include "Metropia/Components/Input/MetropiaAbilityInputComponent.h"
 #include "Metropia/Input/MetropiaEnhancedInputComponent.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Metropia/Components/BattleBoard/MetropiaBattleBoardInputComponent.h"
-#include "Metropia/Components/UI/MetropiaWidgetControllerComponent.h"
+#include "Metropia/Components/UI/Combat/MetropiaCombatSystemWidgetController.h"
+#include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/Components/Cheat/MetropiaCheatControllerComponent.h"
 #include "NakamaSubsystem.h"
-#include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "UObject/ConstructorHelpers.h"
 
 AMetropiaPlayerController::AMetropiaPlayerController()
@@ -45,9 +47,11 @@ AMetropiaPlayerController::AMetropiaPlayerController()
 	PlayerInventoryComponent = CreateDefaultSubobject<UInv_InventoryComponent>("PlayerInventoryComponent");
 	// BattleBoardInput 추가 ( 260513 : 이성호 )
 	BattleBoardInputComponent = CreateDefaultSubobject<UMetropiaBattleBoardInputComponent>("BattleBoardInputComponent");
-	// SystemMenuInput 추가
-	SystemMenuControllerComponent = CreateDefaultSubobject<UMetropiaWidgetControllerComponent>("SystemMenuControllerComponent");
-	// 디버그 치트 컴포넌트 추가
+	// SystemMenuInput 추가 ( 260922 : 강성근 )
+	SystemMenuControllerComponent = CreateDefaultSubobject<UMetropiaSystemWidgetController>("SystemMenuControllerComponent");
+	// 전투 UI 컨트롤러 추가 ( 260922 : 강성근 )
+	CombatSystemWidgetControllerComponent = CreateDefaultSubobject<UMetropiaCombatSystemWidgetController>("CombatSystemWidgetControllerComponent");
+	// 디버그 치트 컴포넌트 추가 
 	CheatControllerComponent = CreateDefaultSubobject<UMetropiaCheatControllerComponent>("CheatControllerComponent");
 	// 장전위젯 컨트롤러 추가
 	ReloadWidgetControllerComponent = CreateDefaultSubobject<UMetropiaReloadWidgetController>("ReloadWidgetControllerComponent");

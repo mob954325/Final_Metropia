@@ -75,6 +75,7 @@ void FMetropiaGameplayTags::InitializeGameplyTags()
 	GameplayTags.InputTag_M = MetropiaGameplayTags::RequestTag(TEXT("InputTag.M"));
 	GameplayTags.InputTag_I = MetropiaGameplayTags::RequestTag(TEXT("InputTag.I"));
 	GameplayTags.InputTag_Q = MetropiaGameplayTags::RequestTag(TEXT("InputTag.Q"));
+	GameplayTags.InputTag_2 = MetropiaGameplayTags::RequestTag(TEXT("InputTag.2"));
 	GameplayTags.InputTag_Shift = MetropiaGameplayTags::RequestTag(TEXT("InputTag.Shift"));
 	GameplayTags.InputTag_Cooking_Interact = MetropiaGameplayTags::RequestTag(TEXT("InputTag.Cooking.Interact"));
 	GameplayTags.InputTag_Cooking_Throw = MetropiaGameplayTags::RequestTag(TEXT("InputTag.Cooking.Throw"));
@@ -110,6 +111,7 @@ void FMetropiaGameplayTags::InitializeGameplyTags()
 	GameplayTags.Player_InputPressed = MetropiaGameplayTags::RequestTag(TEXT("Player.InputPressed"));
 	GameplayTags.Player_InputReleased = MetropiaGameplayTags::RequestTag(TEXT("Player.InputReleased"));
 	GameplayTags.State_Rolling = MetropiaGameplayTags::RequestTag(TEXT("State.Rolling"));
+	GameplayTags.State_SkillTargeting = MetropiaGameplayTags::RequestTag(TEXT("State.SkillTargeting"));
 	GameplayTags.State_HeavyAttack = MetropiaGameplayTags::RequestTag(TEXT("State.HeavyAttack"));
 	GameplayTags.State_Interaction = MetropiaGameplayTags::RequestTag(TEXT("State.Interaction"));
 	GameplayTags.State_Reloading = MetropiaGameplayTags::RequestTag(TEXT("State.Reloading"));

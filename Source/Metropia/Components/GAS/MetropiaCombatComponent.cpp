@@ -202,3 +202,27 @@ void UMetropiaCombatComponent::MulticastPlayComboAttackMontage_Implementation(UA
 		AnimInstance->Montage_Play(Montage);
 	}
 }
+
+#if WITH_EDITOR
+bool UMetropiaCombatComponent::AddAttackMontageEntry(const FGameplayTag& MontageTag, UAnimMontage* Montage, const FGameplayTag& SocketTag)
+{
+	if (!MontageTag.IsValid() || !IsValid(Montage))
+	{
+		return false;
+	}
+
+	for (const FMontageTagContainer& Entry : AttackMontages)
+	{
+		if (Entry.MontageTag == MontageTag)
+		{
+			return false;
+		}
+	}
+
+	FMontageTagContainer& NewEntry = AttackMontages.AddDefaulted_GetRef();
+	NewEntry.MontageTag = MontageTag;
+	NewEntry.Montage = Montage;
+	NewEntry.SocketTag = SocketTag;
+	return true;
+}
+#endif

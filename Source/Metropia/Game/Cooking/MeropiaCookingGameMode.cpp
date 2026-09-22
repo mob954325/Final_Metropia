@@ -7,8 +7,8 @@
 #include "UObject/ConstructorHelpers.h"
 #include "Upgrade/Inv_ItemCatalogTypes.h"
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
-#include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingClockSubsystem.h"
 
 namespace MeropiaCookingGameMode_Private
@@ -24,7 +24,7 @@ void AMeropiaCookingGameMode::PostInitializeComponents()
 	// 생성자가 에셋의 초기화를 FObjectFinder를 통해 하드코딩된 경로로 찾고있었다. 참조를 쓰도록 변경하였다. (성근 : 260804)
 	if (!IsValid(ItemCatalogDataTable))
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("PostInit::ItemCatalog Not Exist!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("PostInit::ItemCatalog Not Exist!!"));
 	}
 }
 

@@ -88,6 +88,10 @@ UMetropiaMeleeAttack::UMetropiaMeleeAttack()
 	InputActivationPriority = 10;
 
 	ActivationBlockedTags.AddTag(FMetropiaGameplayTags::Get().State_Rolling);
+
+	// 스킬이 바닥을 고르는 중에는 공격이 나가면 안 된다. 입력 가드가 뚫려도 여기서 막힌다.
+	// ( KAN-720 QA: 좌클릭 유지가 InputTagHeld로 총을 발사하던 건 )
+	ActivationBlockedTags.AddTag(FMetropiaGameplayTags::Get().State_SkillTargeting);
 }
 
 bool UMetropiaMeleeAttack::CanActivateAbility(

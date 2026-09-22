@@ -8,6 +8,7 @@
 
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "Metropia/Character/MetropiaCharacter.h"
+#include "Metropia/Components/Character/MetropiaJustDodgeComponent.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 
@@ -70,6 +71,23 @@ void UMetropiaRollAbility::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 	MontageTask->OnBlendOut.AddDynamic(this, &ThisClass::OnRollFinished);
 	MontageTask->OnCancelled.AddDynamic(this, &ThisClass::OnRollFinished);
 	MontageTask->OnInterrupted.AddDynamic(this, &ThisClass::OnRollFinished);
+
+	// 저스트 판정은 여기서 딱 한 번 한다.
+	//
+	// 이 자리인 이유가 둘이다. 하나, 스태미나를 실제로 낸 뒤여야 한다 -- 못 내서 실패한
+	// 구르기가 저스트 보상을 받으면 안 된다. 둘, 실패해서 돌아갈 수 있는 검사를 전부 지난
+	// 뒤여야 한다. 몽타주를 못 찾으면 어빌리티가 끝나는데, 그 위에서 창을 소비하면
+	// 구르기는 안 나가고 무적과 환급만 받는 상태가 된다.
+	//
+	// 실패해도 아래로 그냥 흐른다. 일반 구르기 경로는 아무것도 바뀌지 않는다.
+	if (UMetropiaJustDodgeComponent* JustDodge = MetropiaCharacter->FindComponentByClass<UMetropiaJustDodgeComponent>())
+	{
+		if (JustDodge->TryConsumeJustDodge())
+		{
+			MetropiaCharacter->OnJustDodgeSucceeded(RollStaminaCost);
+		}
+	}
+
 	MontageTask->ReadyForActivation();
 }
 

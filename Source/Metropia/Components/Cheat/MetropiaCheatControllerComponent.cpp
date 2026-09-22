@@ -6,7 +6,7 @@
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Items/Components/Inv_ItemComponent.h"
 #include "Metropia/Actor/Item/FMetropiaItemCatalog.h"
-#include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
 
 UMetropiaCheatControllerComponent::UMetropiaCheatControllerComponent()
@@ -71,7 +71,7 @@ void UMetropiaCheatControllerComponent::GiveItemById(FName ItemId)
 	// ItemId → 카탈로그 Row → 아이템 BP 클래스
 	if (!IsValid(ItemCatalogDataTable))
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("GiveItemById::Catalog Not Found!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("GiveItemById::Catalog Not Found!!"));
 		return;
 	}
 
@@ -79,7 +79,7 @@ void UMetropiaCheatControllerComponent::GiveItemById(FName ItemId)
 		ItemId, TEXT("UMetropiaCheatControllerComponent::GiveItemById"));
 	if (!Row || !Row->ItemActorClass)
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("GiveItemById::Catalog Not Valid or Item Not Found!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("GiveItemById::Catalog Not Valid or Item Not Found!!"));
 		return;
 	}
 

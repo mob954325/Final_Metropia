@@ -1,7 +1,7 @@
 #include "MetropiaStationName.h"
 
 #include "Components/TextBlock.h"
-#include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 
 void UMetropiaStationName::SetCurrText(const FText& Text)
 {
@@ -26,6 +26,6 @@ void UMetropiaStationName::SetText(UTextBlock* TextWidget, const FText& Text)
 	}
 	else
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("SetText::텍스트블록이 존재하지않음!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("SetText::텍스트블록이 존재하지않음!!"));
 	}
 }

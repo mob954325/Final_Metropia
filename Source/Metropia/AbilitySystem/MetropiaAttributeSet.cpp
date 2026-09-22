@@ -12,6 +12,7 @@
 #include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
+#include "Metropia/Components/Character/MetropiaJustDodgeComponent.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Metropia/UI/Battle/Damage/BattleDamageWidget.h"
@@ -128,8 +129,45 @@ void UMetropiaAttributeSet::PostGameplayEffectExecute(const struct FGameplayEffe
 	// 이미 죽은 대상에게 추가 데미지나 죽음 처리가 다시 들어가지 않도록 막습니다
 	if (Props.TargetCharacter && Props.TargetCharacter->Implements<UMetropiaCombatInterface>() && IMetropiaCombatInterface::Execute_IsDead(Props.TargetCharacter)) return;
 
+	// 저스트 회피로 흘린 바로 그 공격자의 피해는 무시한다. ( KAN-724 )
+	//
+	// 시간 기반 무적과 따로 두는 이유가 있다. 적을 쏘면 히트스톱이 그 적을 늦춰 타격 시점이
+	// 뒤로 밀리는데, 무적 타이머는 게임 시간으로 돌아 먼저 만료될 수 있다. 그러면 분명히
+	// 저스트가 떴는데 맞는다. 공격자를 기억해 두면 타이밍과 무관하게 막힌다.
+	//
+	// 여기에 두면 근접·돌진·투사체가 전부 이 한 곳을 지나므로 경로마다 가드를 달 필요가 없다.
+	// IncomingDamage를 비우고 나가는 이유는 무적 분기와 같다. 아래 주석을 참고할 것.
+	if (IsValid(Props.TargetAvatarActor) && IsValid(Props.SourceAvatarActor))
+	{
+		if (const UMetropiaJustDodgeComponent* JustDodge =
+			Props.TargetAvatarActor->FindComponentByClass<UMetropiaJustDodgeComponent>())
+		{
+			if (JustDodge->IsDodgingAttacker(Props.SourceAvatarActor))
+			{
+				if (Data.EvaluatedData.Attribute == GetIncomingDamageAttribute())
+				{
+					SetIncomingDamage(0.f);
+				}
+				return;
+			}
+		}
+	}
+
 	// 위장 중인 미믹상자처럼 무적 상태인 대상은 모든 속성 변경(데미지 포함)을 무시합니다
-	if (Props.TargetCharacter && Props.TargetCharacter->Implements<UMetropiaCombatInterface>() && IMetropiaCombatInterface::Execute_IsInvulnerable(Props.TargetCharacter)) return;
+	if (Props.TargetCharacter && Props.TargetCharacter->Implements<UMetropiaCombatInterface>() && IMetropiaCombatInterface::Execute_IsInvulnerable(Props.TargetCharacter))
+	{
+		// 무시하더라도 IncomingDamage만은 반드시 비우고 나간다.
+		//
+		// 이 훅은 사후 훅이라 값은 이미 써진 상태다. 그런데 이 속성을 0으로 되돌리는 곳이
+		// HandleIncomingDamage 하나뿐인데, 여기서 일찍 반환하면 그게 돌지 않는다.
+		// 데미지 모디파이어가 Additive라 남은 값이 다음 피격에 그대로 더해진다.
+		// 즉 비우지 않으면 무적이 데미지를 취소하는 게 아니라 미루는 것이 된다. ( KAN-724 )
+		if (Data.EvaluatedData.Attribute == GetIncomingDamageAttribute())
+		{
+			SetIncomingDamage(0.f);
+		}
+		return;
+	}
 
 	if (Data.EvaluatedData.Attribute == GetHealthAttribute())
 	{

@@ -1,8 +1,6 @@
 #include "MetropiaAnimNotify_PlaySound.h"
-
-#include "Metropia/Audio/MetropiaSoundSubsystem.h"
-#include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 
 void UMetropiaAnimNotify_PlaySound::SetSoundSettings(FName InSoundName, float InVolume)
 {
@@ -16,7 +14,7 @@ void UMetropiaAnimNotify_PlaySound::Notify(USkeletalMeshComponent* MeshComp, UAn
 	Super::Notify(MeshComp, Animation, EventReference);
 	if (!MeshComp || !MeshComp->GetOwner())
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this, TEXT("Notify::No mesh component!!"));
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("Notify::No mesh component!!"));
 		return;
 	}
 	

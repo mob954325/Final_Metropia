@@ -1,18 +1,48 @@
+/*
+* [260918] UProgressBar를 UImage 머티리얼 기반 게이지 표현으로 전환
+* @date 2026-09-18
+*/
+
 #include "MetropiaGuageBar.h"
 
-#include "Components/ProgressBar.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
+
+const FName UMetropiaGuageBar::ProgressParam(TEXT("Progress"));
+const FName UMetropiaGuageBar::AspectRatioParam(TEXT("AspectRatio"));
+const FName UMetropiaGuageBar::FillColorParam(TEXT("FillColor"));
+const FName UMetropiaGuageBar::BGColorParam(TEXT("BGColor"));
+const FName UMetropiaGuageBar::OutlineColorParam(TEXT("OutlineColor"));
+const FName UMetropiaGuageBar::SmoothParam(TEXT("Smooth"));
+const FName UMetropiaGuageBar::OutlineThickParam(TEXT("OutlineThick"));
+
+void UMetropiaGuageBar::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+
+	if (IsValid(GuageImage))
+	{
+		GuageMID = GuageImage->GetDynamicMaterial();
+	}
+
+	ApplyGuageMaterialStyle();
+}
 
 void UMetropiaGuageBar::NativeConstruct()
 {
 	Super::NativeConstruct();
 
-	if (IsValid(GuageBar.Get()))
+	if (!IsValid(GuageMID) && IsValid(GuageImage))
 	{
-		CurrentValue = FMath::Clamp(GuageBar->GetPercent(), 0.0f, 1.0f);
-		TargetValue = CurrentValue;
-		ApplyGuagePercent(CurrentValue);
+		GuageMID = GuageImage->GetDynamicMaterial();
 	}
+
+	CurrentValue = FMath::Clamp(CurrentValue, 0.0f, 1.0f);
+	TargetValue = CurrentValue;
+	ApplyGuageMaterialStyle();
+	ApplyGuagePercent(CurrentValue);
 }
 
 void UMetropiaGuageBar::NativeDestruct()
@@ -26,7 +56,7 @@ void UMetropiaGuageBar::SetValue(const float Value)
 {
 	TargetValue = FMath::Clamp(Value, 0.0f, 1.0f);
 
-	if (!IsValid(GuageBar.Get()))
+	if (!IsValid(GuageImage) || !IsValid(GuageMID))
 	{
 		CurrentValue = TargetValue;
 		StopGuageInterpolationTimer();
@@ -76,7 +106,7 @@ void UMetropiaGuageBar::StopGuageInterpolationTimer()
 
 void UMetropiaGuageBar::UpdateGuageInterpolation()
 {
-	if (!IsValid(GuageBar.Get()))
+	if (!IsValid(GuageImage) || !IsValid(GuageMID))
 	{
 		StopGuageInterpolationTimer();
 		return;
@@ -99,10 +129,29 @@ void UMetropiaGuageBar::UpdateGuageInterpolation()
 
 void UMetropiaGuageBar::ApplyGuagePercent(const float Value)
 {
-	if (IsValid(GuageBar.Get()))
+	if (IsValid(GuageMID))
 	{
-		GuageBar->SetPercent(FMath::Clamp(Value, 0.0f, 1.0f));
+		GuageMID->SetScalarParameterValue(ProgressParam, FMath::Clamp(Value, 0.0f, 1.0f));
 	}
+}
+
+void UMetropiaGuageBar::ApplyGuageMaterialStyle()
+{
+	if (!IsValid(GuageMID) || !IsValid(GuageImage))
+	{
+		return;
+	}
+
+	GuageMID->SetVectorParameterValue(FillColorParam, FillColor);
+	GuageMID->SetVectorParameterValue(BGColorParam, BGColor);
+	GuageMID->SetVectorParameterValue(OutlineColorParam, OutlineColor);
+	GuageMID->SetScalarParameterValue(SmoothParam, Smooth);
+	GuageMID->SetScalarParameterValue(OutlineThickParam, OutlineThick);
+
+	const UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(GuageImage->Slot);
+	const FVector2D GuageSize = CanvasSlot ? CanvasSlot->GetSize() : GuageImage->GetCachedGeometry().GetLocalSize();
+	const float AspectRatio = GuageSize.Y > 0.0f ? GuageSize.X / GuageSize.Y : 1.0f;
+	GuageMID->SetScalarParameterValue(AspectRatioParam, AspectRatio);
 }
 
 float UMetropiaGuageBar::GetGuageInterpolationTimerInterval() const

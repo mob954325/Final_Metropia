@@ -27,6 +27,9 @@ class USplineComponent;
  *          
  *          [20260916]
  *          대기 줄을 분리하고 테이블은 손님을 대기시키고 주문을 받는다.
+ *          
+ *          [20260921]
+ *          인터렉션 가능하단 하이라이트 추가
  */
 UCLASS()
 class METROPIA_API AMeropiaCookingCustomerTableActor : public AActor, public IMetropiaWorldInteractableInterface, public IMeropiaCookingItemReceiverInterface
@@ -78,6 +81,7 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+	virtual void SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused) override;
 	virtual bool TryReceiveItem_Implementation(AActor* ItemActor) override;
 	FName GetServedFoodId(const AActor* ItemActor);
 	
@@ -113,6 +117,12 @@ protected:
 	// 음식이 놓일 상판 위 지점. CustomerWaitLocationComponent와 같은 앵커 패턴이다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CustomerTable")
 	TObjectPtr<UArrowComponent> FoodPlacementLocationComponent;	
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CustomerTable")
+	TObjectPtr<UStaticMeshComponent> FocusOverlayMeshComponent;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CustomerTable")
+	TObjectPtr<UMaterialInterface> FocusOverlayMaterial;
 	
 	UPROPERTY()
 	bool bIsCustomerReached = false;

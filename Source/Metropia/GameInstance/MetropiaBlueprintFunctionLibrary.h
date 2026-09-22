@@ -13,6 +13,7 @@
 #include "Metropia/Character/MetropiaCharacter.h"
 #include "MetropiaBlueprintFunctionLibrary.generated.h"
 
+class UBattleMainWidget;
 struct FInv_ItemManifest;
 struct FInv_TextFragment;
 struct FInv_ImageFragment;
@@ -68,15 +69,6 @@ public:
 	// 로컬플레이어의 씬캡쳐 Get함수
 	UFUNCTION(BlueprintPure, Category = "Metropia|Minimap")
 	static USceneCaptureComponent2D* GetSceneCaptureComponent2D(UObject* ContextObject, bool& CheckOut);
-	
-	// 화면에 PrintString해주는 헬퍼함수
-	UFUNCTION(BlueprintCallable, Category = "Metropia|Helper")
-	static void PrintStringWithClass(const UObject* CallerObject, const FString& Message);
-	
-	// 화면에 대화창 띄우는 함수
-	UFUNCTION(BlueprintCallable, Category = "Metropia|Helper")
-	static bool PlayConversation(FName SceneId, APlayerController* PC = nullptr);
-	
 	
 	/**
 	 *	@brief		아이템 프레그먼트 관련 함수들 

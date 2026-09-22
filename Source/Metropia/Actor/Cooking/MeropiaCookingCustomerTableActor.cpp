@@ -36,6 +36,9 @@ AMeropiaCookingCustomerTableActor::AMeropiaCookingCustomerTableActor()
 	
 	CustomerWaitSplineComponent = CreateDefaultSubobject<USplineComponent>(TEXT("Customer Wait Spline"));
 	CustomerWaitSplineComponent->SetupAttachment(RootMesh);
+	
+	FocusOverlayMeshComponent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Overlay Mesh Component"));
+	FocusOverlayMeshComponent->SetupAttachment(RootMesh);
 }
 
 void AMeropiaCookingCustomerTableActor::BeginPlay()
@@ -396,4 +399,21 @@ bool AMeropiaCookingCustomerTableActor::TryWorldInteract_Implementation(AActor* 
 	CreateCookingTimer(CookingItemActor);
 	
 	return true;
+}
+
+void AMeropiaCookingCustomerTableActor::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
+{
+	if (!FocusOverlayMeshComponent || !FocusOverlayMaterial)
+	{
+		return;
+	}
+	
+	if (bFocused)
+	{
+		FocusOverlayMeshComponent->SetOverlayMaterial(FocusOverlayMaterial);		
+	}
+	else
+	{
+		FocusOverlayMeshComponent->SetOverlayMaterial(nullptr);		
+	}
 }

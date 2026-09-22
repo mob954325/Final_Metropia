@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Engine/EngineTypes.h"
+#include "Metropia/CollisionChannels.h"
 #include "MetropiaMouseBeam.generated.h"
 
 class UNiagaraComponent;
@@ -37,7 +38,10 @@ private:
 	bool CanUseBeam() const;
 
 	// UMetropiaTargetDataUnderMouse와 같은 방식으로 마우스 목표 위치를 구한다.
-	bool GetMouseTargetLocation(FVector& OutTargetLocation) const;
+	bool GetMouseTargetLocation(FVector& OutTargetLocation, FHitResult* OutCursorHit = nullptr) const;
+
+	// 조준 계통 진단 표시. 콘솔에서 Metropia.DebugAim 1 로 켠다. 기본은 꺼져 있다.
+	void DrawAimDiagnostics(const FHitResult& CursorHit, const FVector& TargetLocation, const FVector& BeamStart) const;
 
 	bool IsOwnerLocallyControlled() const;
 
@@ -65,9 +69,11 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category="Mouse Beam")
 	bool bBeamEnabled = false;
 
-	// UMetropiaTargetDataUnderMouse와 맞추기 위해 기본값은 Visibility.
+	// UMetropiaTargetDataUnderMouse와 맞춰 MouseAim을 쓴다. 조준 전용 바닥판(MouseAimOnly
+	// 프로파일)만 이 채널을 막는다. Visibility로 두면 그 판을 통과해 조준점이 갈라진다.
+	// BP_MannequinCharacter는 이미 MouseAim으로 덮어쓰고 있었고, 여기 기본값만 낡아 있었다. ( 260917 )
 	UPROPERTY(EditDefaultsOnly, Category="Mouse Beam|Trace")
-	TEnumAsByte<ECollisionChannel> MouseTraceChannel = ECC_Visibility;
+	TEnumAsByte<ECollisionChannel> MouseTraceChannel = ECC_MouseAim;
 
 	UPROPERTY(EditDefaultsOnly, Category="Mouse Beam|Debug")
 	bool bDrawDebugBeam = false;

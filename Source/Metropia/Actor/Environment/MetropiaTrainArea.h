@@ -104,6 +104,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea")
 	EMetropiaSoundCategory SoundType;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea")
+	bool bIsIgnoreSpawnerArea = false; // 적 스폰 무시할 건지 설정 변수	
+	
 private:
 	void PlaySound();
 	void StopSound();
@@ -168,11 +171,11 @@ private:
 	float currentLightDistanceB = 0.0f;
 	
 	// 적 스포너
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Train",  meta = (AllowPrivateAccess = "true"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea",  meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<AMetropiaEnemySpawnerActor> EnemySpawner;
 	
     // 해당 열차가 사용할 철도 	
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Train",  meta = (AllowPrivateAccess = "true"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea",  meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<AMetropiaTrainTrailActor> TargetTrail;
 	
 	// 이동에 사용할 타임라인

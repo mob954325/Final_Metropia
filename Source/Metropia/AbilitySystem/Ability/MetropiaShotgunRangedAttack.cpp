@@ -5,31 +5,6 @@
 #include "Items/Inv_InventoryItem.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 
-bool UMetropiaShotgunRangedAttack::CanActivateAbility(
-	const FGameplayAbilitySpecHandle Handle,
-	const FGameplayAbilityActorInfo* ActorInfo,
-	const FGameplayTagContainer* SourceTags,
-	const FGameplayTagContainer* TargetTags,
-	FGameplayTagContainer* OptionalRelevantTags) const
-{
-	if (!Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
-	{
-		return false;
-	}
-
-	if (RequiredWeaponItemId.IsNone())
-	{
-		return true;
-	}
-
-	const UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponentFromActorInfo(ActorInfo);
-	const UInv_InventoryItem* EquippedWeapon = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedRangedWeapon() : nullptr;
-	const FInv_ItemIdentityFragment* IdentityFragment = IsValid(EquippedWeapon)
-		? EquippedWeapon->GetItemManifest().GetFragmentOfType<FInv_ItemIdentityFragment>()
-		: nullptr;
-
-	return IdentityFragment && IdentityFragment->GetItemId() == RequiredWeaponItemId;
-}
 
 void UMetropiaShotgunRangedAttack::HandleProjectileSpawnNotify()
 {

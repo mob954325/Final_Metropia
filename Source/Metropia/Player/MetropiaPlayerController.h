@@ -1,3 +1,8 @@
+/*
+* [260921] 시스템·전투 위젯 컨트롤러 컴포넌트를 플레이어 컨트롤러에 등록
+* @date 2026-09-21
+*/
+
 /**
  * @class : 블루프린트로 만들어 관리하기 위한 플레이어 컨트롤러 클래스입니다
  * @authors : 이창진
@@ -11,7 +16,7 @@
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Metropia/MetropiaComponentAccessors.h"
 #include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
-#include "Metropia/Components/UI/MetropiaWidgetControllerComponent.h"
+#include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "MetropiaPlayerController.generated.h"
 
 class UMetropiaInputConfig;
@@ -24,6 +29,7 @@ class UMetropiaAbilityInputComponent;
 class UMetropiaBattleBoardInputComponent;
 class UMetropiaCheatControllerComponent;
 class UMetropiaReloadWidgetController;
+class UMetropiaCombatSystemWidgetController;
 
 UENUM(BlueprintType)
 enum class EMetropiaPlayerControllerState : uint8
@@ -157,9 +163,11 @@ private:
 	UPROPERTY(VisibleAnywhere, Category="Input|BattleBoard")
 	TObjectPtr<UMetropiaBattleBoardInputComponent> BattleBoardInputComponent;
 
-	UPROPERTY(VisibleAnywhere, Category="Input|UI")
-	TObjectPtr<UMetropiaWidgetControllerComponent> SystemMenuControllerComponent;
-	METROPIA_ACTOR_COMPONENT(UMetropiaWidgetControllerComponent, SystemMenuControllerComponent);
+	UPROPERTY(VisibleAnywhere, Category="UI|System")
+	TObjectPtr<UMetropiaSystemWidgetController> SystemMenuControllerComponent;
+
+	UPROPERTY(VisibleAnywhere, Category="UI|Combat")
+	TObjectPtr<UMetropiaCombatSystemWidgetController> CombatSystemWidgetControllerComponent;
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Inventory", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UMetropiaInventoryControllerComponent> InventoryControllerComponent;

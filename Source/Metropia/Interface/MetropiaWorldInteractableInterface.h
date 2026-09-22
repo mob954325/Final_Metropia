@@ -25,4 +25,7 @@ public:
 	// 플레이어가 F키로 상호작용했을 때 호출됩니다. 실제로 상호작용을 처리했으면 true를 반환합니다.
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable)
 	bool TryWorldInteract(AActor* Interactor);
+	
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable)
+	void SetInteractionFocused(AActor* Interactor, bool bFocused);
 };

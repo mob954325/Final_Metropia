@@ -133,6 +133,8 @@ private:
 	TWeakObjectPtr<UWorld> ReverbWorld;
 	FDelegateHandle PostLoadMapHandle;
 	FDelegateHandle WorldCleanupHandle;
+	
+	// Reverb 설정 저장
 	FName SFXReverbTag;
 	bool bSFXReverbEnabled = false;
 	float SFXReverbVolume = 0.5f;

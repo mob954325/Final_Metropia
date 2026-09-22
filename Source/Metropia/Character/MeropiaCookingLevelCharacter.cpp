@@ -1,6 +1,7 @@
 #include "MeropiaCookingLevelCharacter.h"
 
 #include "Components/WidgetComponent.h"
+#include "Engine/OverlapResult.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Items/Components/Inv_ItemComponent.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
@@ -17,7 +18,8 @@
 
 AMeropiaCookingLevelCharacter::AMeropiaCookingLevelCharacter()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickInterval = InteractionFocusUpdateInterval; // 현재는 상호작용 확인용으로만 쓰임 (260921 : 이성호)
 
 	bUseControllerRotationYaw = false;
 	if (UCharacterMovementComponent* MovementComponent = GetCharacterMovement())
@@ -66,6 +68,12 @@ void AMeropiaCookingLevelCharacter::BeginPlay()
 		// 이미 뭔가 들고 스폰되는 경우(리스폰 등)를 대비해 현재 상태로 한 번 맞춰둔다.
 		RefreshHeldItemIcon();
 	}
+}
+
+void AMeropiaCookingLevelCharacter::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	RefreshFocusedInteractable();
 }
 
 void AMeropiaCookingLevelCharacter::RefreshHeldItemIcon()
@@ -143,4 +151,109 @@ void AMeropiaCookingLevelCharacter::RefreshHeldItemIcon()
 void AMeropiaCookingLevelCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
+}
+
+AActor* AMeropiaCookingLevelCharacter::FindClosestWorldInteractable() const
+{
+	const UWorld* World = GetWorld();
+	if (!IsValid(World) || !IsValid(RoutingRangeComponent))
+	{
+		return nullptr;
+	}
+
+	TArray<FOverlapResult> Overlaps;
+
+	FCollisionQueryParams QueryParams(
+		SCENE_QUERY_STAT(CookingInteractionFocus),
+		false,
+		this);
+
+	World->OverlapMultiByChannel(
+		Overlaps,
+		GetActorLocation(),
+		FQuat::Identity,
+		ECC_ItemTrace,
+		FCollisionShape::MakeSphere(
+			RoutingRangeComponent->GetRoutingRange()),
+		QueryParams);
+	
+	const bool bHasOverlap = !Overlaps.IsEmpty();	
+	if (!bHasOverlap)
+	{
+		return nullptr;
+	}
+
+	AActor* ClosestActor = nullptr;
+	float ClosestDistanceSquared = TNumericLimits<float>::Max();
+
+	// 액터에 여러 충돌 컴포넌트가 있으면 중복으로 들어올 수 있다.
+	TSet<AActor*> CheckedActors;
+
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		AActor* Candidate = Overlap.GetActor();
+
+		if (!IsValid(Candidate) ||
+			Candidate == this ||
+			CheckedActors.Contains(Candidate) ||
+			!Candidate->Implements<UMetropiaWorldInteractableInterface>())
+		{
+			continue;
+		}
+
+		CheckedActors.Add(Candidate);
+
+		const float DistanceSquared = FVector::DistSquared2D(
+			GetActorLocation(),
+			Candidate->GetActorLocation());
+
+		if (DistanceSquared < ClosestDistanceSquared)
+		{
+			ClosestDistanceSquared = DistanceSquared;
+			ClosestActor = Candidate;
+		}
+	}
+
+	return ClosestActor;
+}
+
+void AMeropiaCookingLevelCharacter::RefreshFocusedInteractable()
+{
+	// Overlay는 로컬 플레이어에게만 필요한 시각 효과다.
+	if (!IsLocallyControlled())
+	{
+		return;
+	}
+
+	SetFocusedInteractable(FindClosestWorldInteractable());
+}
+
+void AMeropiaCookingLevelCharacter::SetFocusedInteractable(AActor* NewTarget)
+{
+	AActor* PreviousTarget = FocusedInteractable.Get();
+
+	if (PreviousTarget == NewTarget)
+	{
+		return;
+	}
+
+	if (IsValid(PreviousTarget) &&
+		PreviousTarget->Implements<UMetropiaWorldInteractableInterface>())
+	{
+		IMetropiaWorldInteractableInterface::Execute_SetInteractionFocused(
+			PreviousTarget,
+			this,
+			false);
+	}
+
+	FocusedInteractable = NewTarget;
+
+	if (IsValid(NewTarget) &&
+		NewTarget->Implements<UMetropiaWorldInteractableInterface>())
+	{
+		IMetropiaWorldInteractableInterface::Execute_SetInteractionFocused(
+			NewTarget,
+			this,
+			true);
+	}
 }

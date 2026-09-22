@@ -31,6 +31,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
 	// HeldItemComponent->OnHeldItemChangedNative에 물려서, 들고 있는 아이템이 바뀔 때마다
 	// HeldItemIconWidget에 아이콘을 반영/숨김한다.
@@ -58,4 +59,18 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UWidgetComponent> HeldItemIconWidget;
+	
+private:
+	// 상호작용 강조용
+	AActor* FindClosestWorldInteractable() const;
+	void RefreshFocusedInteractable();
+	void SetFocusedInteractable(AActor* NewTarget);
+
+	UPROPERTY(Transient)
+	TWeakObjectPtr<AActor> FocusedInteractable;
+
+	FTimerHandle InteractionFocusTimerHandle;
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Interaction")
+	float InteractionFocusUpdateInterval = 0.05f;
 };

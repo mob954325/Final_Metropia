@@ -12,11 +12,11 @@
 #include "Engine/Texture2D.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "MetropiaDescriptorContent.h"
-#include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Components/Border.h"
 #include "Components/TextBlock.h"
 #include "Components/CanvasPanel.h"
 #include "Brushes/SlateImageBrush.h"
+#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Misc/Paths.h"
 
 void UMetropiaDescriptorBaseWidget::NativeOnActivated()
@@ -173,7 +173,7 @@ bool UMetropiaDescriptorBaseWidget::RequestAsyncCreateDescriptionWidget(const FD
 	const FString TextureObjectPath = BuildImageTextureObjectPath(DescriptionRow.ImageName);
 	if (TextureObjectPath.IsEmpty())
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this,
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this,
 			FString::Printf(TEXT("RequestAsyncCreateDescriptionWidget : ImageName이 잘못되었습니다 : %s"), *DescriptionRow.ImageName));
 		return false;
 	}
@@ -181,7 +181,7 @@ bool UMetropiaDescriptorBaseWidget::RequestAsyncCreateDescriptionWidget(const FD
 	const FSoftObjectPath TexturePath(TextureObjectPath);
 	if (!TexturePath.IsValid())
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this,
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this,
 			FString::Printf(TEXT("RequestAsyncCreateDescriptionWidget : 텍스처 경로가 잘못되었습니다 : %s"), *TextureObjectPath));
 		return false;
 	}
@@ -202,7 +202,7 @@ bool UMetropiaDescriptorBaseWidget::RequestAsyncCreateDescriptionWidget(const FD
 	if (!DescriptionImageLoadHandle.IsValid())
 	{
 		PendingDescriptionRowIndex = INDEX_NONE;
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this,
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this,
 			FString::Printf(TEXT("RequestAsyncCreateDescriptionWidget : RequestAsyncLoad가 잘못된 핸들을 반환했습니다 : %s"), *TextureObjectPath));
 		return false;
 	}
@@ -226,7 +226,7 @@ void UMetropiaDescriptorBaseWidget::HandleDescriptionImageLoaded(
 	UTexture2D* LoadedTexture = Cast<UTexture2D>(TexturePath.ResolveObject());
 	if (!IsValid(LoadedTexture))
 	{
-		UMetropiaBlueprintFunctionLibrary::PrintStringWithClass(this,
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this,
 			FString::Printf(TEXT("HandleDescriptionImageLoaded : 텍스처를 로드하지 못했습니다. 이미지 없이 재생합니다 : %s"), *TexturePath.ToString()));
 	}
 

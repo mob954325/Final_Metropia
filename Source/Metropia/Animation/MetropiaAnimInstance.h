@@ -109,4 +109,45 @@ public:
 	// 알파가 1에서 0까지 내려가는 데 걸리는 시간(초). 팔이 내려가는 것이 실제로 보이는 구간이다.
 	UPROPERTY(EditAnywhere, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0"))
 	float AimPoseBlendOutSeconds = 0.35f;
+
+	/**
+	 * 상체가 몸통보다 더 돌아야 하는 각도(도, 오른쪽이 +). ( KAN-698 )
+	 *
+	 * ABP_Byori_Skeleton_AnimBlueprint의 AnimGraph에서 Layered blend per bone과 UpperPose 사이에
+	 * Transform (Modify) Bone을 넣고, 본 spine_01_x의 Rotation Yaw에 이 값을 물려야 실제로 돌아간다.
+	 * (Rotation Mode = Add to Existing, Rotation Space = Component Space)
+	 * 연결하지 않으면 값만 계산되고 화면은 그대로다.
+	 *
+	 * 본 이름의 _x 접미사에 주의한다. 이 스켈레톤은 spine_01이 아니라 spine_01_x다.
+	 * 이름이 틀리면 노드가 오류 없이 조용히 아무것도 하지 않는다.
+	 *
+	 * 조준 중이 아니면 0이다. 몸통 회전이 느려지는 것이 조준 중일 때뿐이라 그 외에는
+	 * 어긋남 자체가 없다.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Aim", meta=(DisplayName="Aim Yaw Offset"))
+	float AimYawOffset = 0.f;
+
+	/**
+	 * 상체를 하늘 쪽으로 트는 각도(도, 음수가 위). 총알 세례 스킬이 켜고 끈다. ( KAN-720 )
+	 *
+	 * AimYawOffset과 같은 Transform (Modify) Bone에 물려도 되고 노드를 따로 둬도 된다.
+	 * Make Rotator의 Y(Pitch)에 연결한다. 본은 spine_01_x다 — 이 스켈레톤은 _x 접미사를 쓰므로
+	 * spine_01로 적으면 오류 없이 조용히 아무것도 하지 않는다.
+	 *
+	 * 조준 중이 아니어도 값이 들어갈 수 있다. 스킬이 명시적으로 켜고 끄는 값이라
+	 * AimYawOffset처럼 조준 상태로 게이트하지 않는다.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Aim", meta=(DisplayName="Aim Pitch Offset"))
+	float AimPitchOffset = 0.f;
+
+	/**
+	 * 상체 스파인에 그대로 꽂아 쓰는 회전. ( KAN-720 QA )
+	 *
+	 * AimYawOffset / AimPitchOffset을 Make Rotator로 조립하면 안 된다. 그 두 값은 액터 기준
+	 * 각도인데 Transform (Modify) Bone은 컴포넌트 공간으로 받고, 메시가 yaw -90도로 붙어 있어
+	 * 두 공간의 축이 어긋나기 때문이다. 그대로 넣으면 위를 보는 대신 옆으로 접힌다.
+	 * 이 값은 그 변환을 C++에서 끝내 둔 것이다. Rotation 핀에 바로 연결하면 된다.
+	 */
+	UPROPERTY(BlueprintReadOnly, Category = "Combat|Aim")
+	FRotator UpperBodyAimRotation = FRotator::ZeroRotator;
 };
