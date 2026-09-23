@@ -46,6 +46,8 @@ class USkeletalMeshComponent;
 class USceneComponent;
 class USpringArmComponent;
 
+struct FOnAttributeChangeData;
+
 USTRUCT(BlueprintType)
 struct FMetropiaEquippedWeaponVisualState
 {
@@ -657,4 +659,9 @@ private:
 
 	UPROPERTY()
 	FTimerHandle PhysicsDeleyTimer;
+
+protected:
+	// 변경 이벤트 발생 후 변경된 내용을 갱신 시킬 함수 
+	void BindMoveSpeedAttribute();
+	void OnMoveSpeedMultiplierChanged(const FOnAttributeChangeData& Data);
 };

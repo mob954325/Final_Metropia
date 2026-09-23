@@ -62,6 +62,7 @@ private:
 	void UpdateGuageInterpolation();
 	void ApplyGuagePercent(float Value);
 	void ApplyGuageMaterialStyle();
+	void UpdateGuageAspectRatio();
 	float GetGuageInterpolationTimerInterval() const;
 	float GetGuageSnapTolerance() const;
 
@@ -85,6 +86,9 @@ private:
 
 	float CurrentValue = 0.0f;
 	float TargetValue = 0.0f;
+
+	// AspectRatio 파라미터 갱신 여부 판단용 (캔버스 사이즈 변경 감지)
+	FVector2D LastGuageSize = FVector2D::ZeroVector;
 
 	FTimerHandle GuageInterpolationTimerHandle;
 };

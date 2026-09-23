@@ -22,6 +22,29 @@ UMetropiaRollAbility::UMetropiaRollAbility()
 	ActivationBlockedTags.AddTag(GameplayTags.State_Rolling);
 }
 
+bool UMetropiaRollAbility::CanActivateAbility(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayTagContainer* SourceTags,
+	const FGameplayTagContainer* TargetTags,
+	FGameplayTagContainer* OptionalRelevantTags) const
+{
+	if (!Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
+	{
+		return false;
+	}
+
+	if (!bRequireOpenJustDodgeWindow)
+	{
+		return true;
+	}
+
+	// 소비하지 않고 조회만 한다. 실제 소비는 ActivateAbility 안에서 TryConsumeJustDodge가 한다.
+	const AActor* Avatar = ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr;
+	const UMetropiaJustDodgeComponent* JustDodge = Avatar ? Avatar->FindComponentByClass<UMetropiaJustDodgeComponent>() : nullptr;
+	return JustDodge && JustDodge->HasOpenWindow();
+}
+
 void UMetropiaRollAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo,
 	const FGameplayEventData* TriggerEventData)

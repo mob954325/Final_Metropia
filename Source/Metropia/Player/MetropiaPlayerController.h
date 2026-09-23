@@ -1,6 +1,8 @@
 /*
 * [260921] 시스템·전투 위젯 컨트롤러 컴포넌트를 플레이어 컨트롤러에 등록
+* [260922] 옵션 위젯 컨트롤러 컴포넌트 등록
 * @date 2026-09-21
+* @date 2026-09-22
 */
 
 /**
@@ -16,6 +18,7 @@
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Metropia/MetropiaComponentAccessors.h"
 #include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
+#include "Metropia/Components/UI/Common/MetropiaOptionWidgetController.h"
 #include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "MetropiaPlayerController.generated.h"
 
@@ -163,10 +166,13 @@ private:
 	UPROPERTY(VisibleAnywhere, Category="Input|BattleBoard")
 	TObjectPtr<UMetropiaBattleBoardInputComponent> BattleBoardInputComponent;
 
-	UPROPERTY(VisibleAnywhere, Category="UI|System")
+	UPROPERTY(EditDefaultsOnly, Category="UI|System")
 	TObjectPtr<UMetropiaSystemWidgetController> SystemMenuControllerComponent;
 
-	UPROPERTY(VisibleAnywhere, Category="UI|Combat")
+	UPROPERTY(EditDefaultsOnly, Category="UI|System")
+	TObjectPtr<UMetropiaOptionWidgetController> OptionWidgetControllerComponent;
+
+	UPROPERTY(EditDefaultsOnly, Category="UI|Combat")
 	TObjectPtr<UMetropiaCombatSystemWidgetController> CombatSystemWidgetControllerComponent;
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Inventory", meta=(AllowPrivateAccess="true"))

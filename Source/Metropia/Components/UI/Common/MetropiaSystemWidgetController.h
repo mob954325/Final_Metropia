@@ -1,6 +1,8 @@
 /*
 * [260921] 시스템 메뉴와 대화 위젯 제어 책임을 시스템 위젯 컨트롤러로 이동
+* [260922] UMetropiaOptionWidget 작동 로직을 UMetropiaOptionWidgetController로 분리
 * @date 2026-09-21
+* @date 2026-09-22
 */
 
 #pragma once
@@ -25,7 +27,7 @@ class UMetropiaConversationWidget;
 UENUM(BlueprintType)
 enum class EMetropiaInputMode : uint8 { UIOnly, GameAndUI, GameOnly};
 
-UCLASS(ClassGroup=(UI), meta=(BlueprintSpawnableComponent))
+UCLASS()
 class METROPIA_API UMetropiaSystemWidgetController : public UActorComponent
 {
 	GENERATED_BODY()
@@ -40,7 +42,7 @@ public:
 
 	UFUNCTION(BlueprintCallable)
 	void PlayConversation(FName SceneId);
-	
+
 	// 인풋모드 관리 함수
 	UFUNCTION(BlueprintCallable)
 	void SetInputMode(EMetropiaInputMode InputMode);

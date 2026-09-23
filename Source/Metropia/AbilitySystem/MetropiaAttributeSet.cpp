@@ -95,6 +95,7 @@ void UMetropiaAttributeSet::GetLifetimeReplicatedProps(TArray<class FLifetimePro
 	DOREPLIFETIME_CONDITION_NOTIFY(UMetropiaAttributeSet, Mana, COND_None, REPNOTIFY_Always);
 	DOREPLIFETIME_CONDITION_NOTIFY(UMetropiaAttributeSet, MaxStamina, COND_None, REPNOTIFY_Always);
 	DOREPLIFETIME_CONDITION_NOTIFY(UMetropiaAttributeSet, Stamina, COND_None, REPNOTIFY_Always);
+	DOREPLIFETIME_CONDITION_NOTIFY(UMetropiaAttributeSet, MoveSpeedMultiplier, COND_None, REPNOTIFY_Always); // 이동속도 조절 추가 (260922 : 이성호)
 }
 
 void UMetropiaAttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue)
@@ -374,6 +375,11 @@ void UMetropiaAttributeSet::OnRep_Stamina(const FGameplayAttributeData& OldStami
 void UMetropiaAttributeSet::OnRep_MaxStamina(const FGameplayAttributeData& OldMaxStamina) const
 {
 	GAMEPLAYATTRIBUTE_REPNOTIFY(UMetropiaAttributeSet, MaxStamina, OldMaxStamina);
+}
+
+void UMetropiaAttributeSet::OnRep_MoveSpeedMultiplier(const FGameplayAttributeData& OldValue)
+{
+	GAMEPLAYATTRIBUTE_REPNOTIFY(UMetropiaAttributeSet, MoveSpeedMultiplier, OldValue);
 }
 
 

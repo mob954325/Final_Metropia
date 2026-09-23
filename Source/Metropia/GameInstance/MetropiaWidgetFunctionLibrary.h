@@ -1,6 +1,8 @@
 /*
 * [260921] 대화와 조준 추적 호출을 시스템·전투 위젯 컨트롤러로 라우팅
+* [260922] 옵션 위젯 컨트롤러 찾기 함수 추가
 * @date 2026-09-21
+* @date 2026-09-22
 */
 
 #pragma once
@@ -12,6 +14,7 @@
 class APlayerController;
 class UBaseWidget;
 class UMetropiaCombatSystemWidgetController;
+class UMetropiaOptionWidgetController;
 class UMetropiaSystemWidgetController;
 
 /**
@@ -61,6 +64,10 @@ public:
 	// 시스템 컨트롤러 찾기함수
 	UFUNCTION(BlueprintCallable, Category="Metropia|Widget")
 	static UMetropiaSystemWidgetController* GetWidgetControllerComponent(UObject* ContextObject);
+
+	// 옵션 위젯 컨트롤러 찾기함수
+	UFUNCTION(BlueprintCallable, Category="Metropia|Widget")
+	static UMetropiaOptionWidgetController* GetOptionWidgetControllerComponent(UObject* ContextObject);
 
 	// 전투 컨트롤러 찾기함수
 	UFUNCTION(BlueprintCallable, Category="Metropia|Widget")

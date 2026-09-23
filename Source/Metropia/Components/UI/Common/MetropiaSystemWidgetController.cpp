@@ -1,6 +1,8 @@
 /*
 * [260921] 시스템 메뉴와 대화 위젯 제어 책임을 시스템 위젯 컨트롤러로 이동
+* [260922] UMetropiaOptionWidget 작동 로직을 UMetropiaOptionWidgetController로 분리
 * @date 2026-09-21
+* @date 2026-09-22
 */
 
 #include "MetropiaSystemWidgetController.h"
@@ -12,6 +14,7 @@
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Metropia/UI/Common/Conversation/MetropiaConversationWidget.h"
+#include "Metropia/UI/Common/Option/MetropiaOptionWidget.h"
 #include "Metropia/UI/HUD/MetropiaHUD.h"
 #include "Metropia/UI/Overlay/BaseWidget.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"

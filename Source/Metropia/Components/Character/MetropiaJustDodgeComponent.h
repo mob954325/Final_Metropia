@@ -65,6 +65,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category="JustDodge")
 	bool TryConsumeJustDodge();
 
+	/**
+	 * 지금 소비 가능한 저스트 판정 창이 열려 있는가. 소비하지 않고 조회만 한다.
+	 * "지금 저스트 회피가 가능한 순간에만 켤 수 있는" 어빌리티의 CanActivateAbility에서 쓴다
+	 * (예: KAN-747 뒤로가는 저스트 회피). TryConsumeJustDodge와 달리 창을 지우지 않는다 —
+	 * CanActivateAbility가 여러 번 불려도(활성화가 끝내 실패해도) 창이 사라지면 안 된다.
+	 */
+	UFUNCTION(BlueprintCallable, Category="JustDodge")
+	bool HasOpenWindow() const;
+
 	// --- 월드 없이 테스트하기 위해 분리한 순수 함수들 ---
 
 	// 아직 열려 있는가. 만료 시각과 같은 순간은 아직 열린 것으로 본다(경계에서 손해 보지 않게).

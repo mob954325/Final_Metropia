@@ -1,3 +1,9 @@
+/*
+* [260922] CookingMoneyWidgetController 컴포넌트 추가
+* [260922] CookingTimerWidgetController 컴포넌트 추가
+* @date 2026-09-22
+*/
+
 #include "MeropiaCookingPlayerController.h"
 
 #include "Blueprint/UserWidget.h"
@@ -16,11 +22,15 @@
 #include "Metropia/Interface/MeropiaCookingItemReceiverInterface.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Metropia/UI/Cooking/MeropiaCookingIngredientSelectionWidget.h"
+#include "Metropia/Components/UI/Cooking/Income/CookingIncomeWidgetController.h"
+#include "Metropia/Components/UI/Cooking/Timer/CookingTimerWidgetController.h"
 
 AMeropiaCookingPlayerController::AMeropiaCookingPlayerController()
 {
 	PlayerInventoryComponent = CreateDefaultSubobject<UInv_InventoryComponent>("PlayerInventoryComponent");
 	InventoryControllerComponent = CreateDefaultSubobject<UInv_InventoryControllerComponent>("InventoryControllerComponent");
+	CookingMoneyController = CreateDefaultSubobject<UCookingIncomeWidgetController>("CookingMoneyController");
+	CookingTimerController = CreateDefaultSubobject<UCookingTimerWidgetController>("CookingTimerController");
 }
 
 void AMeropiaCookingPlayerController::BeginPlay()

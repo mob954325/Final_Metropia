@@ -31,15 +31,15 @@ void AMetropiaEnemyGhost::OnHit_Implementation(AActor* SourceActor, AActor* Targ
 	
 	// 투명 어빌리티 해제
 	bCanInvisible = false;
+
+	// 기존 투명 주기 중단
+	GetWorldTimerManager().ClearTimer(InvisibleTimerHandle);
+
+	// 현재 투명 상태 종료
 	DeActiveInvisible();
-	if (IsActiveInvisible())
-	{
-		if (CachedInvisibleAbilityHandle.IsValid())
-		{
-			AbilitySystemComponent->CancelAbilityHandle(CachedInvisibleAbilityHandle);
-		}
-	}
-	
+
+	GetWorldTimerManager().ClearTimer(HitDelayTimerHandle);
+
 	GetWorldTimerManager().SetTimer(
 		HitDelayTimerHandle,
 		this,
@@ -60,13 +60,15 @@ void AMetropiaEnemyGhost::CachingInvisibleAbility()
 	for (const FGameplayAbilitySpec& AbilitySpec : AbilitySystemComponent->GetActivatableAbilities())
 	{
 		const UMetropiaGameplayAbility* AbilityCDO = Cast<UMetropiaGameplayAbility>(AbilitySpec.Ability);
-		if (AbilityCDO &&
-			AbilityCDO->StartupInputTag.MatchesTagExact(InvisibleTag))
+		if (AbilityCDO && AbilityCDO->StartupInputTag.MatchesTagExact(InvisibleTag))
 		{
 			CachedInvisibleAbilityHandle = AbilitySpec.Handle;
+			UE_LOG(LogTemp, Display, TEXT("Invisible Ability Cached."));
 			break;
 		}	
 	}
+	
+	UE_LOG(LogTemp, Display, TEXT("Failed to cache invisible ability."));
 }
 
 void AMetropiaEnemyGhost::OnHitTimer()
@@ -89,14 +91,22 @@ void AMetropiaEnemyGhost::TryCreateInvisibleTimer()
 		return;
 	}
 	
+	if (!CachedInvisibleAbilityHandle.IsValid())
+	{
+		UE_LOG(LogTemp, Error, TEXT("Invisible Ability Handle Invalid"));
+		return;
+	}
+	
 	float NextDelay = UnInvisibleTime;
 	if (IsActiveInvisible())
 	{
 		DeActiveInvisible();
+		UE_LOG(LogTemp, Display, TEXT("Active DeActiveInvisible Active"));
 	}
 	else if (bCanInvisible && AbilitySystemComponent->TryActivateAbility(CachedInvisibleAbilityHandle))
 	{
 		NextDelay = InvisibleTime;
+		UE_LOG(LogTemp, Display, TEXT("Active Invisible Active"));
 	}
 	
 	if (GetWorldTimerManager().IsTimerActive(InvisibleTimerHandle))
@@ -120,10 +130,31 @@ bool AMetropiaEnemyGhost::IsActiveInvisible() const
 
 void AMetropiaEnemyGhost::DeActiveInvisible() const
 {
-	if (CachedInvisibleAbilityHandle.IsValid())
+	if (!AbilitySystemComponent)
 	{
-		AbilitySystemComponent->CancelAbilityHandle(CachedInvisibleAbilityHandle);
+		return;
 	}
+
+	if (!CachedInvisibleAbilityHandle.IsValid())
+	{
+		return;
+	}
+
+	FGameplayAbilitySpec* AbilitySpec = AbilitySystemComponent->FindAbilitySpecFromHandle(CachedInvisibleAbilityHandle);
+
+	if (!AbilitySpec)
+	{
+		return;
+	}
+
+	UMetropiaInvisibleAbility* InvisibleAbility = Cast<UMetropiaInvisibleAbility>(AbilitySpec->GetPrimaryInstance());
+
+	if (!InvisibleAbility)
+	{
+		return;
+	}
+
+	InvisibleAbility->RequestRestoreInvisible();
 }
 
 void AMetropiaEnemyGhost::OnTryAttack()

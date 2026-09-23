@@ -173,6 +173,9 @@ void AMetropiaCharacter::BeginPlay()
 	{
 		AbilitySystemComponent->InitAbilityActorInfo(this, this);
 	}
+	
+	// MoveSpeedMultiplier 변경 감지
+	BindMoveSpeedAttribute();
 
 	if (PresentationComponent)
 	{
@@ -702,6 +705,7 @@ void AMetropiaCharacter::UpdateMouseBeamEnabled()
 void AMetropiaCharacter::RefreshCombatMoveSpeed()
 {
 	UCharacterMovementComponent* MovementComponent = GetCharacterMovement();
+
 	if (!IsValid(MovementComponent))
 	{
 		return;
@@ -709,22 +713,50 @@ void AMetropiaCharacter::RefreshCombatMoveSpeed()
 
 	if (CachedCombatBaseRunSpeed <= 0.f)
 	{
-		CachedCombatBaseRunSpeed = CombatBaseRunSpeed > 0.f
+		CachedCombatBaseRunSpeed =
+			CombatBaseRunSpeed > 0.f
 			? CombatBaseRunSpeed
 			: MovementComponent->MaxWalkSpeed;
 	}
 
-	const float BaseRunSpeed = CombatBaseRunSpeed > 0.f ? CombatBaseRunSpeed : CachedCombatBaseRunSpeed;
-	const float SpeedMultiplier = ComputeCombatMoveSpeedMultiplier(
-		bIsCombatReloading,
-		bIsRangedAiming,
-		bIsRunning,
-		ReloadingMoveSpeedMultiplier,
-		RangedAimMoveSpeedMultiplier,
-		RunMoveSpeedMultiplier,
-		WalkMoveSpeedMultiplier);
+	const float BaseRunSpeed =
+		CombatBaseRunSpeed > 0.f
+		? CombatBaseRunSpeed
+		: CachedCombatBaseRunSpeed;
 
-	MovementComponent->MaxWalkSpeed = FMath::Max(0.f, BaseRunSpeed * FMath::Max(0.f, SpeedMultiplier));
+	// 기존 걷기 / 달리기 / 조준 / 재장전 배율
+	const float CombatMoveSpeedMultiplier =
+		ComputeCombatMoveSpeedMultiplier(
+			bIsCombatReloading,
+			bIsRangedAiming,
+			bIsRunning,
+			ReloadingMoveSpeedMultiplier,
+			RangedAimMoveSpeedMultiplier,
+			RunMoveSpeedMultiplier,
+			WalkMoveSpeedMultiplier);
+
+	// GAS에서 관리하는 버프 / 디버프 배율
+	const float GASMoveSpeedMultiplier =
+		AttributeSet
+		? AttributeSet->GetMoveSpeedMultiplier()
+		: 1.0f;
+
+	MovementComponent->MaxWalkSpeed =
+		FMath::Max(
+			0.0f,
+			BaseRunSpeed
+			* FMath::Max(0.0f, CombatMoveSpeedMultiplier)
+			* FMath::Max(0.0f, GASMoveSpeedMultiplier));
+
+	UE_LOG(
+		LogTemp,
+		Display,
+		TEXT(
+			"[MoveSpeed] Base=%.2f CombatMult=%.2f GASMult=%.2f Result=%.2f"),
+		BaseRunSpeed,
+		CombatMoveSpeedMultiplier,
+		GASMoveSpeedMultiplier,
+		MovementComponent->MaxWalkSpeed);
 }
 
 void AMetropiaCharacter::UpdateRangedAimCameraOffset(float DeltaTime)
@@ -1172,7 +1204,6 @@ void AMetropiaCharacter::SetPhysicsDelyTimer()
 		PhysicsDelaySeconds,
 		false);
 }
-
 TArray<FMontageTagContainer> AMetropiaCharacter::GetAttackMontages_Implementation()
 {
 	return CombatComponent ? CombatComponent->GetAttackMontages() : TArray<FMontageTagContainer>();
@@ -1451,4 +1482,28 @@ void AMetropiaCharacter::TryCreateBattleBoardMap()
 	mapManager->EnsureInitialized(); // 클라이언트 : 매니저 플랫폼 수집 호출
 	
 	BattleBoardMap->EnsureLocalMiniMapReady(this);
+}
+
+void AMetropiaCharacter::BindMoveSpeedAttribute()
+{
+	if (!AbilitySystemComponent || !AttributeSet)
+	{
+		return;
+	}
+
+	AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(
+			AttributeSet->GetMoveSpeedMultiplierAttribute())
+			.AddUObject(this, &ThisClass::OnMoveSpeedMultiplierChanged);
+}
+
+void AMetropiaCharacter::OnMoveSpeedMultiplierChanged(const FOnAttributeChangeData& Data)
+{
+	UE_LOG(
+		LogTemp,
+		Display,
+		TEXT("[MoveSpeed] Multiplier Changed %.2f -> %.2f"),
+		Data.OldValue,
+		Data.NewValue);
+
+	RefreshCombatMoveSpeed(); // 변경 갱신
 }

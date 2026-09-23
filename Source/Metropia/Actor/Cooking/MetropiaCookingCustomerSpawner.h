@@ -1,3 +1,8 @@
+/*
+* [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 추가
+* @date 2026-09-22
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -13,6 +18,8 @@ class USphereComponent;
 class ATargetPoint;
 class AMeropiaCookingCustomerTableActor;
 class AMetropiaCookingCustomerCharacter;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCustomerSpawnStartSignature, float, Duration);
 /**
  * @brief 손님 스폰너 엑터 클래스
  * @author 이성호
@@ -44,6 +51,9 @@ public:
 	
 	UFUNCTION(BlueprintCallable)
 	void DespawnAll();
+
+	UPROPERTY(BlueprintAssignable, Category="Cooking|Spawner")
+	FOnCustomerSpawnStartSignature OnCustomerSpawnStartSignature;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TArray<FMetropiaCookingOrderDef> CookingOrders;

@@ -93,6 +93,33 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FGameplayTag hitNiagaraTag;
 
+	// ---- 폭발 범위 피해 ( 260922 : KAN-741 ) ------------------------------
+	// RPG처럼 "부딪치면 터지고 그 범위 안의 적이 전부 맞는" 무기를 위한 것이다.
+	// 기본값 0이면 지금까지처럼 직격한 대상 하나만 맞는다. 기존 무기는 전부 0이라 동작이 안 바뀐다.
+
+	// 폭발 반경(cm). 0 이하면 범위 피해 없음.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Projectile|Explosion", meta=(ClampMin="0"))
+	float ExplosionRadius = 0.f;
+
+	/**
+	 * 중심에서 멀어질수록 데미지가 줄어드는 정도(0~1).
+	 * 0이면 반경 안 어디서든 전부 같은 데미지, 1이면 가장자리에서 0이 된다.
+	 * 직격 대상은 거리 0으로 쳐서 항상 최대 데미지를 받는다.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Projectile|Explosion",
+		meta=(ClampMin="0", ClampMax="1", EditCondition="ExplosionRadius > 0"))
+	float ExplosionDamageFalloff = 0.f;
+
+	/**
+	 * 거리에 따른 데미지 배율을 구하는 순수 함수. 월드 없이 테스트하려고 분리했다.
+	 *
+	 * @param Distance 폭발 중심에서 대상까지의 거리(cm)
+	 * @param Radius   폭발 반경(cm). 0 이하면 범위 피해가 없다는 뜻이라 0을 돌려준다.
+	 * @param Falloff  감쇠 정도(0~1)
+	 * @return         0~1 배율. 반경 밖이면 0.
+	 */
+	static float ComputeExplosionDamageScale(float Distance, float Radius, float Falloff);
+
 	// ---- 벽 관통 방지 ( 260911 : KAN-658 ) -------------------------------
 	// 탄이 한 프레임에 몇 미터를 건너뛰기 때문에, 매 프레임 현재 위치만 보는 겹침 판정으로는
 	// 그 사이에 있던 벽을 통째로 지나칠 수 있다. 그래서 발사 시점에 한 번만 앞을 훑어
@@ -155,6 +182,15 @@ private:
 
 	/** 겹침과 벽 판정이 공유하는 충돌 처리. 데미지/이펙트/큐를 실행하고 투사체를 파괴한다. */
 	void HandleProjectileHit(AActor* HitActor, const FVector& ImpactPoint, const FVector& ImpactNormal);
+
+	/**
+	 * 폭발 반경 안의 대상에게 데미지를 준다. ExplosionRadius가 0 이하면 아무것도 하지 않는다.
+	 * 직격 대상(DirectHitActor)은 이미 맞았으므로 건너뛴다.
+	 */
+	void ApplyExplosionDamage(const FVector& Origin, AActor* DirectHitActor);
+
+	/** 한 대상에게 데미지 스펙을 적용한다. 직격과 폭발이 공유한다. */
+	void ApplyDamageTo(AActor* TargetActor, float DamageScale, float CriticalMultiplier);
 
 	float CruiseSpeed = 0.f;
 	float LaunchElapsedSeconds = 0.f;

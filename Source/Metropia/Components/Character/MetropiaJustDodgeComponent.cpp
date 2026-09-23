@@ -125,6 +125,28 @@ bool UMetropiaJustDodgeComponent::TryConsumeJustDodge()
 	return true;
 }
 
+bool UMetropiaJustDodgeComponent::HasOpenWindow() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+
+	const float Now = World->GetTimeSeconds();
+
+	// 여기서는 지우지 않는다(const). 소비 없이 "지금 가능한가"만 답한다.
+	for (const FMetropiaJustDodgeWindow& Window : OpenWindows)
+	{
+		if (Window.Attacker.IsValid() && IsWindowOpen(Now, Window.ExpireTimeSeconds))
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
 bool UMetropiaJustDodgeComponent::ShouldIgnoreAttacker(
 	const AActor* DodgedAttacker, const AActor* Attacker,
 	const float NowSeconds, const float ExpireTimeSeconds)

@@ -9,6 +9,9 @@
  * @author 이성호
  * @details Active시 메쉬만 투명해진다. 종료 시에는 다시 원래대로 돌아온다.
  *			에디터에서 투명태그가 있는 메쉬만 투명 처리된다.
+ *			
+ *			[260922]
+ *			투명화 보간 처리 추가
  */
 UCLASS()
 class METROPIA_API UMetropiaInvisibleAbility : public UMetropiaGameplayAbility
@@ -30,13 +33,22 @@ public:
 		const FGameplayAbilityActivationInfo ActivationInfo, 
 		bool bReplicateEndAbility, bool bWasCancelled) override;
 	
-	
+	// 투명 복구 요청 함수
+	void RequestRestoreInvisible();
 protected:
 	void ApplyInvisible(AActor* Actor);	
 	void RestoreInvisible();
 	
+	void CreateShadowDecal(AActor* AvatarActor);
+	void CollectMeshOnce(AActor* AvatarActor);
+	
 	UFUNCTION()
 	void OnDurationFinished();
+	
+	void OnApplyInvisibleHandle();
+	void OnRestoreInvisibleHandle();
+	void CreateApplyInvisibleTimer();
+	void CreateRestoreInvisibleTimer();
 	
 	UPROPERTY(EditDefaultsOnly, Category="Invisible|Shadow")
 	TObjectPtr<UMaterialInterface> ShadowDecalMaterial;
@@ -64,6 +76,13 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Invisible")
 	float InvisibleDuration = 3.f;
 
+	UPROPERTY(EditDefaultsOnly, Category="Invisible")
+	float FadeInTime = 1.f;
+	
+	UPROPERTY(EditDefaultsOnly, Category="Invisible")
+	float FadeOutTime = 1.f;
+	
+	
 private:
 	// 되돌리기 위한 머터리얼 매쉬 캐싱
 	UPROPERTY(Transient)
@@ -75,4 +94,21 @@ private:
 	
 	UPROPERTY(Transient)
 	TObjectPtr<UDecalComponent> SpawnedShadowDecal = nullptr;
+	
+	UPROPERTY()
+	FTimerHandle ApplyInvisibleTimerHandle; // 투명화 타이머.
+	
+	UPROPERTY()
+	FTimerHandle RestoreInvisibleTimerHandle; // 투명화 해제 타이머.
+	
+	float CurrentOpacity = 1.f;
+	
+	// Fade 시작 시점의 Opacity
+	float FadeStartOpacity = 1.0f;
+
+	// Fade 시작 시간
+	float FadeStartTime = 0.0f;
+	
+	// 중복 복원 요청 방지
+	bool bIsRestoring = false;
 };

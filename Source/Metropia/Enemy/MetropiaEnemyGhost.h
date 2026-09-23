@@ -35,10 +35,10 @@ public:
 	float HitDelay = 2.f;
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Data|Ghost")	
-	float InvisibleTime = 5.f;
+	float InvisibleTime = 2.f;
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Data|Ghost")	
-	float UnInvisibleTime = 2.f;
+	float UnInvisibleTime = 5.f;
 	
 protected:
 	virtual void Die_Implementation(AActor* SourceActor) override;

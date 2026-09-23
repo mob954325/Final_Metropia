@@ -1,3 +1,8 @@
+/*
+* [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 호출 추가
+* @date 2026-09-22
+*/
+
 #include "MetropiaCookingCustomerSpawner.h"
 
 #include "MeropiaCookingCustomerTableActor.h"
@@ -46,6 +51,7 @@ bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* In
 	StartSpawning();
 	GetWorldTimerManager().SetTimer(SpawnEndTimer, 
 		this, &AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd, SpawnDuration, false);
+	OnCustomerSpawnStartSignature.Broadcast(SpawnDuration);
 	
 	return true;
 }

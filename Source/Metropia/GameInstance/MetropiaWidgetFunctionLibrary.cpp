@@ -1,6 +1,8 @@
 /*
 * [260921] 대화와 조준 추적 호출을 시스템·전투 위젯 컨트롤러로 라우팅
+* [260922] 옵션 위젯 컨트롤러 찾기 함수 추가
 * @date 2026-09-21
+* @date 2026-09-22
 */
 
 // Fill out your copyright notice in the Description page of Project Settings.
@@ -10,6 +12,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Metropia/Components/UI/Combat/MetropiaCombatSystemWidgetController.h"
+#include "Metropia/Components/UI/Common/MetropiaOptionWidgetController.h"
 #include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/UI/Battle/BattleMainWidget.h"
@@ -131,6 +134,20 @@ UMetropiaSystemWidgetController* UMetropiaWidgetFunctionLibrary::GetWidgetContro
 	}
 
 	UE_LOG(LogTemp, Warning, TEXT("GetWidgetControllerComponent : WidgetControllerComponent Not Found."));
+	return nullptr;
+}
+
+UMetropiaOptionWidgetController* UMetropiaWidgetFunctionLibrary::GetOptionWidgetControllerComponent(UObject* ContextObject)
+{
+	if (APlayerController* PC = UMetropiaBlueprintFunctionLibrary::GetOwningPlayerControllerFromContext(ContextObject))
+	{
+		if (UMetropiaOptionWidgetController* ControllerComponent = PC->GetComponentByClass<UMetropiaOptionWidgetController>())
+		{
+			return ControllerComponent;
+		}
+	}
+
+	UE_LOG(LogTemp, Warning, TEXT("GetOptionWidgetControllerComponent : OptionWidgetControllerComponent Not Found."));
 	return nullptr;
 }
 

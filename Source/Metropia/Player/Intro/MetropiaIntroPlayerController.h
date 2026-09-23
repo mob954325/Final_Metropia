@@ -1,6 +1,8 @@
 /*
 * [260921] 인트로 시퀀스 모델과 타이틀 버튼 컨트롤러의 소유 책임을 PlayerController로 이동
+* [260922] 옵션 위젯 컨트롤러 컴포넌트 등록
 * @date 2026-09-21
+* @date 2026-09-22
 */
 
 #pragma once
@@ -13,6 +15,7 @@ class ALevelSequenceActor;
 class ULevelSequence;
 class ULevelSequencePlayer;
 class UMetropiaIntroButtonController;
+class UMetropiaOptionWidgetController;
 class UMetropiaSystemWidgetController;
 
 /**
@@ -45,8 +48,12 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Intro|Controller")
 	TObjectPtr<UMetropiaIntroButtonController> IntroButtonController;
 
+	/** @brief 옵션 위젯의 초기화·이벤트 처리를 담당하는 컨트롤러 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Widget")
+	TObjectPtr<UMetropiaOptionWidgetController> OptionWidgetControllerComponent;
+	
 	/** @brief 다른 UI의 입력 모드 처리를 위해 유지하는 기존 컨트롤러 */
-	UPROPERTY(BlueprintReadOnly, Category = "Widget")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Widget")
 	TObjectPtr<UMetropiaSystemWidgetController> WidgetControllerComponent;
 
 	/** @brief PlayerController가 수명 동안 강하게 보존하는 시퀀스 런타임 모델 */

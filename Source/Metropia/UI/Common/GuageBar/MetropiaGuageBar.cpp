@@ -148,8 +148,24 @@ void UMetropiaGuageBar::ApplyGuageMaterialStyle()
 	GuageMID->SetScalarParameterValue(SmoothParam, Smooth);
 	GuageMID->SetScalarParameterValue(OutlineThickParam, OutlineThick);
 
+	UpdateGuageAspectRatio();
+}
+
+void UMetropiaGuageBar::UpdateGuageAspectRatio()
+{
+	if (!IsValid(GuageMID) || !IsValid(GuageImage))
+	{
+		return;
+	}
+
 	const UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(GuageImage->Slot);
 	const FVector2D GuageSize = CanvasSlot ? CanvasSlot->GetSize() : GuageImage->GetCachedGeometry().GetLocalSize();
+	if (GuageSize.Equals(LastGuageSize))
+	{
+		return;
+	}
+	LastGuageSize = GuageSize;
+
 	const float AspectRatio = GuageSize.Y > 0.0f ? GuageSize.X / GuageSize.Y : 1.0f;
 	GuageMID->SetScalarParameterValue(AspectRatioParam, AspectRatio);
 }

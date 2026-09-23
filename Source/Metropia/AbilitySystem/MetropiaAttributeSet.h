@@ -117,6 +117,10 @@ public:
 
 	UPROPERTY(BlueprintReadOnly, Category = "Meta Attributes")
 	FGameplayAttributeData IncomingDamage;
+	
+	UPROPERTY(BlueprintReadOnly, ReplicatedUsing = OnRep_MoveSpeedMultiplier, Category = "Movement")
+	FGameplayAttributeData MoveSpeedMultiplier = 1.0f; // 이동속도 조절용 어트리뷰트 데이터 추가 (260922 : 이성호) (ex> 이동속도 디버프)
+	METROPIA_PROPERTY(UMetropiaAttributeSet, MoveSpeedMultiplier);
 
 	// 데미지
 	METROPIA_PROPERTY(UMetropiaAttributeSet, IncomingDamage);
@@ -142,6 +146,9 @@ public:
 
 	UFUNCTION()
 	void OnRep_MaxStamina(const FGameplayAttributeData& OldMaxStamina) const;
+	
+	UFUNCTION()
+	void OnRep_MoveSpeedMultiplier(const FGameplayAttributeData& OldValue);
 
 protected:
 	static FName GetEnemyAttackedSoundIdForSourceObject(const UObject* SourceObject);

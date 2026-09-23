@@ -2,9 +2,11 @@
 * [260629] Nakama 자동 로그인 호출을 SaveGame 기반 게스트 로그인으로 변경
 * [260804] 인벤토리 컴포넌트 초기화위치 변경
 * [260921] 시스템·전투 위젯 컨트롤러 컴포넌트를 플레이어 컨트롤러에 등록
+* [260922] 옵션 위젯 컨트롤러 컴포넌트 등록
 */
 // @date 2026-06-29
 // @date 2026-09-21
+// @date 2026-09-22
 
 /**
  * @class : 블루프린트로 만들어 관리하기 위한 플레이어 컨트롤러 클래스입니다
@@ -49,6 +51,8 @@ AMetropiaPlayerController::AMetropiaPlayerController()
 	BattleBoardInputComponent = CreateDefaultSubobject<UMetropiaBattleBoardInputComponent>("BattleBoardInputComponent");
 	// SystemMenuInput 추가 ( 260922 : 강성근 )
 	SystemMenuControllerComponent = CreateDefaultSubobject<UMetropiaSystemWidgetController>("SystemMenuControllerComponent");
+	// 옵션 위젯 컨트롤러 추가 ( 260922 : 강성근 )
+	OptionWidgetControllerComponent = CreateDefaultSubobject<UMetropiaOptionWidgetController>("OptionWidgetControllerComponent");
 	// 전투 UI 컨트롤러 추가 ( 260922 : 강성근 )
 	CombatSystemWidgetControllerComponent = CreateDefaultSubobject<UMetropiaCombatSystemWidgetController>("CombatSystemWidgetControllerComponent");
 	// 디버그 치트 컴포넌트 추가 

@@ -1,6 +1,7 @@
 /*
 * [260922] 시퀀스 종료·크레딧·게임 종료 핸들러 구현
 * [260922] 타이틀 설정 버튼이 옵션 위젯을 메뉴 스택에 표시하도록 구현
+* [260922] 옵션 위젯 표시를 UMetropiaOptionWidgetController::ShowOptionWidget으로 위임
 * [260921] 타이틀 버튼 입력과 시퀀스 재생을 담당하는 인트로 전용 컨트롤러 구현
 * @date 2026-09-22
 */
@@ -12,6 +13,7 @@
 #include "LevelSequencePlayer.h"
 #include "LevelSequenceActor.h"       // 180번줄 incomplete type 템플릿 인스턴스화 문제 해결용 include (260922 : 이성호)
 #include "CommonActivatableWidget.h"  // 277번줄 위와 동일.
+#include "Metropia/Components/UI/Common/MetropiaOptionWidgetController.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/Player/Intro/MetropiaIntroPlayerController.h"
@@ -203,42 +205,20 @@ void UMetropiaIntroButtonController::HandleStartButtonClicked()
 
 void UMetropiaIntroButtonController::HandleSettingButtonClicked()
 {
-	UBaseWidget* BaseWidget = UMetropiaWidgetFunctionLibrary::GetBaseWidget(this);
-	if (!IsValid(BaseWidget))
+	UMetropiaOptionWidgetController* OptionWidgetController = UMetropiaWidgetFunctionLibrary::GetOptionWidgetControllerComponent(this);
+	if (!OptionWidgetController)
 	{
 		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(
 			this,
-			TEXT("HandleSettingButtonClicked:: BaseWidget이 유효하지 않습니다."));
+			TEXT("HandleSettingButtonClicked:: OptionWidgetController가 유효하지 않습니다."));
 		return;
 	}
 
-	UCommonActivatableWidgetStack* MenuWidgetStack = BaseWidget->GetMenuWidgetStack();
-	if (!IsValid(MenuWidgetStack))
+	// 타이틀 화면에서는 로비·종료 버튼을 쓸 일이 없으므로 숨긴다.
+	if (UMetropiaOptionWidget* OptionWidgetInstance = OptionWidgetController->ShowOptionWidget())
 	{
-		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(
-			this,
-			TEXT("HandleSettingButtonClicked:: MenuWidgetStack이 유효하지 않습니다."));
-		return;
-	}
-
-	if (!OptionWidget)
-	{
-		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(
-			this,
-			TEXT("HandleSettingButtonClicked:: OptionWidget 클래스가 지정되지 않았습니다."));
-		return;
-	}
-
-	if (UMetropiaOptionWidget* ActiveOptionWidget = Cast<UMetropiaOptionWidget>(MenuWidgetStack->GetActiveWidget()))
-	{
-		ActiveOptionWidget->SetLobbyButtonVisibility(ESlateVisibility::Collapsed);
-		ActiveOptionWidget->ActivateWidget();
-		return;
-	}
-
-	if (UMetropiaOptionWidget* NewOptionWidget = MenuWidgetStack->AddWidget<UMetropiaOptionWidget>(OptionWidget))
-	{
-		NewOptionWidget->SetLobbyButtonVisibility(ESlateVisibility::Collapsed);
+		OptionWidgetInstance->SetLobbyButtonVisibility(ESlateVisibility::Collapsed);
+		OptionWidgetInstance->SetExitButtonVisibility(ESlateVisibility::Collapsed);
 	}
 }
 

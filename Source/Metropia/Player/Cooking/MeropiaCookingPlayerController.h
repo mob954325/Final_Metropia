@@ -1,3 +1,9 @@
+/*
+* [260922] CookingMoneyWidgetController 컴포넌트 추가
+* [260922] CookingTimerWidgetController 컴포넌트 추가
+* @date 2026-09-22
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -5,6 +11,8 @@
 #include "GameplayTagContainer.h"
 #include "MeropiaCookingPlayerController.generated.h"
 
+class UCookingIncomeWidgetController;
+class UCookingTimerWidgetController;
 class UInv_InventoryComponent;
 class UInv_InventoryControllerComponent;
 class UInv_InventoryItem;
@@ -70,6 +78,12 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Inventory", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UInv_InventoryControllerComponent> InventoryControllerComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|Money", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UCookingIncomeWidgetController> CookingMoneyController;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|Timer", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UCookingTimerWidgetController> CookingTimerController;
 
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|IngredientSelection")
 	TSubclassOf<UMeropiaCookingIngredientSelectionWidget> IngredientSelectionWidgetClass;

@@ -49,6 +49,7 @@ public:
 	FGameplayTag InputTag_I;
 	FGameplayTag InputTag_Q;
 	FGameplayTag InputTag_2;
+	FGameplayTag InputTag_3;
 	FGameplayTag InputTag_Shift;
 	FGameplayTag InputTag_Cooking_Interact;
 	FGameplayTag InputTag_Cooking_Throw;

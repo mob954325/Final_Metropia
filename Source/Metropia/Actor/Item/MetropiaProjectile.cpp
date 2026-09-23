@@ -11,6 +11,7 @@
 */
 
 #include "MetropiaProjectile.h"
+#include "Engine/OverlapResult.h"
 
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
@@ -307,6 +308,130 @@ void AMetropiaProjectile::OnSphereOverlap(UPrimitiveComponent* OverlappedCompone
  *			벽처럼 ASC가 없는 대상은 데미지만 건너뛰고 이펙트와 큐는 그대로 돈다.
  *			( 260911 : KAN-658 - 벽 판정을 추가하면서 공용화 )
  */
+float AMetropiaProjectile::ComputeExplosionDamageScale(float Distance, float Radius, float Falloff)
+{
+	if (Radius <= 0.f)
+	{
+		return 0.f;
+	}
+
+	if (Distance >= Radius)
+	{
+		return 0.f;
+	}
+
+	const float SafeDistance = FMath::Max(0.f, Distance);
+	const float SafeFalloff = FMath::Clamp(Falloff, 0.f, 1.f);
+
+	// 감쇠 0이면 반경 안 어디서든 그대로, 1이면 가장자리에서 0이 된다.
+	return 1.f - SafeFalloff * (SafeDistance / Radius);
+}
+
+void AMetropiaProjectile::ApplyDamageTo(AActor* TargetActor, float DamageScale, float CriticalMultiplier)
+{
+	if (!IsValid(TargetActor) || DamageScale <= 0.f)
+	{
+		return;
+	}
+
+	if (!DamageEffectParams.SourceAbilitySystemComponent || !DamageEffectParams.DamageGameplayEffectClass)
+	{
+		return;
+	}
+
+	// 벽·프랍에는 ASC가 없다. 그 경우 데미지 없이 이펙트만 나간다.
+	UAbilitySystemComponent* TargetAbilitySystemComponent =
+		UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(TargetActor);
+	if (!TargetAbilitySystemComponent)
+	{
+		return;
+	}
+
+	FGameplayEffectContextHandle EffectContext = DamageEffectParams.SourceAbilitySystemComponent->MakeEffectContext();
+	EffectContext.AddSourceObject(this);
+
+	FGameplayEffectSpecHandle DamageSpecHandle = DamageEffectParams.SourceAbilitySystemComponent->MakeOutgoingSpec(
+		DamageEffectParams.DamageGameplayEffectClass,
+		DamageEffectParams.AbilityLevel,
+		EffectContext);
+
+	if (!DamageSpecHandle.IsValid())
+	{
+		return;
+	}
+
+	// 실제 곱셈(BaseDamage x CriticalMultiplier)은 GE_Damage의 ExecutionCalculation(UMetropiaDamageExecCalculation)이 계산한다.
+	// 여기서는 치명타 판정(위치 기반)과 폭발 거리 감쇠만 하고, 값을 SetByCaller로 전달만 한다.
+	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(
+		DamageSpecHandle, DamageEffectParams.DamageType, DamageEffectParams.BaseDamage * DamageScale);
+	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(
+		DamageSpecHandle, FMetropiaGameplayTags::Get().Damage_CriticalMultiplier, CriticalMultiplier);
+
+	DamageEffectParams.SourceAbilitySystemComponent->ApplyGameplayEffectSpecToTarget(
+		*DamageSpecHandle.Data.Get(), TargetAbilitySystemComponent);
+}
+
+void AMetropiaProjectile::ApplyExplosionDamage(const FVector& Origin, AActor* DirectHitActor)
+{
+	if (ExplosionRadius <= 0.f)
+	{
+		return;
+	}
+
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// 폰만 본다. 벽·프랍은 어차피 ASC가 없어 ApplyDamageTo에서 걸러지지만,
+	// 질의 단계에서 줄여 두는 편이 싸다.
+	FCollisionObjectQueryParams ObjectQuery;
+	ObjectQuery.AddObjectTypesToQuery(ECC_Pawn);
+
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(MetropiaProjectileExplosion), /*bTraceComplex=*/false);
+	QueryParams.AddIgnoredActor(this);
+	if (AActor* ProjectileOwner = GetOwner())
+	{
+		// 쏜 사람이 자기 폭발에 맞으면 안 된다.
+		QueryParams.AddIgnoredActor(ProjectileOwner);
+	}
+
+	TArray<FOverlapResult> Overlaps;
+	World->OverlapMultiByObjectType(
+		Overlaps, Origin, FQuat::Identity, ObjectQuery, FCollisionShape::MakeSphere(ExplosionRadius), QueryParams);
+
+	// 한 액터가 여러 컴포넌트로 겹칠 수 있다. 액터 단위로 한 번만 때린다.
+	TSet<AActor*> AlreadyDamaged;
+	if (IsValid(DirectHitActor))
+	{
+		// 직격 대상은 위에서 이미 최대 데미지로 맞았다.
+		AlreadyDamaged.Add(DirectHitActor);
+	}
+
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		AActor* TargetActor = Overlap.GetActor();
+		if (!IsValid(TargetActor) || AlreadyDamaged.Contains(TargetActor))
+		{
+			continue;
+		}
+
+		if (TargetActor->ActorHasTag(TEXT("HitIgnore")))
+		{
+			continue;
+		}
+
+		AlreadyDamaged.Add(TargetActor);
+
+		const float Distance = FVector::Dist(Origin, TargetActor->GetActorLocation());
+		const float DamageScale = ComputeExplosionDamageScale(Distance, ExplosionRadius, ExplosionDamageFalloff);
+
+		// 폭발은 치명타 판정을 하지 않는다. 탄착점 기준 구 판정이 범위 피해와 맞지 않는다.
+		ApplyDamageTo(TargetActor, DamageScale, 1.f);
+	}
+}
+
 void AMetropiaProjectile::HandleProjectileHit(AActor* HitActor, const FVector& ImpactPoint, const FVector& ImpactNormal)
 {
 	if (!DamageEffectParams.SourceAbilitySystemComponent || !DamageEffectParams.DamageGameplayEffectClass)
@@ -322,31 +447,12 @@ void AMetropiaProjectile::HandleProjectileHit(AActor* HitActor, const FVector& I
 	// 탄착점이 사격 시점 치명타 존 안이면 치명타. 데미지 배율과 큐 선택에 모두 쓴다.
 	const bool bCriticalHit = IsInsideCritZone(CritZoneCenter, CritZoneRadius, EffectLocation);
 
-	// 벽은 ASC가 없다. 대상이 이미 사라졌을 수도 있으니 둘 다 견디게 둔다.
-	if (UAbilitySystemComponent* TargetAbilitySystemComponent = IsValid(OtherActor)
-		? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(OtherActor)
-		: nullptr)
-	{
-		FGameplayEffectContextHandle EffectContext = DamageEffectParams.SourceAbilitySystemComponent->MakeEffectContext();
-		EffectContext.AddSourceObject(this);
+	// 벽은 ASC가 없다. ApplyDamageTo가 그 경우를 걸러낸다.
+	ApplyDamageTo(OtherActor, 1.f, bCriticalHit ? CriticalDamageMultiplier : 1.f);
 
-		FGameplayEffectSpecHandle DamageSpecHandle = DamageEffectParams.SourceAbilitySystemComponent->MakeOutgoingSpec(
-			DamageEffectParams.DamageGameplayEffectClass,
-			DamageEffectParams.AbilityLevel,
-			EffectContext);
-
-		if (DamageSpecHandle.IsValid())
-		{
-			// 실제 곱셈(BaseDamage x CriticalMultiplier)은 GE_Damage의 ExecutionCalculation(UMetropiaDamageExecCalculation)이 계산한다.
-			// 여기서는 치명타 판정(위치 기반)만 하고, 배율 값을 SetByCaller로 전달만 한다.
-			const float AppliedCriticalMultiplier = bCriticalHit ? CriticalDamageMultiplier : 1.f;
-			UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(DamageSpecHandle, DamageEffectParams.DamageType, DamageEffectParams.BaseDamage);
-			UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(DamageSpecHandle, FMetropiaGameplayTags::Get().Damage_CriticalMultiplier, AppliedCriticalMultiplier);
-			DamageEffectParams.SourceAbilitySystemComponent->ApplyGameplayEffectSpecToTarget(
-				*DamageSpecHandle.Data.Get(),
-				TargetAbilitySystemComponent);
-		}
-	}
+	// 폭발 무기는 직격 대상 하나로 끝나지 않는다. 반경 안의 나머지도 같이 맞는다. ( 260922 : KAN-741 )
+	// 벽에 맞아 터진 경우에도 주변 적이 맞아야 하므로 직격 대상 유무와 무관하게 부른다.
+	ApplyExplosionDamage(EffectLocation, OtherActor);
 
 	// 히트 이펙트 추가
 	const FRotator EffectRotation = FRotationMatrix::MakeFromZ(EffectNormal).Rotator();

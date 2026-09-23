@@ -5,6 +5,8 @@
 
 #include "MetropiaInputConfig.h"
 
+#include "InputAction.h"
+
 const UInputAction* UMetropiaInputConfig::FindInputActionForTag(const FGameplayTag& InputTag, bool bLogNotFound) const
 {
 	for (const FMetropiaInputAction& action : InputActions)
@@ -22,3 +24,26 @@ const UInputAction* UMetropiaInputConfig::FindInputActionForTag(const FGameplayT
 
 	return nullptr;
 }
+
+#if WITH_EDITOR
+bool UMetropiaInputConfig::AddInputActionEntry(const FGameplayTag& InputTag, const UInputAction* InputAction)
+{
+	if (!InputTag.IsValid() || !IsValid(InputAction))
+	{
+		return false;
+	}
+
+	for (const FMetropiaInputAction& Entry : InputActions)
+	{
+		if (Entry.InputTag == InputTag)
+		{
+			return false;
+		}
+	}
+
+	FMetropiaInputAction& NewEntry = InputActions.AddDefaulted_GetRef();
+	NewEntry.InputTag = InputTag;
+	NewEntry.InputAction = InputAction;
+	return true;
+}
+#endif

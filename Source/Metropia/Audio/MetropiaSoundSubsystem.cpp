@@ -1,7 +1,9 @@
 /*
 * [260914] SFX 전용 Master Reverb 전송 및 ON/OFF 보간 구현
+* [260922] 맵 로드 후 저장된 마스터 볼륨을 사운드 믹스에 재적용
 */
 // @date 2026-09-14
+// @date 2026-09-22
 #include "MetropiaSoundSubsystem.h"
 
 #include "AudioDevice.h"
@@ -196,6 +198,10 @@ void UMetropiaSoundSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 	if (LoadedWorld && LoadedWorld->GetGameInstance() == GetGameInstance())
 	{
 		EnsureSFXReverbApplied();
+
+		// Initialize 시점에는 World가 없어 사운드 믹스를 적용할 수 없다.
+		// 맵이 올라온 뒤 저장된 마스터 볼륨을 다시 적용해야 실제 음량에 반영된다.
+		SetMasterVolume(MasterVolume);
 	}
 }
 

@@ -1,6 +1,7 @@
 /*
 * [260922] 시퀀스 종료·크레딧·게임 종료 핸들러 구현
 * [260922] 타이틀 설정 버튼이 옵션 위젯을 메뉴 스택에 표시하도록 추가
+* [260922] 옵션 위젯 표시 책임을 UMetropiaOptionWidgetController로 위임
 * [260921] 타이틀 버튼 입력과 시퀀스 재생을 담당하는 인트로 전용 컨트롤러 추가
 * @date 2026-09-22
 */
@@ -17,7 +18,6 @@ class AMetropiaIntroPlayerController;
 class UButton;
 class UCommonActivatableWidget;
 class ULevelSequencePlayer;
-class UMetropiaOptionWidget;
 class UMetropiaTitleButtonsWidget;
 
 /**
@@ -43,10 +43,6 @@ public:
 protected:
 	UPROPERTY(EditDefaultsOnly, Category="ActivatableWidgets")
 	TSubclassOf<UMetropiaDescriptorBaseWidget> DescriptorWidget;
-
-	/** @brief 타이틀 설정 버튼에서 메뉴 스택에 표시할 옵션 위젯 */
-	UPROPERTY(EditDefaultsOnly, Category="ActivatableWidgets")
-	TSubclassOf<UMetropiaOptionWidget> OptionWidget;
 
 	/** @brief 크레딧 버튼에서 메뉴 스택에 표시할 위젯 */
 	UPROPERTY(EditDefaultsOnly, Category="ActivatableWidgets")

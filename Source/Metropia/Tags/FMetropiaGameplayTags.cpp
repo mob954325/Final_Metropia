@@ -76,6 +76,7 @@ void FMetropiaGameplayTags::InitializeGameplyTags()
 	GameplayTags.InputTag_I = MetropiaGameplayTags::RequestTag(TEXT("InputTag.I"));
 	GameplayTags.InputTag_Q = MetropiaGameplayTags::RequestTag(TEXT("InputTag.Q"));
 	GameplayTags.InputTag_2 = MetropiaGameplayTags::RequestTag(TEXT("InputTag.2"));
+	GameplayTags.InputTag_3 = MetropiaGameplayTags::RequestTag(TEXT("InputTag.3"));
 	GameplayTags.InputTag_Shift = MetropiaGameplayTags::RequestTag(TEXT("InputTag.Shift"));
 	GameplayTags.InputTag_Cooking_Interact = MetropiaGameplayTags::RequestTag(TEXT("InputTag.Cooking.Interact"));
 	GameplayTags.InputTag_Cooking_Throw = MetropiaGameplayTags::RequestTag(TEXT("InputTag.Cooking.Throw"));
