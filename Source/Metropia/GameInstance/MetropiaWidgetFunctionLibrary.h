@@ -1,8 +1,7 @@
 /*
 * [260921] 대화와 조준 추적 호출을 시스템·전투 위젯 컨트롤러로 라우팅
 * [260922] 옵션 위젯 컨트롤러 찾기 함수 추가
-* @date 2026-09-21
-* @date 2026-09-22
+* [260923] 요리 주문 위젯 컨트롤러 찾기 함수 추가
 */
 
 #pragma once
@@ -13,6 +12,7 @@
 
 class APlayerController;
 class UBaseWidget;
+class UCookingOrderWidgetController;
 class UMetropiaCombatSystemWidgetController;
 class UMetropiaOptionWidgetController;
 class UMetropiaSystemWidgetController;
@@ -72,6 +72,10 @@ public:
 	// 전투 컨트롤러 찾기함수
 	UFUNCTION(BlueprintCallable, Category="Metropia|Widget")
 	static UMetropiaCombatSystemWidgetController* GetCombatWidgetControllerComponent(UObject* ContextObject);
+
+	// 요리 주문 위젯 컨트롤러 찾기함수
+	UFUNCTION(BlueprintCallable, Category="Metropia|Widget")
+	static UCookingOrderWidgetController* GetCookingOrderWidgetController(UObject* ContextObject);
 
 	// 전투 컨트롤러를 통한 마우스 조준 추적 활성 여부 설정 함수
 	UFUNCTION(BlueprintCallable, Category="Metropia|Widget")

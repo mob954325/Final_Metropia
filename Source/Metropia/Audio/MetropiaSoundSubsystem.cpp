@@ -1,9 +1,11 @@
 /*
 * [260914] SFX 전용 Master Reverb 전송 및 ON/OFF 보간 구현
 * [260922] 맵 로드 후 저장된 마스터 볼륨을 사운드 믹스에 재적용
+* [260923] 음소거 중에도 BGM 재생을 유지하여 해제 시 소리가 돌아오도록 수정
 */
 // @date 2026-09-14
 // @date 2026-09-22
+// @date 2026-09-23
 #include "MetropiaSoundSubsystem.h"
 
 #include "AudioDevice.h"
@@ -356,6 +358,12 @@ void UMetropiaSoundSubsystem::PlayManaged2D(
 	{
 		UE_LOG(LogTemp, Warning, TEXT("UMetropiaSoundSubsystem::PlayManaged2D category mismatch: %s"), *SoundId.ToString());
 		return;
+	}
+
+	if (ExpectedCategory == EMetropiaSoundCategory::BGM)
+	{
+		// 마스터 볼륨이 0이어도 재생 위치를 유지해야 음소거 해제 후 BGM이 이어진다.
+		Entry->Sound->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
 	}
 
 	StopManagedSound(ManagedComponent, ExistingFadeOutTime);

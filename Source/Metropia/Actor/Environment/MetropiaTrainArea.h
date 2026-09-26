@@ -46,6 +46,7 @@
 #include "Metropia/Actor/BattleBoard/MetropiaCorridorBase.h"
 #include "MetropiaTrainArea.generated.h"
 
+class UArrowComponent;
 class AMetropiaEnemySpawnerActor;
 class AMetropiaTrainTrailActor;
 class UTimelineComponent;
@@ -139,18 +140,18 @@ private:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea|Mesh", meta = (AllowPrivateAccess = "true"))
 	ETrainAreaMeshToHide meshToHide = ETrainAreaMeshToHide::MeshA;
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<USplineComponent> lightSplineA; // 빛 1
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<USplineComponent> lightSplineA;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<USplineComponent> lightSplineB;
+	TObjectPtr<USplineComponent> lightSplineB; // 빛 2
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USplineComponent> moveSpline;
 	
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UBoxComponent> moveSplineTriggerBox;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UBoxComponent> moveSplineTriggerBox; // 열차 중간에 있을 이동 트리거
 
 	// 레벨에 배치된 별도의 라이트 액터를 TrainArea 인스턴스에서 지정한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
@@ -192,4 +193,18 @@ private:
 	ETrainPositionState TrainPositionState = ETrainPositionState::None;
 	
 	bool bIsCallEndEvent = false;
+	
+	// 이동 기점 기준점
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea", meta=(AllowPrivateAccess = "true"))
+	TObjectPtr<UArrowComponent> AnchorMovePointComponent;
+	
+	// 바로 EndPoint 이동 할 때 사용 ======================================
+	void OnWaitMoveToPointTimerEnd();
+	
+	// 스폰 지점에서 대기하는 타이머 (타이머 호출하면 EndPoint로 이동)
+	FTimerHandle WaitMoveToEndPointTimer;
+	
+	// OnWaitMoveToPointTimerEnd 함수 호출 지연 시간
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea", meta = (AllowPrivateAccess = "true"))
+	float MoveToEndPointDelay = 2.f;
 };

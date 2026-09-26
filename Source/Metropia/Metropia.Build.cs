@@ -62,6 +62,7 @@ public class Metropia : ModuleRules
 			{
 				"AssetRegistry",
 				"AssetTools",
+				"NiagaraEditor",
 				"ClassViewer",
 				"DesktopPlatform",
 				"GameplayTagsEditor",

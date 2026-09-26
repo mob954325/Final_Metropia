@@ -1,6 +1,9 @@
 /*
 * [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 호출 추가
+* [260923] 새 손님을 주문 프레젠터에 등록
+* [260923] 주문 위젯 컨트롤러 조회를 공용 함수로 정리
 * @date 2026-09-22
+* @date 2026-09-23
 */
 
 #include "MetropiaCookingCustomerSpawner.h"
@@ -17,7 +20,8 @@
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
 #include "Metropia/Game/Cooking/MeropiaCookingGameMode.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
-#include "Metropia/UI/Business/Recipe/MetropiaRecipeCreateWidget.h"
+#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
+#include "Metropia/Components/UI/Cooking/Order/CookingOrderWidgetController.h"
 #include "Metropia/UI/Cooking/MetropiaCookingResultWidget.h"
 
 AMetropiaCookingCustomerSpawner::AMetropiaCookingCustomerSpawner()
@@ -186,6 +190,9 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 	SpawnedActor->SetReturnPosition(DespawnSceneComponent->GetActorLocation());		// 돌아갈 지점 설정
 	SpawnedActor->SetOrder(SelectedOrder);													    // 주문 설정	
 	SpawnedActor->OnCustomerDespawnDelegate.AddDynamic(this, &ThisClass::OnCustomerDestroyed);  // 디스폰 이벤트 설정
+	if (UCookingOrderWidgetController* OrderController = UMetropiaWidgetFunctionLibrary::GetCookingOrderWidgetController(this))
+		OrderController->RegisterCustomer(SpawnedActor); // 스폰시 위젯컨트롤러에 참조전달
+	
 	
 	AMeropiaCookingCustomerTableActor* EmptyTable = FindEmptyTable();
 	AAIController* aiController = Cast<AAIController>(SpawnedActor->GetController());

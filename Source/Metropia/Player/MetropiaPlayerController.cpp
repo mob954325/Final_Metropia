@@ -50,7 +50,7 @@ AMetropiaPlayerController::AMetropiaPlayerController()
 	// BattleBoardInput 추가 ( 260513 : 이성호 )
 	BattleBoardInputComponent = CreateDefaultSubobject<UMetropiaBattleBoardInputComponent>("BattleBoardInputComponent");
 	// SystemMenuInput 추가 ( 260922 : 강성근 )
-	SystemMenuControllerComponent = CreateDefaultSubobject<UMetropiaSystemWidgetController>("SystemMenuControllerComponent");
+	MetropiaSystemWidgetController = CreateDefaultSubobject<UMetropiaSystemWidgetController>("MetropiaSystemWidgetController");
 	// 옵션 위젯 컨트롤러 추가 ( 260922 : 강성근 )
 	OptionWidgetControllerComponent = CreateDefaultSubobject<UMetropiaOptionWidgetController>("OptionWidgetControllerComponent");
 	// 전투 UI 컨트롤러 추가 ( 260922 : 강성근 )
@@ -216,7 +216,7 @@ void AMetropiaPlayerController::Move(const FInputActionValue& InputActionValue)
 
 void AMetropiaPlayerController::InputTagPressed(FGameplayTag InputTag)
 {
-	if (SystemMenuControllerComponent && SystemMenuControllerComponent->InputTagPressed(InputTag))
+	if (MetropiaSystemWidgetController && MetropiaSystemWidgetController->InputTagPressed(InputTag))
 	{
 		return;
 	}

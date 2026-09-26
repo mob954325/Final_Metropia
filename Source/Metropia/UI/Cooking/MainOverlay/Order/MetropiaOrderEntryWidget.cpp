@@ -1,25 +1,51 @@
+/*
+* [260923] 주문 엔트리의 음식 이미지, 스트레스 게이지, 재료 목록 설정
+* [260923] 주문 목록 재생성 없이 스트레스 게이지만 갱신
+* @date 2026-09-23
+*/
+
 #include "MetropiaOrderEntryWidget.h"
 
 #include "CommonListView.h"
+#include "Components/Image.h"
+#include "Metropia/UI/Common/GuageBar/MetropiaGuageBar.h"
+#include "Metropia/UI/Cooking/OrderListView/Model/IngredientEntryObject.h"
 #include "Model/OrderEntryObject.h"
 
 void UMetropiaOrderEntryWidget::NativeOnListItemObjectSet(UObject* ListItemObject)
 {
 	IUserObjectListEntry::NativeOnListItemObjectSet(ListItemObject);
 	
-	auto* ModelObject = Cast<UOrderEntryObject>(ListItemObject);
-	
-	if (IsValid(ModelObject))
+	UOrderEntryObject* ModelObject = Cast<UOrderEntryObject>(ListItemObject);
+
+	if (IsValid(Image_FoodIcon))
 	{
-		// TODO::이미지를 설정한다
-		
-		// TODO::스트레스 게이지의 Value를 정한다.
-	
-		// TODO::Ingredients 리스트뷰 설정한다.
-		for (auto& ingredient : ModelObject->Model_Ingredients)
+		Image_FoodIcon->SetBrushFromTexture(IsValid(ModelObject) ? ModelObject->Image_Food.Get() : nullptr);
+	}
+
+	UpdateStressValue(IsValid(ModelObject) ? ModelObject->StressValue : 0.0f);
+
+	if (IsValid(CommonListView_Ingredients))
+	{
+		CommonListView_Ingredients->ClearListItems();
+
+		if (IsValid(ModelObject))
 		{
-			CommonListView_Ingredients->AddItem(ModelObject);
+			for (const TObjectPtr<UIngredientEntryObject>& Ingredient : ModelObject->Model_Ingredients)
+			{
+				if (IsValid(Ingredient.Get()))
+				{
+					CommonListView_Ingredients->AddItem(Ingredient.Get());
+				}
+			}
 		}
 	}
-	
+}
+
+void UMetropiaOrderEntryWidget::UpdateStressValue(float StressValue)
+{
+	if (IsValid(GuageBar_Stress))
+	{
+		GuageBar_Stress->SetValue(FMath::Clamp(StressValue, 0.0f, 1.0f));
+	}
 }

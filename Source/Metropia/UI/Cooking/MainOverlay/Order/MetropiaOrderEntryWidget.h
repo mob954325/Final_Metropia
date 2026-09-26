@@ -1,3 +1,8 @@
+/*
+* [260923] 주문 목록 재생성 없이 스트레스 게이지만 갱신하는 함수 추가
+* @date 2026-09-23
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -20,6 +25,7 @@ class METROPIA_API UMetropiaOrderEntryWidget : public UUserWidget, public IUserO
 	
 public:
 	virtual void NativeOnListItemObjectSet(UObject* ListItemObject) override;
+	void UpdateStressValue(float StressValue);
 	
 protected:
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))

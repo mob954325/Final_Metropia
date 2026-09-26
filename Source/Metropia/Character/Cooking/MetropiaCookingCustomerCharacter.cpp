@@ -1,3 +1,12 @@
+/*
+* [260923] 손님 테이블 도착 시 주문 정보를 델리게이트로 전달
+* [260923] 착석 완료 델리게이트를 TODO 위치에서 실행
+* [260923] 손님 종료 시 착석 완료 델리게이트 정리
+* [260923] 주문·퇴장 이벤트에 손님 참조 전달
+* [260923] 인내심 타이머의 남은 비율 계산
+* @date 2026-09-23
+*/
+
 #include "MetropiaCookingCustomerCharacter.h"
 
 #include "Animation/AnimSequenceBase.h"
@@ -167,6 +176,8 @@ void AMetropiaCookingCustomerCharacter::EndPlay(const EEndPlayReason::Type EndPl
 {
 	OnCustomerDespawnDelegate.Broadcast(this);
 	OnCustomerDespawnDelegate.Clear();
+	OnCustomerReachedTableSignature.Clear();
+	OnCustomerLeavedTableSignature.Clear();
 	
 	Super::EndPlay(EndPlayReason);
 }
@@ -178,6 +189,27 @@ void AMetropiaCookingCustomerCharacter::StartPatienceTimer()
 		World->GetTimerManager().SetTimer(PatienceTimerHandle, this,
 			&ThisClass::OnPatienceExpired, Order.PatientSecond);
 	}
+}
+
+float AMetropiaCookingCustomerCharacter::GetRemainingPatienceRatio() const
+{
+	if (State == EMetropiaCookingCustomerState::MovingToTable)
+	{
+		return 1.0f;
+	}
+
+	if (State != EMetropiaCookingCustomerState::Waiting || Order.PatientSecond <= 0.0f)
+	{
+		return 0.0f;
+	}
+
+	UWorld* World = GetWorld();
+	if (!IsValid(World) || !World->GetTimerManager().IsTimerActive(PatienceTimerHandle))
+	{
+		return 0.0f;
+	}
+
+	return FMath::Clamp(World->GetTimerManager().GetTimerRemaining(PatienceTimerHandle) / Order.PatientSecond, 0.0f, 1.0f);
 }
 
 FMetropiaCookingOrderDef AMetropiaCookingCustomerCharacter::GetOrder() const
@@ -261,6 +293,7 @@ void AMetropiaCookingCustomerCharacter::LeaveTable()
 	{
 		OrderViewerWidget->SetVisibility(false);		
 	}
+	OnCustomerLeavedTableSignature.Broadcast(this, Order);
 	
 	AssignedTable->OnCustomerLeave();
 	// AssignedTable->DecreaseNextIndex();
@@ -288,10 +321,12 @@ void AMetropiaCookingCustomerCharacter::OnReachedTable()
 		SetActorRotation(Table->GetCustomerWaitTransform().Rotator());
 	}
 	
+	// UI 실행
 	if (OrderViewerWidget)
 	{
-		OrderViewerWidget->SetVisibility(true);		
-	}	
+		OrderViewerWidget->SetVisibility(true); // 손님 머리위에 뜨는 위젯
+	}
+	OnCustomerReachedTableSignature.Broadcast(this, Order);
 	
 	AssignedTable->OnCustomerReached();
 	// 앞 바라보기 -> WaitComponent를 사용해서 방향 값 구해서 앞 바라보게 하기

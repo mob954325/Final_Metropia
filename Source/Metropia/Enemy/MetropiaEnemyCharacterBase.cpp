@@ -397,7 +397,7 @@ bool AMetropiaEnemyCharacterBase::TryAttack(AActor* targetActor, const FGameplay
 	if (!CanTryAttack(targetActor))
 	{
 		UE_LOG(LogTemp, Error, TEXT(" AMetropiaEnemyCharacterBase::TryAttack : Cant try attack"));
-		// return false;
+		return false;
 	}
 
 	if (AbilitySystemComponent->TryActivateAbility(attackAbilityHandle))

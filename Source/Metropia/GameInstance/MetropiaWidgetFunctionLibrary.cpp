@@ -1,8 +1,10 @@
 /*
 * [260921] 대화와 조준 추적 호출을 시스템·전투 위젯 컨트롤러로 라우팅
 * [260922] 옵션 위젯 컨트롤러 찾기 함수 추가
+* [260923] 요리 주문 위젯 컨트롤러 찾기 함수 추가
 * @date 2026-09-21
 * @date 2026-09-22
+* @date 2026-09-23
 */
 
 // Fill out your copyright notice in the Description page of Project Settings.
@@ -15,6 +17,7 @@
 #include "Metropia/Components/UI/Common/MetropiaOptionWidgetController.h"
 #include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Metropia/Player/Cooking/MeropiaCookingPlayerController.h"
 #include "Metropia/UI/Battle/BattleMainWidget.h"
 #include "Metropia/UI/HUD/MetropiaHUD.h"
 #include "Metropia/UI/Overlay/BaseWidget.h"
@@ -163,6 +166,21 @@ UMetropiaCombatSystemWidgetController* UMetropiaWidgetFunctionLibrary::GetCombat
 	}
 
 	UE_LOG(LogTemp, Warning, TEXT("GetCombatWidgetControllerComponent : CombatWidgetControllerComponent Not Found."));
+	return nullptr;
+}
+
+UCookingOrderWidgetController* UMetropiaWidgetFunctionLibrary::GetCookingOrderWidgetController(UObject* ContextObject)
+{
+	if (IsValid(ContextObject))
+	{
+		if (AMeropiaCookingPlayerController* PC = Cast<AMeropiaCookingPlayerController>(
+			UGameplayStatics::GetPlayerController(ContextObject, 0)))
+		{
+			return PC->GetCookingOrderWidgetController();
+		}
+	}
+
+	UE_LOG(LogTemp, Warning, TEXT("GetCookingOrderWidgetController : CookingOrderWidgetController Not Found."));
 	return nullptr;
 }
 

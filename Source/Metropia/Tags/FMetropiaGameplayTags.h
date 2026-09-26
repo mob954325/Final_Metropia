@@ -88,6 +88,7 @@ public:
 	// 명중(탄착) 피격 이펙트 큐 태그. 치명타는 형제 태그로 두어 부모-자식 매칭 모호성을 피한다.
 	FGameplayTag GameplayCue_HitEffect_Impact;
 	FGameplayTag GameplayCue_HitEffect_CriticalImpact;
+	FGameplayTag GameplayCue_Debuff_Slow;
 
 	// GE_Damage의 ExecutionCalculation이 읽는 크리티컬 배율 SetByCaller 태그. 값이 없으면 1.0(비치명타)로 취급한다.
 	FGameplayTag Damage_CriticalMultiplier;

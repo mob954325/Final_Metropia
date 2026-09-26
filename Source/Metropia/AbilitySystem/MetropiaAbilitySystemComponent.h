@@ -30,6 +30,8 @@ class METROPIA_API UMetropiaAbilitySystemComponent : public UAbilitySystemCompon
 	GENERATED_BODY()
 
 public:
+	virtual void InitAbilityActorInfo(AActor* InOwnerActor, AActor* InAvatarActor) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	void AddCharacterAbilities(const TArray<TSubclassOf<UGameplayAbility>>& StartupAbilities);
 	bool TryActivateAbilityByTag(const FGameplayTag& AbilityTag);
 	void TryCancelAbilityByInputTag(const FGameplayTag& AbilityTag);
@@ -49,6 +51,11 @@ public:
 	bool bStartupAbilitiesGiven = false;
 
 protected:
+	// The GE's granted tag owns one replicated cue across overlapping Slow effects.
+	void UpdateSlowGameplayCue(FGameplayTag Tag, int32 Count);
+	FDelegateHandle SlowTagDelegateHandle;
+	bool bSlowGameplayCueActive = false;
+
 	bool IsMeleeAbilitySpec(const FGameplayAbilitySpec& AbilitySpec) const;
 	static FGameplayAbilitySpec* SelectBestInputAbilitySpec(TArray<FGameplayAbilitySpec*>& AbilitySpecs);
 	static int32 GetInputActivationPriority(const FGameplayAbilitySpec& AbilitySpec);

@@ -17,7 +17,7 @@
 
 AMetropiaIntroPlayerController::AMetropiaIntroPlayerController()
 {
-	WidgetControllerComponent = CreateDefaultSubobject<UMetropiaSystemWidgetController>(TEXT("WidgetControllerComponent"));
+	MetropiaSystemWidgetController = CreateDefaultSubobject<UMetropiaSystemWidgetController>(TEXT("MetropiaSystemWidgetController"));
 	OptionWidgetControllerComponent = CreateDefaultSubobject<UMetropiaOptionWidgetController>(TEXT("OptionWidgetControllerComponent"));
 	IntroButtonController = CreateDefaultSubobject<UMetropiaIntroButtonController>(TEXT("IntroButtonController"));
 }

@@ -122,5 +122,6 @@ void FMetropiaGameplayTags::InitializeGameplyTags()
 	GameplayTags.GameplayCue_FireBlast = MetropiaGameplayTags::RequestTag(TEXT("GameplayCue.FireBlast"));
 	GameplayTags.GameplayCue_HitEffect_Impact = MetropiaGameplayTags::RequestTag(TEXT("GameplayCue.HitEffect.Impact"));
 	GameplayTags.GameplayCue_HitEffect_CriticalImpact = MetropiaGameplayTags::RequestTag(TEXT("GameplayCue.HitEffect.CriticalImpact"));
+	GameplayTags.GameplayCue_Debuff_Slow = MetropiaGameplayTags::RequestTag(TEXT("GameplayCue.Debuff.Slow"));
 	GameplayTags.Damage_CriticalMultiplier = MetropiaGameplayTags::RequestTag(TEXT("Damage.CriticalMultiplier"));
 }

@@ -1,3 +1,10 @@
+/*
+* [260923] 손님 테이블 도착 시 주문 정보를 전달하는 델리게이트 추가
+* [260923] 주문·퇴장 델리게이트에 손님 식별 인자 추가
+* [260923] 인내심 타이머의 남은 비율 조회 함수 추가
+* @date 2026-09-23
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -11,8 +18,11 @@ class UWidgetComponent;
 class UMetropiaFootstepDustComponent;
 class UTexture2D;
 class AMeropiaCookingCustomerTableActor;
+class AMetropiaCookingCustomerCharacter;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCustomerDespawn, class AMetropiaCookingCustomerCharacter*, Customer);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCustomerReachedTableSignature, AMetropiaCookingCustomerCharacter*, Customer, FMetropiaCookingOrderDef, Order);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCustomerLeavedTableSignature, AMetropiaCookingCustomerCharacter*, Customer, FMetropiaCookingOrderDef, Order);
 
 /**
  * @brief 손님 캐릭터 클래스
@@ -48,6 +58,8 @@ public:
 	void ShowEmote(EMetropiaCookingEmote Emote);
 
 	void StartPatienceTimer();
+	UFUNCTION(BlueprintPure, Category="Cooking|Customer")
+	float GetRemainingPatienceRatio() const;
 	
 	FMetropiaCookingOrderDef GetOrder() const;
 	void SetOrder(const FMetropiaCookingOrderDef& NewOrder);	
@@ -76,6 +88,14 @@ public:
 	
 	// EndPlay시 호출하는 델리게이트
 	FOnCustomerDespawn OnCustomerDespawnDelegate;
+
+	// 손님 주문할때 호출하는 델리게이트
+	UPROPERTY(BlueprintAssignable, Category="Cooking|Customer")
+	FOnCustomerReachedTableSignature OnCustomerReachedTableSignature;
+	
+	// 손님 나갈때 호출하는 델리게이트
+	UPROPERTY(BlueprintAssignable, Category="Cooking|Customer")
+	FOnCustomerLeavedTableSignature OnCustomerLeavedTableSignature;
 	
 protected:
 	UFUNCTION()

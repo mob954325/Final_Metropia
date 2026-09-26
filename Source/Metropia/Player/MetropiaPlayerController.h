@@ -167,7 +167,7 @@ private:
 	TObjectPtr<UMetropiaBattleBoardInputComponent> BattleBoardInputComponent;
 
 	UPROPERTY(EditDefaultsOnly, Category="UI|System")
-	TObjectPtr<UMetropiaSystemWidgetController> SystemMenuControllerComponent;
+	TObjectPtr<UMetropiaSystemWidgetController> MetropiaSystemWidgetController;
 
 	UPROPERTY(EditDefaultsOnly, Category="UI|System")
 	TObjectPtr<UMetropiaOptionWidgetController> OptionWidgetControllerComponent;

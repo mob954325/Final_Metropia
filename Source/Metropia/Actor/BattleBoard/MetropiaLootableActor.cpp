@@ -1,12 +1,20 @@
 #include "MetropiaLootableActor.h"
 
+#include "Components/BoxComponent.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Items/Fragments/Inv_FragmentTags.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
+#include "Items/Components/Inv_ItemComponent.h"
 #include "Items/Inv_InventoryItem.h"
+#include "Items/Manifest/Inv_ItemManifest.h"
+#include "Widgets/Inventory/InventoryBase/Inv_InventoryBase.h"
+#include "Metropia/Character/MetropiaCharacter.h"
 #include "Metropia/Components/UI/Common/Interaction/MetropiaInteractionIconComponent.h"
 #include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Metropia/Player/MetropiaPlayerController.h"
+#include "TimerManager.h"
+#include "Components/SphereComponent.h"
 
 AMetropiaLootableActor::AMetropiaLootableActor()
 {
@@ -22,6 +30,13 @@ AMetropiaLootableActor::AMetropiaLootableActor()
 		RootMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		RootMesh->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);		
 	}
+
+	PickupTrigger = CreateDefaultSubobject<USphereComponent>(TEXT("PickupTrigger"));
+	PickupTrigger->SetupAttachment(RootComponent);
+	PickupTrigger->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	PickupTrigger->SetCollisionResponseToAllChannels(ECR_Ignore);
+	PickupTrigger->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	PickupTrigger->SetGenerateOverlapEvents(true);
 	
 	InventoryComponent = CreateDefaultSubobject<UInv_InventoryComponent>("InventoryComponent");
 	InteractionIconComponent = CreateDefaultSubobject<UMetropiaInteractionIconComponent>("InteractionIconComponent"); 
@@ -36,9 +51,192 @@ void AMetropiaLootableActor::BeginPlay()
 		ApplyInitialItemDropRates();
 	}
 
+	PickupTrigger->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnPickupBeginOverlap);
+	PickupTrigger->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnPickupEndOverlap);
+	InventoryComponent->OnItemAdded.AddDynamic(this, &ThisClass::OnLootItemAdded);
+	InventoryComponent->OnItemRemoved.AddDynamic(this, &ThisClass::OnLootItemRemoved);
+
+	// 플레이어가 주머니 생성 위치에 이미 서 있는 경우에도 습득을 시도한다.
+	TArray<AActor*> OverlappingActors;
+	PickupTrigger->GetOverlappingActors(OverlappingActors, AMetropiaCharacter::StaticClass());
+	for (AActor* OverlappingActor : OverlappingActors)
+	{
+		OnPickupBeginOverlap(PickupTrigger, OverlappingActor, nullptr, 0, false, FHitResult());
+	}
+
 	if (InteractionIconComponent)
 	{
 		InteractionIconComponent->SetInteractionAvailable(true);		
+	}
+}
+
+void AMetropiaLootableActor::OnPickupBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
+{
+	if (!IsValid(Cast<AMetropiaCharacter>(OtherActor)))
+	{
+		return;
+	}
+
+	AMetropiaPlayerController* PlayerController =
+		UMetropiaBlueprintFunctionLibrary::GetMetropiaPlayerController(OtherActor);
+	if (!IsValid(PlayerController))
+	{
+		return;
+	}
+
+	if (HasAuthority())
+	{
+		LastPickupOverlapTime = GetWorld()->GetTimeSeconds();
+		if (!GetWorldTimerManager().IsTimerActive(LootEmptyCheckTimerHandle))
+		{
+			GetWorldTimerManager().SetTimer(LootEmptyCheckTimerHandle, this, &ThisClass::DestroyIfEmpty, 0.25f, true);
+		}
+	}
+
+	if (PlayerController->IsLocalController() && !bPickupDelayElapsed &&
+		!GetWorldTimerManager().IsTimerActive(PickupDelayTimerHandle))
+	{
+		GetWorldTimerManager().SetTimer(PickupDelayTimerHandle, this, &ThisClass::BeginAutoPickupAfterDelay, PickUpDelayTime, false);
+	}
+}
+
+void AMetropiaLootableActor::OnPickupEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	AMetropiaPlayerController* PlayerController =
+		UMetropiaBlueprintFunctionLibrary::GetMetropiaPlayerController(OtherActor);
+	if (!IsValid(Cast<AMetropiaCharacter>(OtherActor)) || !IsValid(PlayerController) ||
+		!PlayerController->IsLocalController() || PickupTrigger->IsOverlappingActor(OtherActor))
+	{
+		return;
+	}
+
+	GetWorldTimerManager().ClearTimer(PickupDelayTimerHandle);
+	bPickupDelayElapsed = false;
+}
+
+void AMetropiaLootableActor::BeginAutoPickupAfterDelay()
+{
+	TArray<AActor*> OverlappingActors;
+	PickupTrigger->GetOverlappingActors(OverlappingActors, AMetropiaCharacter::StaticClass());
+	for (AActor* OverlappingActor : OverlappingActors)
+	{
+		const AMetropiaPlayerController* PlayerController =
+			UMetropiaBlueprintFunctionLibrary::GetMetropiaPlayerController(OverlappingActor);
+		if (IsValid(PlayerController) && PlayerController->IsLocalController())
+		{
+			bPickupDelayElapsed = true;
+			TryAutoPickup();
+			return;
+		}
+	}
+}
+
+void AMetropiaLootableActor::TryAutoPickup()
+{
+	if (!bPickupDelayElapsed || !IsValid(PickupTrigger) || !IsValid(InventoryComponent))
+	{
+		return;
+	}
+
+	if (PendingPickupItem.IsValid())
+	{
+		return;
+	}
+
+	TArray<AActor*> OverlappingActors;
+	PickupTrigger->GetOverlappingActors(OverlappingActors, AMetropiaCharacter::StaticClass());
+	for (AActor* OverlappingActor : OverlappingActors)
+	{
+		AMetropiaPlayerController* PlayerController =
+			UMetropiaBlueprintFunctionLibrary::GetMetropiaPlayerController(OverlappingActor);
+		if (!IsValid(PlayerController) || !PlayerController->IsLocalController())
+		{
+			continue;
+		}
+
+		UInv_InventoryComponent* PlayerInventory = PlayerController->GetPlayerInventoryComponent();
+		UInv_InventoryBase* InventoryMenu = IsValid(PlayerInventory) ? PlayerInventory->GetInventoryMenu() : nullptr;
+		if (!IsValid(InventoryMenu))
+		{
+			return;
+		}
+
+		for (UInv_InventoryItem* Item : InventoryComponent->GetAllItems())
+		{
+			if (!IsValid(Item))
+			{
+				continue;
+			}
+
+			const FInv_ItemManifest& ItemManifest = Item->GetItemManifest();
+			if (ItemManifest.GetFragmentOfType<FInv_WeaponMeshFragment>() ||
+				ItemManifest.GetFragmentOfType<FInv_WeaponAmmoFragment>())
+			{
+				continue;
+			}
+
+			const int32 StackCount = Item->IsStackable() ? FMath::Max(1, Item->GetTotalStackCount()) : 1;
+			FInv_ItemManifest PickupManifest = ItemManifest;
+			if (FInv_StackableFragment* StackFragment = PickupManifest.GetFragmentOfTypeMutable<FInv_StackableFragment>())
+			{
+				StackFragment->SetStackCount(StackCount);
+			}
+
+			UInv_ItemComponent* PickupProbe = NewObject<UInv_ItemComponent>(this);
+			PickupProbe->InitItemManifest(MoveTemp(PickupManifest));
+			if (InventoryMenu->HasRoomForItem(PickupProbe).TotalRoomToFill < StackCount)
+			{
+				continue;
+			}
+
+			// 공간이 있는 아이템을 하나씩 옮겨 그리드 갱신 후 다음 아이템을 판정한다.
+			PendingPickupItem = Item;
+			PlayerInventory->Server_TransferItemIntoStacks(InventoryComponent, Item);
+			return;
+		}
+	}
+}
+
+void AMetropiaLootableActor::OnLootItemAdded(UInv_InventoryItem* Item)
+{
+	TryAutoPickup();
+}
+
+void AMetropiaLootableActor::OnLootItemRemoved(UInv_InventoryItem* Item)
+{
+	if (PendingPickupItem.Get() == Item)
+	{
+		PendingPickupItem.Reset();
+	}
+
+	// 아이템 이동으로 두 인벤토리의 복제가 반영된 뒤 남은 아이템을 판정한다.
+	GetWorldTimerManager().SetTimer(PickupRetryTimerHandle, this, &ThisClass::TryAutoPickup, 0.1f, false);
+}
+
+void AMetropiaLootableActor::DestroyIfEmpty()
+{
+	if (!HasAuthority() || !IsValid(InventoryComponent))
+	{
+		return;
+	}
+
+	if (InventoryComponent->GetAllItems().IsEmpty())
+	{
+		Destroy();
+		return;
+	}
+
+	TArray<AActor*> OverlappingActors;
+	PickupTrigger->GetOverlappingActors(OverlappingActors, AMetropiaCharacter::StaticClass());
+	if (!OverlappingActors.IsEmpty())
+	{
+		LastPickupOverlapTime = GetWorld()->GetTimeSeconds();
+	}
+	else if (GetWorld()->GetTimeSeconds() - LastPickupOverlapTime > 1.f)
+	{
+		GetWorldTimerManager().ClearTimer(LootEmptyCheckTimerHandle);
 	}
 }
 

@@ -1,7 +1,10 @@
 /*
 * [260922] UMetropiaSystemWidgetController에 있던 옵션 위젯 작동 로직을 전용 컨트롤러로 분리
 * [260922] 마스터 볼륨 조절과 뮤트 체크박스 처리 추가
+* [260922] 옵션 위젯이 닫히면 전투 조준 추적을 다시 켜도록 추가
+* [260923] 인게임 PC일 때 옵션 위젯이 닫히면 입력 모드를 GameAndUI로 복구
 * @date 2026-09-22
+* @date 2026-09-23
 */
 
 #pragma once
@@ -15,6 +18,7 @@
  * @class : 옵션 위젯(UMetropiaOptionWidget) 전용 컨트롤러
  * @detail : 메뉴 스택에 옵션 위젯을 표시하고, 해상도·전체화면 설정과 뒤로가기·로비·종료 버튼 클릭을 처리한다.
  * @detail [260922] 볼륨 슬라이더와 뮤트 체크박스를 받아 UMetropiaSoundSubsystem의 마스터 볼륨을 조절한다.
+ * @detail [260923] 옵션 위젯이 닫히면 조준 추적을 되돌리고, 인게임 PC에 한해 입력 모드를 GameAndUI로 복구한다.
  * @author : 강성근
  */
 
@@ -92,6 +96,9 @@ private:
 
 	UFUNCTION()
 	void HandleOptionExitButtonClicked();
+
+	// UCommonActivatableWidget::OnDeactivated는 네이티브 델리게이트라 UFUNCTION이 아니다.
+	void HandleOptionWidgetDeactivated();
 
 	TWeakObjectPtr<UMetropiaOptionWidget> OptionWidget;
 	TWeakObjectPtr<UComboBoxString> OptionResolutionComboBox;

@@ -2,6 +2,8 @@
 * [260922] CookingMoneyWidgetController 컴포넌트 추가
 * [260922] CookingTimerWidgetController 컴포넌트 추가
 * @date 2026-09-22
+* [260923] 주문 목록 프레젠터 컴포넌트 추가
+* @date 2026-09-23
 */
 
 #pragma once
@@ -12,6 +14,7 @@
 #include "MeropiaCookingPlayerController.generated.h"
 
 class UCookingIncomeWidgetController;
+class UCookingOrderWidgetController;
 class UCookingTimerWidgetController;
 class UInv_InventoryComponent;
 class UInv_InventoryControllerComponent;
@@ -42,6 +45,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Cooking|Inventory")
 	UInv_InventoryControllerComponent* GetInventoryControllerComponent() const { return InventoryControllerComponent; }
+
+	UCookingOrderWidgetController* GetCookingOrderWidgetController() const { return CookingOrderController; }
 
 	UFUNCTION(BlueprintCallable, Category="Cooking|IngredientSelection")
 	void OpenCookingIngredientSelection(
@@ -84,6 +89,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|Timer", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UCookingTimerWidgetController> CookingTimerController;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|Order", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UCookingOrderWidgetController> CookingOrderController;
 
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|IngredientSelection")
 	TSubclassOf<UMeropiaCookingIngredientSelectionWidget> IngredientSelectionWidgetClass;

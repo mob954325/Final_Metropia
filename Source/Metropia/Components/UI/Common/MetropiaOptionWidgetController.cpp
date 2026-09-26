@@ -1,7 +1,10 @@
 /*
 * [260922] UMetropiaSystemWidgetController에 있던 옵션 위젯 작동 로직을 전용 컨트롤러로 분리
 * [260922] 마스터 볼륨 조절과 뮤트 체크박스 처리 추가
+* [260922] 옵션 위젯이 닫히면 전투 조준 추적을 다시 켜도록 추가
+* [260923] 인게임 PC일 때 옵션 위젯이 닫히면 입력 모드를 GameAndUI로 복구
 * @date 2026-09-22
+* @date 2026-09-23
 */
 
 #include "MetropiaOptionWidgetController.h"
@@ -13,8 +16,11 @@
 #include "Components/TextBlock.h"
 #include "DynamicRHI.h"
 #include "GameFramework/GameUserSettings.h"
+#include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
+#include "Metropia/Player/MetropiaPlayerController.h"
+#include "Metropia/Player/Intro/MetropiaIntroPlayerController.h"
 #include "Metropia/UI/Common/Option/MetropiaOptionWidget.h"
 #include "Metropia/UI/Overlay/BaseWidget.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
@@ -107,6 +113,12 @@ void UMetropiaOptionWidgetController::SetMasterVolume(const float InVolume)
 
 void UMetropiaOptionWidgetController::BindOptionWidgetEvents()
 {
+	if (UMetropiaOptionWidget* Widget = OptionWidget.Get())
+	{
+		Widget->OnDeactivated().RemoveAll(this);
+		Widget->OnDeactivated().AddUObject(this, &ThisClass::HandleOptionWidgetDeactivated);
+	}
+
 	if (UComboBoxString* ComboBox = OptionResolutionComboBox.Get())
 	{
 		ComboBox->OnSelectionChanged.RemoveDynamic(this, &ThisClass::HandleOptionResolutionSelectionChanged);
@@ -149,6 +161,11 @@ void UMetropiaOptionWidgetController::BindOptionWidgetEvents()
 
 void UMetropiaOptionWidgetController::UnbindOptionWidgetEvents()
 {
+	if (UMetropiaOptionWidget* Widget = OptionWidget.Get())
+	{
+		Widget->OnDeactivated().RemoveAll(this);
+	}
+
 	if (UComboBoxString* ComboBox = OptionResolutionComboBox.Get())
 	{
 		ComboBox->OnSelectionChanged.RemoveDynamic(this, &ThisClass::HandleOptionResolutionSelectionChanged);
@@ -506,5 +523,25 @@ void UMetropiaOptionWidgetController::HandleOptionExitButtonClicked()
 	if (UMetropiaOptionWidget* Widget = OptionWidget.Get())
 	{
 		Widget->QuitGame_Implementation();
+	}
+}
+
+void UMetropiaOptionWidgetController::HandleOptionWidgetDeactivated()
+{
+	// 옵션창을 열 때 꺼둔 전투 조준 추적을 되돌린다.
+	// 전투 캐릭터가 없는 인트로 화면에서는 내부에서 무시된다.
+	UMetropiaWidgetFunctionLibrary::SetCombatChaseComponent(this, true);
+
+	// 타이틀 화면(AMetropiaIntroPlayerController)은 UI 전용 입력을 유지해야 하므로
+	// 인게임 PC일 때만 GameAndUI로 되돌려 마우스 클릭이 게임으로 다시 전달되게 한다.
+	if (Cast<AMetropiaIntroPlayerController>(GetOwner()))
+	{
+		return;
+	}
+
+	if (UMetropiaSystemWidgetController* SystemWidgetController =
+		UMetropiaWidgetFunctionLibrary::GetWidgetControllerComponent(this))
+	{
+		SystemWidgetController->SetInputMode(EMetropiaInputMode::GameAndUI);
 	}
 }

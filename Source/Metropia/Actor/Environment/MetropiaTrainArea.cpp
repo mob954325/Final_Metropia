@@ -2,6 +2,7 @@
 
 #include "MetropiaEnemySpawnerActor.h"
 #include "MetropiaTrainTrailActor.h"
+#include "Components/ArrowComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -42,6 +43,9 @@ AMetropiaTrainArea::AMetropiaTrainArea()
 	moveSplineTriggerBox->SetGenerateOverlapEvents(true);
 	
 	MoveTimelineComponent = CreateDefaultSubobject<UTimelineComponent>(TEXT("MoveTimelineComponent"));
+	
+	AnchorMovePointComponent = CreateDefaultSubobject<UArrowComponent>(TEXT("AnchorMovePointComponent"));
+	AnchorMovePointComponent->SetupAttachment(RootComponent);
 }
 
 void AMetropiaTrainArea::BeginPlay()
@@ -118,7 +122,6 @@ void AMetropiaTrainArea::MoveToEnemySpawnPoint()
 	MoveTo(TargetTrail->GetSplinePointLocationByIndex(2));
 	TrainPositionState = ETrainPositionState::EnemySpawn;
 	bIsCallEndEvent = false;
-	bIsMovingAlongSpline = true;	
 	bIsMoveToEnemySpawnArea = true;
 	ResetLightElapsedValue();
 }
@@ -130,7 +133,6 @@ void AMetropiaTrainArea::MoveToEndPoint()
 	MoveTo(TargetTrail->GetSplinePointLocationByIndex(3));
 	TrainPositionState = ETrainPositionState::End;
 	bIsCallEndEvent = false;
-	bIsMovingAlongSpline = false;
 	ResetLightElapsedValue();
 }
 
@@ -253,11 +255,19 @@ void AMetropiaTrainArea::OnMoveSplineTriggerBeginOverlap(UPrimitiveComponent* Ov
 	// 스폰 무시할 건지 확인하기
 	if (bIsIgnoreSpawnerArea)
 	{
-		MoveToEndPoint();  
+		MoveToEnemySpawnPoint(); 
+		bIsMovingAlongSpline = true;
+		
+		// 엔드포인트로 이동하는 타이머 생성하기.
+		GetWorld()->GetTimerManager().SetTimer(
+			WaitMoveToEndPointTimer, 
+			this, &ThisClass::OnWaitMoveToPointTimerEnd, 
+			MoveToEndPointDelay, false);
 	}
 	else
 	{
 		MoveToEnemySpawnPoint();		
+		bIsMovingAlongSpline = true;		
 	}
 }
 
@@ -292,6 +302,16 @@ void AMetropiaTrainArea::MoveTo(const FVector& TargetLocation)
 {
 	MoveStartLocation = GetActorLocation();
 	MoveTargetLocation = TargetLocation;
+	
+	if (AnchorMovePointComponent)
+	{
+		// Actor 중심에서 Anchor까지의 월드 오프셋
+		const FVector AnchorOffset =
+			AnchorMovePointComponent->GetComponentLocation() - GetActorLocation();
+
+		// Anchor가 TargetLocation에 오도록 Actor의 목표 위치 보정
+		MoveTargetLocation = TargetLocation - AnchorOffset;	
+	}
 
 	MoveTimelineComponent->PlayFromStart();
 }
@@ -305,6 +325,12 @@ void AMetropiaTrainArea::ResetLightElapsedValue()
 	currentLightDistanceA = 0.f;
 	currentLightDistanceB = 0.f;
 	lightMoveElapsedTime = 0.f;
+}
+
+void AMetropiaTrainArea::OnWaitMoveToPointTimerEnd()
+{
+	MoveToEndPoint();
+	bIsMovingAlongSpline = false;			
 }
 
 /**

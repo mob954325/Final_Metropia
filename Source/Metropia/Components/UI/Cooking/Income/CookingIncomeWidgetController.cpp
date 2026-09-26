@@ -13,7 +13,7 @@
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "Metropia/Game/Cooking/MeropiaCookingGameMode.h"
-#include "Metropia/UI/Cooking/Overlay/CookingMainWidget.h"
+#include "Metropia/UI/Cooking/MainOverlay/CookingMainWidget.h"
 #include "Metropia/UI/HUD/MetropiaHUD.h"
 
 // Sets default values for this component's properties

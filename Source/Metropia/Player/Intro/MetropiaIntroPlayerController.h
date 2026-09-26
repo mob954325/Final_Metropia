@@ -54,7 +54,7 @@ protected:
 	
 	/** @brief 다른 UI의 입력 모드 처리를 위해 유지하는 기존 컨트롤러 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Widget")
-	TObjectPtr<UMetropiaSystemWidgetController> WidgetControllerComponent;
+	TObjectPtr<UMetropiaSystemWidgetController> MetropiaSystemWidgetController;
 
 	/** @brief PlayerController가 수명 동안 강하게 보존하는 시퀀스 런타임 모델 */
 	UPROPERTY(Transient)

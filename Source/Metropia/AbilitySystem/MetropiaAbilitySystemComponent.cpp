@@ -25,6 +25,45 @@
 #include "Metropia/AbilitySystem/Ability/MetropiaReloadAbility.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 
+void UMetropiaAbilitySystemComponent::InitAbilityActorInfo(AActor* InOwnerActor, AActor* InAvatarActor)
+{
+	Super::InitAbilityActorInfo(InOwnerActor, InAvatarActor);
+	if (IsOwnerActorAuthoritative())
+	{
+		const FGameplayTag SlowTag = FGameplayTag::RequestGameplayTag(TEXT("State.Debuff.Slow"));
+		if (!SlowTagDelegateHandle.IsValid())
+		{
+			SlowTagDelegateHandle = RegisterGameplayTagEvent(SlowTag, EGameplayTagEventType::NewOrRemoved)
+				.AddUObject(this, &UMetropiaAbilitySystemComponent::UpdateSlowGameplayCue);
+		}
+		UpdateSlowGameplayCue(SlowTag, GetTagCount(SlowTag));
+	}
+}
+
+void UMetropiaAbilitySystemComponent::UpdateSlowGameplayCue(FGameplayTag Tag, int32 Count)
+{
+	if (!IsOwnerActorAuthoritative() || bSlowGameplayCueActive == (Count > 0)) return;
+	bSlowGameplayCueActive = Count > 0;
+	const FGameplayTag CueTag = FGameplayTag::RequestGameplayTag(TEXT("GameplayCue.Debuff.Slow"));
+	// AddGameplayCue maintains one replicated entry, including for late-joining clients.
+	// GE GameplayCues under Mixed replication would remove every matching entry when
+	// just one of several independent GEs ends, so route this cue via the granted tag.
+	if (bSlowGameplayCueActive) AddGameplayCue(CueTag, MakeEffectContext());
+	else RemoveGameplayCue(CueTag);
+}
+
+void UMetropiaAbilitySystemComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (SlowTagDelegateHandle.IsValid())
+	{
+		UnregisterGameplayTagEvent(SlowTagDelegateHandle,
+			FGameplayTag::RequestGameplayTag(TEXT("State.Debuff.Slow")), EGameplayTagEventType::NewOrRemoved);
+		SlowTagDelegateHandle.Reset();
+	}
+	UpdateSlowGameplayCue(FGameplayTag(), 0);
+	Super::EndPlay(EndPlayReason);
+}
+
 namespace MetropiaGASDebug
 {
 	static FString BoolString(const bool bValue)
