@@ -53,6 +53,7 @@ class UTimelineComponent;
 enum class EMetropiaSoundCategory : uint8;
 class AActor;
 class USplineComponent;
+class UCameraShakeBase;
 
 UENUM(BlueprintType)
 enum class ETrainAreaMeshToHide : uint8
@@ -95,9 +96,20 @@ public:
 	
 	UFUNCTION(BlueprintCallable)
 	void MoveToEndPoint(); 
+	
+	UFUNCTION(BlueprintImplementableEvent)
+	void PlayEntryDoorOpen(bool bIsReverse);
 
+	UFUNCTION(BlueprintImplementableEvent)
+	void PlayExitDoorOpen(bool bIsReverse);
+	
+	// 타임라인 끝날 때 실행할 함수
+	UFUNCTION()
+	void OnMoveTimelineFinished();
+	
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea")
 	FName SoundID; 
@@ -126,7 +138,7 @@ private:
 	UFUNCTION()
 	void OnMoveTimelineUpdate(float Alpha);
 	
-	UFUNCTION()
+	UFUNCTION(BlueprintCallable, meta = (AllowPrivateAccess = "true"))
 	void MoveTo(const FVector& TargetLocation);
 
 	// UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea|Move", meta = (AllowPrivateAccess = "true", ClampMin = "1.0", Units = "cm/s"))
@@ -199,6 +211,7 @@ private:
 	TObjectPtr<UArrowComponent> AnchorMovePointComponent;
 	
 	// 바로 EndPoint 이동 할 때 사용 ======================================
+	UFUNCTION()
 	void OnWaitMoveToPointTimerEnd();
 	
 	// 스폰 지점에서 대기하는 타이머 (타이머 호출하면 EndPoint로 이동)
@@ -207,4 +220,44 @@ private:
 	// OnWaitMoveToPointTimerEnd 함수 호출 지연 시간
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea", meta = (AllowPrivateAccess = "true"))
 	float MoveToEndPointDelay = 2.f;
+
+
+public:
+	void PlayTrainSound(FName SoundId);
+	void PlayCameraShake(TSubclassOf<UCameraShakeBase> CameraShakeClass);
+	void StartTrainRideCameraShake();
+	void StopTrainRideCameraShake();
+	TWeakObjectPtr<UCameraShakeBase> ActiveTrainRideCameraShake;
+	
+	// 열차 출발 할 때 소리 ID
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	FName TrainDepartureSoundID;
+
+	// 문 닫을 때 소리 ID
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	FName TrainDoorCloseSoundID;
+
+	// 문 열을 때 소리 ID
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	FName TrainDoorOpenSoundID;
+
+	// 적 스폰 시 소리 ID
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	FName CeilingCollapseSoundID;
+
+	// 열차 진입 시 카메라 쉐이크
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Camera Shake")
+	TSubclassOf<UCameraShakeBase> TrainEnterCameraShakeClass;
+	
+	// 열차 출발 시 카메라 쉐이크
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Camera Shake")
+	TSubclassOf<UCameraShakeBase> TrainDepartureCameraShakeClass; // 출발
+
+	// 열차 이동 시 루프 카메라 쉐이크
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Camera Shake")
+	TSubclassOf<UCameraShakeBase> TrainRideLoopCameraShakeClass;
+
+	// 적 스폰 시 카메라 쉐이크 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Camera Shake")
+	TSubclassOf<UCameraShakeBase> CeilingCollapseCameraShakeClass;
 };

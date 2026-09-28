@@ -30,6 +30,11 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnSpawnerFailed, FName, Reason);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnSpawnerBurstScheduled, FVector, Location, float, Delay, int32, Count);
 
 /** Server-owned encounter wave. Visuals are supplied by delegate listeners. */
+/**
+ * @brief 적 스포너
+ * @author 이성호
+ * @details 적 스폰 개수, 스폰량 조절, 스폰 뒤치등을 설정할 수 있는 엑터 
+ */
 UCLASS()
 class METROPIA_API AMetropiaEnemySpawnerActor : public AActor
 {

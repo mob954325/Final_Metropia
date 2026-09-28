@@ -9,9 +9,12 @@ class USphereComponent;
 class UMetropiaInteractionIconComponent;
 class UInv_InventoryComponent;
 class UInv_InventoryItem;
+class UTexture2D;
 class UBoxComponent;
 class UPrimitiveComponent;
 struct FDropItemTable;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FMetropiaItemAcquired, FText, ItemName, int32, Count, UTexture2D*, Icon);
 /**
  * @brief 루트 가능한 엑터 클래스
  * @author 이성호  
@@ -24,6 +27,9 @@ class METROPIA_API AMetropiaLootableActor : public AActor, public IMetropiaWorld
 public:
 	AMetropiaLootableActor();
 	virtual void BeginPlay() override;
+
+	UPROPERTY(BlueprintAssignable, Category="Loot")
+	FMetropiaItemAcquired OnItemAcquired;
 	
 	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
 	

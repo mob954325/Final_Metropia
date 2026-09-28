@@ -8,6 +8,8 @@
 class UWidgetComponent;
 class UCameraShakeBase;
 class UMaterialInterface;
+class UDecalComponent;
+class UGameplayEffect;
 /**
  * @brief 미믹상자(MIMIC_CHEST) 몬스터가 사용하는 캐릭터 클래스
  * @details 위장 중에는 무적·무반응 상태로 대기하다가, F키 상호작용을 받으면 각성해
@@ -45,6 +47,11 @@ public:
 	float GetLandingDecalFadeDuration() const { return LandingDecalFadeDuration; }
 	FName GetLandingSoundId() const { return LandingSoundId; }
 
+	// 점프 예고 원과 착지 피해는 Jump 태스크가 시작/종료한다.
+	void StartJumpWarning(const FVector& GroundLocation, float Duration);
+	void StopJumpWarning();
+	void ApplyJumpLandingDamage(const FVector& ImpactLocation);
+
 protected:
 	virtual void BeginPlay() override;
 	
@@ -53,6 +60,14 @@ protected:
 	
 private:	
 	void ActiveHealthBar();
+	void UpdateJumpWarning();
+	void ClearJumpWarning();
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastStartJumpWarning(const FVector& GroundLocation, float Duration, float ServerStartTime);
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastStopJumpWarning();
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Mimic", meta = (AllowPrivateAccess = true))
 	TObjectPtr<UWidgetComponent> HealthBarWidgetComponent;
@@ -96,4 +111,33 @@ private:
 	// 착지 시 재생할 프로젝트 SFX ID
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Landing Effect", meta = (AllowPrivateAccess = true))
 	FName LandingSoundId = NAME_None;
+
+	// 원의 최종 반경은 착지 피해 판정 반경과 같다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Jump Attack", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UMaterialInterface> JumpWarningMaterial = nullptr;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Jump Attack", meta=(AllowPrivateAccess="true", ClampMin="0.0"))
+	float JumpWarningStartRadius = 24.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Jump Attack", meta=(AllowPrivateAccess="true", ClampMin="1.0"))
+	float JumpDamageRadius = 250.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Jump Attack", meta=(AllowPrivateAccess="true", ClampMin="1.0"))
+	float JumpWarningProjectionDepth = 512.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Jump Attack", meta=(AllowPrivateAccess="true", ClampMin="0.0"))
+	float JumpDamageVerticalTolerance = 200.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Jump Attack", meta=(AllowPrivateAccess="true", ClampMin="0.0"))
+	float JumpDamage = 20.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Mimic|Jump Attack", meta=(AllowPrivateAccess="true"))
+	TSubclassOf<UGameplayEffect> JumpDamageEffectClass;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDecalComponent> JumpWarningDecal = nullptr;
+
+	FTimerHandle JumpWarningTimerHandle;
+	float JumpWarningStartTime = 0.f;
+	float JumpWarningDuration = 0.f;
 };

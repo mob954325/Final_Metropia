@@ -13,6 +13,9 @@
 #include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
+#include "Metropia/UI/HUD/MetropiaHUD.h"
+#include "Metropia/UI/Battle/BattleMainWidget.h"
+#include "Metropia/UI/Battle/Loot/MetropiaLootNotificationListWidget.h"
 #include "TimerManager.h"
 #include "Components/SphereComponent.h"
 
@@ -55,6 +58,17 @@ void AMetropiaLootableActor::BeginPlay()
 	PickupTrigger->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnPickupEndOverlap);
 	InventoryComponent->OnItemAdded.AddDynamic(this, &ThisClass::OnLootItemAdded);
 	InventoryComponent->OnItemRemoved.AddDynamic(this, &ThisClass::OnLootItemRemoved);
+
+	// 루트 액터는 몬스터 사망 후 생성되므로 이미 생성된 전투 HUD에 알림 함수를 연결한다.
+	APlayerController* LocalPlayer = GetWorld()->GetFirstPlayerController();
+	AMetropiaHUD* BattleHUD = IsValid(LocalPlayer) ? Cast<AMetropiaHUD>(LocalPlayer->GetHUD()) : nullptr;
+	UBattleMainWidget* BattleWidget = IsValid(BattleHUD) ? Cast<UBattleMainWidget>(BattleHUD->WidgetOverlay) : nullptr;
+	UMetropiaLootNotificationListWidget* NotificationList = IsValid(BattleWidget)
+		? BattleWidget->GetLootNotificationListWidget() : nullptr;
+	if (IsValid(NotificationList))
+	{
+		OnItemAcquired.AddUniqueDynamic(NotificationList, &UMetropiaLootNotificationListWidget::AddAcquiredItem);
+	}
 
 	// 플레이어가 주머니 생성 위치에 이미 서 있는 경우에도 습득을 시도한다.
 	TArray<AActor*> OverlappingActors;
@@ -206,6 +220,22 @@ void AMetropiaLootableActor::OnLootItemAdded(UInv_InventoryItem* Item)
 
 void AMetropiaLootableActor::OnLootItemRemoved(UInv_InventoryItem* Item)
 {
+	if (IsValid(Item))
+	{
+		const FInv_ItemManifest& Manifest = Item->GetItemManifest();
+		const FInv_TextFragment* NameFragment = UMetropiaBlueprintFunctionLibrary::FindTextFragmentByTagOrNull(
+			Manifest, FragmentTags::ItemNameFragment);
+		const FText ItemName = NameFragment && !NameFragment->GetText().IsEmpty()
+			? NameFragment->GetText() : FText::FromString(Manifest.GetItemType().ToString());
+		const FInv_ImageFragment* IconFragment = UMetropiaBlueprintFunctionLibrary::FindIconFragmentOrNull(Manifest);
+		UTexture2D* Icon = IconFragment ? IconFragment->GetIcon() : nullptr;
+		const int32 Count = Item->IsStackable() ? Item->GetTotalStackCount() : 1;
+		if (Count > 0)
+		{
+			OnItemAcquired.Broadcast(ItemName, Count, Icon);
+		}
+	}
+
 	if (PendingPickupItem.Get() == Item)
 	{
 		PendingPickupItem.Reset();

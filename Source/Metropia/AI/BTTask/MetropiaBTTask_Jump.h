@@ -54,5 +54,5 @@ private:
 	void RestoreMovementMode(APawn* Pawn, uint8* NodeMemory);
 	void PlayLandingEffects(AMetropiaEnemyMimicChest* Mimic, const FHitResult& LandingHit) const;
 	bool CheckGround(APawn* Pawn, FHitResult& OutHit);
-	bool GetGroundLocation(AActor* Owner, FVector& OutGroundLocation) const;
+	bool GetGroundLocation(AActor* Owner, const FVector& TargetLocation, FVector& OutGroundLocation) const;
 };

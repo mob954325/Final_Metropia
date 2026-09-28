@@ -29,6 +29,7 @@ class UInv_LootWindow;
 class UMetropiaBulletBar;
 class UMetropiaCharacterHealthBar;
 class UMetropiaCharacterStaminaBar;
+class UMetropiaLootNotificationListWidget;
 class UOverlay;
 class UProgressBar;
 
@@ -40,6 +41,7 @@ class METROPIA_API UBattleMainWidget : public UBaseWidget
 public:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeDestruct() override;
+	UMetropiaLootNotificationListWidget* GetLootNotificationListWidget() const;
 
 	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
 	TObjectPtr<UTextBlock> TextBlock_Map;
@@ -111,7 +113,11 @@ public:
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
 	TObjectPtr<UMetropiaCrosshairWidget> WBP_Crosshair;
 
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
+	TObjectPtr<UMetropiaLootNotificationListWidget> WBP_LootNotificationList;
+
 private:
+	void InitializeLootNotificationList();
 	void RaiseProcessWaitingZOrder();
 	void InitializePlayerHealthBar();
 	void InitializePlayerStaminaBar();
@@ -134,4 +140,7 @@ private:
 	TWeakObjectPtr<UInv_InventoryComponent> SyringeInventoryComponent;
 	FSlateBrush DefaultWeaponIconBrush;
 	FText CachedProcessLabel;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMetropiaLootNotificationListWidget> LootNotificationListWidget;
 };

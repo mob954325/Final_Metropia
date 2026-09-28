@@ -116,6 +116,29 @@ void AMetropiaEnemyCharacterBase::BeginPlay()
 		RightEyeMaterialInstance =
 			RightEyeSphereComponent->CreateDynamicMaterialInstance(0);
 	}	
+	
+	// 사망 연출에 사용할 머터리얼 모으기
+	USkeletalMeshComponent* MeshComp = GetMesh();
+	if (!MeshComp)
+	{
+		return;
+	}
+
+	const int32 MaterialCount = MeshComp->GetNumMaterials();
+
+	for (int32 i = 0; i < MaterialCount; ++i)
+	{
+		UMaterialInstanceDynamic* MID = MeshComp->CreateDynamicMaterialInstance(i);
+		if (MID)
+		{
+			DeathMaterialInstances.Add(MID);
+
+			MID->SetScalarParameterValue(
+				TEXT("Amount"),
+				0.0f
+			);
+		}
+	}
 }
 
 void AMetropiaEnemyCharacterBase::GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const
@@ -502,6 +525,69 @@ bool AMetropiaEnemyCharacterBase::IsDead_Implementation() const
 	return LifeStateComponent && LifeStateComponent->IsDead();
 }
 
+void AMetropiaEnemyCharacterBase::StartDissolve()
+{
+	if (bHasStartedDissolve)
+	{
+		return;
+	}
+	bHasStartedDissolve = true;
+
+	for (UMaterialInstanceDynamic* MID : DeathMaterialInstances)
+	{
+		if (MID)
+		{
+			MID->SetScalarParameterValue(TEXT("DissolveAmount"), 1.5f);
+		}
+	}
+
+	const FRichCurve* Curve = DissolveCurve.GetRichCurveConst();
+	if (!Curve || Curve->GetNumKeys() == 0 || !GetWorld())
+	{
+		return;
+	}
+
+	DissolveStartTime = GetWorld()->GetTimeSeconds();
+	GetWorldTimerManager().SetTimer(
+		DissolveTimerHandle,
+		this,
+		&ThisClass::UpdateDissolve,
+		0.02f,
+		true);
+}
+
+void AMetropiaEnemyCharacterBase::UpdateDissolve()
+{
+	UWorld* World = GetWorld();
+	const FRichCurve* Curve = DissolveCurve.GetRichCurveConst();
+	if (!World || !Curve || Curve->GetNumKeys() == 0)
+	{
+		GetWorldTimerManager().ClearTimer(DissolveTimerHandle);
+		return;
+	}
+
+	float CurveStartTime = 0.0f;
+	float CurveEndTime = 0.0f;
+	Curve->GetTimeRange(CurveStartTime, CurveEndTime);
+
+	const float ElapsedTime = World->GetTimeSeconds() - DissolveStartTime;
+	const float CurveTime = FMath::Clamp(CurveStartTime + ElapsedTime, CurveStartTime, CurveEndTime);
+	const float DissolveAmount = Curve->Eval(CurveTime);
+
+	for (UMaterialInstanceDynamic* MID : DeathMaterialInstances)
+	{
+		if (MID)
+		{
+			MID->SetScalarParameterValue(TEXT("DissolveAmount"), DissolveAmount);
+		}
+	}
+
+	if (ElapsedTime >= CurveEndTime - CurveStartTime)
+	{
+		GetWorldTimerManager().ClearTimer(DissolveTimerHandle);
+	}
+}
+
 void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 {
 	if (LifeStateComponent)
@@ -541,6 +627,8 @@ void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 		
 		GetVisibilityGatedComponent()->OnVisibilityChanged.RemoveDynamic(this, &ThisClass::SetDeactiveEyeGlow);
 		SetDeactiveEyeGlow(true);
+		StartDissolve();
+		
 		OnDead.Broadcast();
 	}
 }

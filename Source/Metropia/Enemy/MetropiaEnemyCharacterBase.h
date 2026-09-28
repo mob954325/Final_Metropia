@@ -228,6 +228,19 @@ private:
 	// TryAttack(FVector, FGameplayTag)가 공유하는 위치 기반 공격 가능 조건 검사.
 	bool CanTryAttackLocation(const FVector& targetLocation);
 
+	// 디졸브에 사용할 머터리얼 모음
+	UPROPERTY()
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> DeathMaterialInstances;	
+
+	void StartDissolve();
+	void UpdateDissolve();
+	FTimerHandle DissolveTimerHandle;
+	float DissolveStartTime = 0.0f;
+	bool bHasStartedDissolve = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat", meta = (AllowPrivateAccess = true))
+	FRuntimeFloatCurve DissolveCurve;
+	
 	// === Debug ===
 	void DrawAttackRangeDebug() const;
 };

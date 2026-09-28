@@ -7,7 +7,10 @@
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TimelineComponent.h"
+#include "Camera/CameraShakeBase.h"
+#include "Camera/PlayerCameraManager.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/PlayerController.h"
 #include "Metropia/Audio/MetropiaSoundTypes.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 
@@ -52,7 +55,7 @@ void AMetropiaTrainArea::BeginPlay()
 {
 	Super::BeginPlay();
 
-	moveSplineTriggerBox->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnMoveSplineTriggerBeginOverlap);
+		moveSplineTriggerBox->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnMoveSplineTriggerBeginOverlap);
 
 	TArray<AActor*> OverlappingCharacters;
 	moveSplineTriggerBox->GetOverlappingActors(OverlappingCharacters, ACharacter::StaticClass());
@@ -87,8 +90,23 @@ void AMetropiaTrainArea::BeginPlay()
 	// 스포너 이벤트 추가
 	if(EnemySpawner)
 	{
-		EnemySpawner->OnAllSpawnedEnemyDead.AddUniqueDynamic(this, &AMetropiaTrainArea::MoveToEndPoint);
+		EnemySpawner->OnAllSpawnedEnemyDead.AddUniqueDynamic(this, &AMetropiaTrainArea::OnWaitMoveToPointTimerEnd);
 	}
+	
+	// 타임라인 끝날 때 이벤트 등록
+	if (MoveTimelineComponent)
+	{
+		FOnTimelineEvent FinishedEvent;
+		FinishedEvent.BindUFunction(this, FName("OnMoveTimelineFinished"));
+
+		MoveTimelineComponent->SetTimelineFinishedFunc(FinishedEvent);
+	}
+}
+
+void AMetropiaTrainArea::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	StopTrainRideCameraShake();
+	Super::EndPlay(EndPlayReason);
 }
 
 void AMetropiaTrainArea::Tick(float DeltaTime)
@@ -119,6 +137,9 @@ void AMetropiaTrainArea::MoveToEnemySpawnPoint()
 {
 	if (!TargetTrail) return;
 	
+	PlayEntryDoorOpen(true); // 문 닫기
+	PlayTrainSound(TrainDepartureSoundID);
+	PlayCameraShake(TrainDepartureCameraShakeClass);
 	MoveTo(TargetTrail->GetSplinePointLocationByIndex(2));
 	TrainPositionState = ETrainPositionState::EnemySpawn;
 	bIsCallEndEvent = false;
@@ -158,6 +179,62 @@ void AMetropiaTrainArea::StopSound()
 		default:
 			break;	
 	}
+}
+
+void AMetropiaTrainArea::PlayTrainSound(FName SoundId)
+{
+	if (!SoundId.IsNone())
+	{
+		UMetropiaSoundFunctionLibrary::PlaySFX(this, SoundId, GetActorLocation());
+	}
+}
+
+void AMetropiaTrainArea::PlayCameraShake(TSubclassOf<UCameraShakeBase> CameraShakeClass)
+{
+	if (!CameraShakeClass)
+	{
+		return;
+	}
+
+	APlayerController* PlayerController = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	APlayerCameraManager* CameraManager = PlayerController ? PlayerController->PlayerCameraManager : nullptr;
+	if (CameraManager)
+	{
+		CameraManager->StartCameraShake(CameraShakeClass);
+	}
+}
+
+void AMetropiaTrainArea::StartTrainRideCameraShake()
+{
+	if (ActiveTrainRideCameraShake.IsValid() || !TrainRideLoopCameraShakeClass)
+	{
+		return;
+	}
+
+	APlayerController* PlayerController = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	APlayerCameraManager* CameraManager = PlayerController ? PlayerController->PlayerCameraManager : nullptr;
+	if (CameraManager)
+	{
+		ActiveTrainRideCameraShake = CameraManager->StartCameraShake(TrainRideLoopCameraShakeClass);
+	}
+}
+
+void AMetropiaTrainArea::StopTrainRideCameraShake()
+{
+	UCameraShakeBase* ActiveShake = ActiveTrainRideCameraShake.Get();
+	if (!IsValid(ActiveShake))
+	{
+		ActiveTrainRideCameraShake.Reset();
+		return;
+	}
+
+	APlayerController* PlayerController = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	APlayerCameraManager* CameraManager = PlayerController ? PlayerController->PlayerCameraManager : nullptr;
+	if (CameraManager)
+	{
+		CameraManager->StopCameraShake(ActiveShake, true);
+	}
+	ActiveTrainRideCameraShake.Reset();
 }
 
 FName AMetropiaTrainArea::GetMeshTagToHide() const
@@ -269,6 +346,8 @@ void AMetropiaTrainArea::OnMoveSplineTriggerBeginOverlap(UPrimitiveComponent* Ov
 		MoveToEnemySpawnPoint();		
 		bIsMovingAlongSpline = true;		
 	}
+
+	StartTrainRideCameraShake();
 }
 
 void AMetropiaTrainArea::OnMoveTimelineUpdate(float Alpha)
@@ -288,6 +367,8 @@ void AMetropiaTrainArea::OnMoveTimelineUpdate(float Alpha)
 			bIsCallEndEvent = true;
 			if (EnemySpawner)
 			{
+				PlayTrainSound(CeilingCollapseSoundID);
+				PlayCameraShake(CeilingCollapseCameraShakeClass);
 				EnemySpawner->SpawnEnemy();
 			}
 		}
@@ -329,6 +410,7 @@ void AMetropiaTrainArea::ResetLightElapsedValue()
 
 void AMetropiaTrainArea::OnWaitMoveToPointTimerEnd()
 {
+	StopTrainRideCameraShake();
 	MoveToEndPoint();
 	bIsMovingAlongSpline = false;			
 }
@@ -370,4 +452,27 @@ void AMetropiaTrainArea::UpdateEffectOnMove(float DeltaTime)
 	
 
 	lightMoveElapsedTime += DeltaTime;
+}
+
+void AMetropiaTrainArea::OnMoveTimelineFinished()
+{
+	switch (TrainPositionState)
+	{
+	case ETrainPositionState::Start:
+		{
+			PlayEntryDoorOpen(false);
+			PlayCameraShake(TrainEnterCameraShakeClass);	
+		}		
+		break;
+	case ETrainPositionState::End:
+		{
+			PlayExitDoorOpen(false);
+		}
+		break;
+	case ETrainPositionState::EnemySpawn:
+		{
+			
+		}
+		break;
+	}
 }

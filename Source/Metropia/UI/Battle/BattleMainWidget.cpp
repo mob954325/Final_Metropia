@@ -15,6 +15,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
 #include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/Widget.h"
 #include "GameFramework/PlayerController.h"
@@ -22,11 +23,13 @@
 #include "GameFramework/Character.h"
 #include "GameplayTagContainer.h"
 #include "Components/CanvasPanel.h"
+#include "Blueprint/WidgetTree.h"
 #include "HAL/PlatformProcess.h"
 #include "Inventory/MetropiaInventorySpatialWidget.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Items/Inv_InventoryItem.h"
 #include "Metropia/UI/Battle/MetropiaBulletBar.h"
+#include "Metropia/UI/Battle/Loot/MetropiaLootNotificationListWidget.h"
 #include "Metropia/UI/Character/MetropiaCappedHealthBar.h"
 #include "Metropia/UI/Character/MetropiaCharacterStaminaBar.h"
 #include "Widgets/HUD/Inv_HUDWidget.h"
@@ -58,6 +61,7 @@ namespace MetropiaOverlayMain
 void UBattleMainWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	InitializeLootNotificationList();
 
 	InitializePlayerHealthBar();
 	InitializePlayerStaminaBar();
@@ -95,6 +99,49 @@ void UBattleMainWidget::NativeOnInitialized()
 	if (IsValid(PlayerInventoryComponent))
 	{
 		PlayerInventoryComponent->SetInventoryMenu(WBP_InventorySpatial);
+	}
+}
+
+UMetropiaLootNotificationListWidget* UBattleMainWidget::GetLootNotificationListWidget() const
+{
+	return IsValid(WBP_LootNotificationList) ? WBP_LootNotificationList.Get() : LootNotificationListWidget.Get();
+}
+
+void UBattleMainWidget::InitializeLootNotificationList()
+{
+	if (!IsValid(WidgetTree) || IsValid(WBP_LootNotificationList) || IsValid(LootNotificationListWidget))
+	{
+		return;
+	}
+
+	UWidget* ExistingRoot = WidgetTree->RootWidget;
+	UOverlay* HudOverlay = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	HudOverlay->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	WidgetTree->RootWidget = HudOverlay;
+	if (IsValid(ExistingRoot))
+	{
+		if (UOverlaySlot* RootSlot = HudOverlay->AddChildToOverlay(ExistingRoot))
+		{
+			RootSlot->SetHorizontalAlignment(HAlign_Fill);
+			RootSlot->SetVerticalAlignment(VAlign_Fill);
+		}
+	}
+
+	UClass* ListClass = LoadClass<UMetropiaLootNotificationListWidget>(nullptr,
+		TEXT("/Game/Blueprints/UI/Battle/Overlay/WBP_LootNotificationList.WBP_LootNotificationList_C"));
+	LootNotificationListWidget = CreateWidget<UMetropiaLootNotificationListWidget>(
+		GetOwningPlayer(), ListClass ? ListClass : UMetropiaLootNotificationListWidget::StaticClass());
+	if (IsValid(LootNotificationListWidget))
+	{
+		if (UOverlaySlot* ListSlot = HudOverlay->AddChildToOverlay(LootNotificationListWidget))
+		{
+			ListSlot->SetHorizontalAlignment(ListClass ? HAlign_Fill : HAlign_Left);
+			ListSlot->SetVerticalAlignment(ListClass ? VAlign_Fill : VAlign_Center);
+			if (!ListClass)
+			{
+				ListSlot->SetPadding(FMargin(28.f, 0.f, 0.f, 0.f));
+			}
+		}
 	}
 }
 

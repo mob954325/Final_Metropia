@@ -21,6 +21,8 @@ namespace
 		TEnumAsByte<EMovementMode> PreviousMovementMode = MOVE_None;
 		uint8 PreviousCustomMovementMode = 0;
 		bool bMovementModeChanged = false;
+		bool bWarningStarted = false;
+		bool bFalling = false;
 	};
 }
 
@@ -68,8 +70,11 @@ EBTNodeResult::Type UMetropiaBTTask_Jump::ExecuteTask(UBehaviorTreeComponent& Ow
 	const float AdjustedDistance = FMath::Max(0.f, HorizontalDistance - FMath::Max(0.f, LandingOffset));
 	JumpMemory->TargetLocation = JumpMemory->StartLocation + ToTarget.GetSafeNormal() * AdjustedDistance;
 	JumpMemory->TargetLocation.Z = BlackboardTargetLocation.Z;
+	JumpMemory->GroundLocation = FVector::ZeroVector;
 	JumpMemory->ElapsedTime = 0.f;
 	JumpMemory->bMovementModeChanged = false;
+	JumpMemory->bWarningStarted = false;
+	JumpMemory->bFalling = false;
 
 	AIController->StopMovement();
 
@@ -117,35 +122,49 @@ void UMetropiaBTTask_Jump::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 	const float ApexZ = JumpMemory->StartLocation.Z + MaxHeight;
 	const float MoveAlpha = FMath::Clamp(JumpMemory->ElapsedTime / FallEndTime, 0.f, 1.f);
 
+	// 점프 정점에 도착하면 최종 X/Y 위치의 지면을 한 번만 찾고 예고 원을 표시한다.
+	if (JumpMemory->ElapsedTime >= RiseEndTime && !JumpMemory->bWarningStarted)
+	{
+		if (!GetGroundLocation(Pawn, JumpMemory->TargetLocation, JumpMemory->GroundLocation))
+		{
+			RestoreMovementMode(Pawn, NodeMemory);
+			FinishLatentTask(OwnerComp, EBTNodeResult::Failed);
+			return;
+		}
+
+		JumpMemory->bWarningStarted = true;
+		if (AMetropiaEnemyMimicChest* Mimic = Cast<AMetropiaEnemyMimicChest>(Pawn))
+		{
+			Mimic->StartJumpWarning(
+				JumpMemory->GroundLocation,
+				FMath::Max(0.f, HoverEndTime - JumpMemory->ElapsedTime));
+		}
+	}
+
 	float TargetZ = ApexZ;
-	bool bFalling = false;
 	
 	if (JumpMemory->ElapsedTime < RiseEndTime) // 점프 중 (상승)
 	{
 		const float RiseAlpha = FMath::Clamp(JumpMemory->ElapsedTime / RiseTime, 0.f, 1.f);
 		TargetZ = FMath::Lerp(JumpMemory->StartLocation.Z, ApexZ, RiseAlpha);
 	}
-	else if (JumpMemory->ElapsedTime >= HoverEndTime - 0.05f) // 떨어지는 중 (하강)
+	else if (JumpMemory->ElapsedTime >= HoverEndTime) // 예고 원이 전부 커진 뒤 하강
 	{
-		if (!bFalling)
-		{
-			// 착지할 지점을 정한다.
-			FVector GroundLocation = FVector::Zero();
-			GetGroundLocation(Pawn, GroundLocation);
-			JumpMemory->GroundLocation = GroundLocation;
-			
-			bFalling = true;
-		}
+		JumpMemory->bFalling = true;
 		
 		const float FallAlpha = FMath::Clamp(
 			(JumpMemory->ElapsedTime - HoverEndTime) / FallTime,
 			0.f,
 			1.f);
-		TargetZ = FMath::Lerp(ApexZ, JumpMemory->GroundLocation.Z, FallAlpha);
+		// 액터 원점은 캡슐 중앙이다. 바닥 높이보다 캡슐 반높이만큼 위에서 낙하를 마쳐야
+		// 예고한 X/Y에 도착하기 전에 캡슐이 지면에 닿아 피해 위치가 어긋나지 않는다.
+		const ACharacter* Character = Cast<ACharacter>(Pawn);
+		const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
+		const float LandingCenterZ = JumpMemory->GroundLocation.Z +
+			(Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 0.f);
+		TargetZ = FMath::Lerp(ApexZ, LandingCenterZ, FallAlpha);
 	}
 	
-	UE_LOG(LogTemp, Error, TEXT("%d"), bFalling);
-
 	// 목표 FVector의 Z는 사용하지 않고 전체 점프 시간 동안 X/Y만 목표 위치로 보간한다.
 	FVector TargetLocation = FMath::Lerp(JumpMemory->StartLocation, JumpMemory->TargetLocation, MoveAlpha);
 	TargetLocation.Z = TargetZ - 2.f; // 좀 더 밑까지 검사하기 (2.f)
@@ -161,11 +180,14 @@ void UMetropiaBTTask_Jump::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 	FHitResult GroundHit;
 	const bool bIsGround = CheckGround(Pawn, GroundHit);
 
-	if (bFalling && bIsGround)
+	if (JumpMemory->bFalling && bIsGround)
 	{
-		PlayLandingEffects(
-			Cast<AMetropiaEnemyMimicChest>(Pawn),
-			GroundHit);
+		if (AMetropiaEnemyMimicChest* Mimic = Cast<AMetropiaEnemyMimicChest>(Pawn))
+		{
+			Mimic->StopJumpWarning();
+			Mimic->ApplyJumpLandingDamage(GroundHit.ImpactPoint);
+			PlayLandingEffects(Mimic, GroundHit);
+		}
 
 		RestoreMovementMode(Pawn, NodeMemory);
 		FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
@@ -175,6 +197,10 @@ void UMetropiaBTTask_Jump::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 	// FallTime 내 지면 접촉이 없으면 정상 점프로 완료할 수 없다.
 	if (JumpMemory->ElapsedTime >= FallEndTime)
 	{
+		if (AMetropiaEnemyMimicChest* Mimic = Cast<AMetropiaEnemyMimicChest>(Pawn))
+		{
+			Mimic->StopJumpWarning();
+		}
 		RestoreMovementMode(Pawn, NodeMemory);
 		FinishLatentTask(OwnerComp, EBTNodeResult::Failed);
 	}
@@ -186,6 +212,10 @@ EBTNodeResult::Type UMetropiaBTTask_Jump::AbortTask(
 {
 	AAIController* AIController = OwnerComp.GetAIOwner();
 	APawn* Pawn = IsValid(AIController) ? AIController->GetPawn() : nullptr;
+	if (AMetropiaEnemyMimicChest* Mimic = Cast<AMetropiaEnemyMimicChest>(Pawn))
+	{
+		Mimic->StopJumpWarning();
+	}
 
 	RestoreMovementMode(Pawn, NodeMemory);
 
@@ -316,21 +346,18 @@ bool UMetropiaBTTask_Jump::CheckGround(APawn* Pawn, FHitResult& OutHit)
 	return false; // 충돌체가 없음.
 }
 
-bool UMetropiaBTTask_Jump::GetGroundLocation(AActor* Owner, FVector& OutGroundLocation) const
+bool UMetropiaBTTask_Jump::GetGroundLocation(AActor* Owner, const FVector& TargetLocation, FVector& OutGroundLocation) const
 {
-	UWorld* World = GetWorld();
+	UWorld* World = IsValid(Owner) ? Owner->GetWorld() : nullptr;
 	if (!World)
 	{
 		return false;
 	}
 
-	const FVector ActorLocation = Owner->GetActorLocation();
-
-	// 액터 위치보다 약간 위에서 시작
-	const FVector TraceStart = ActorLocation + FVector(0.0f, 0.0f, 20.0f);
-
-	// 아래 방향으로 1000만큼 검사
-	const FVector TraceEnd = TraceStart - FVector(0.0f, 0.0f, 1000.0f);
+	// 목표 X/Y의 바닥을 미리 찾아 원의 중심과 낙하 높이에 함께 사용한다.
+	const float TraceStartZ = FMath::Max(Owner->GetActorLocation().Z + MaxHeight, TargetLocation.Z) + 20.f;
+	const FVector TraceStart(TargetLocation.X, TargetLocation.Y, TraceStartZ);
+	const FVector TraceEnd = TraceStart - FVector(0.f, 0.f, 2000.f);
 
 	FCollisionQueryParams QueryParams;
 	QueryParams.AddIgnoredActor(Owner);
