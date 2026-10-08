@@ -1,0 +1,112 @@
+/**
+ * @class : Animation Blueprint 기본 로직 클래스
+ * @details :
+ * 		만든 이유? 새로운 Skeletal Mesh의 애니메이션 애셋을 생성할 때
+ * 		중복되는 기능을 사용할 수 있게 하기 위함입니다
+ * 		아직 내용은 많지 않습니다. 움직임에 대한 로직만 있습니다
+ * @authors : 이창진
+ */
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Animation/AnimInstance.h"
+#include "MetropiaAnimInstance.generated.h"
+
+class UCharacterMovementComponent;
+class AMetropiaCharacter;
+
+UCLASS()
+class METROPIA_API UMetropiaAnimInstance : public UAnimInstance
+{
+	GENERATED_BODY()
+public:
+	virtual void NativeInitializeAnimation() override;
+	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+
+	// 이동 속도 벡터와 액터 정면 기준 이동 방향각(-180~180, 0=정면, 90=우측, -90=좌측, ±180=후방)을 계산합니다.
+	// 방향성 BlendSpace(8방향 스트레이프 락커모션)의 Direction 축 입력으로 사용됩니다.
+	static float ComputeMovementDirection(const FVector& Velocity, const FRotator& ActorRotation);
+
+	// 조준 포즈 알파를 목표값(조준 중이면 1, 아니면 0)으로 일정 속도로 이동시킵니다.
+	// 들어갈 때와 나갈 때 서로 다른 시간을 쓰며, 각 시간은 0↔1 전체 구간을 지나는 데 걸리는 초입니다.
+	// 블렌드 시간이 0 이하면 보간 없이 즉시 목표에 도달합니다.
+	static float AdvanceAimPoseBlendAlpha(
+		float CurrentAlpha,
+		bool bWantAimPose,
+		float DeltaSeconds,
+		float BlendInSeconds,
+		float BlendOutSeconds);
+
+	static float ResolveMovementAnimationPlayRate(
+		bool bIsReloading,
+		float ReloadPlayRate,
+		float DefaultPlayRate);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	float GroundSpeed = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bShouldMove = false;
+
+	// 소유 폰이 AMetropiaCharacter일 때만 유효하다. 전투 캐릭터를 상속하지 않는 폰
+	// (AMeropiaCookingLevelCharacter 등)에서는 null이며, 이동 값은 그래도 채워진다.
+	// 따라서 ABP 그래프에서 이 변수를 역참조할 때는 유효성 검사를 거쳐야 한다.
+	UPROPERTY(Transient, BlueprintReadOnly)
+	TObjectPtr<AMetropiaCharacter> MetropiaCharacter;
+
+	UPROPERTY(Transient, BlueprintReadOnly)
+	TObjectPtr<UCharacterMovementComponent> MetropiaCharacterMovementComponent;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	bool bIsFalling = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Aim", meta=(DisplayName="Is Ranged Aiming"))
+	bool bIsRangedAiming = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Movement", meta=(DisplayName="Movement Animation Play Rate"))
+	float MovementAnimationPlayRate = 1.f;
+
+	// 재장전 중 하체 8방향 이동 BlendSpace에 적용할 최종 재생속도입니다.
+	// 실제 이동속도와 재장전 몽타주 재생속도에는 영향을 주지 않습니다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Reload",
+		meta=(DisplayName="Reload Lower Body Animation Play Rate", ClampMin="0.0", UIMin="0.0"))
+	float ReloadLowerBodyAnimationPlayRate = 0.166667f;
+
+	// 재장전 중인지 여부. 위 ReloadLowerBodyAnimationPlayRate가 실제로 적용되는 조건이다.
+	// ABP 프리뷰에서는 재장전을 하지 않으므로 항상 false이고, 그때는 재생속도도 평상시 값이 쓰인다.
+	// 재생속도가 안 먹는 것처럼 보일 때 이 값을 먼저 확인하면 된다 (PIE 디버그로 관찰 가능).
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Reload", meta=(DisplayName="Is Reloading"))
+	bool bIsReloading = false;
+
+private:
+	// 재장전 상태가 바뀔 때만 로그를 남기기 위한 직전 프레임 값.
+	bool bLoggedReloadState = false;
+
+	// OwnerPawn/MovementComponent 캐시가 비어 있다는 에러를 매 프레임 찍지 않기 위한 플래그.
+	bool bLoggedMissingOwnerError = false;
+
+public:
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Movement", meta=(DisplayName="Movement Direction"))
+	float MovementDirection = 0.f;
+
+	// 조준 포즈를 켜야 하는지. 우클릭 ADS(bIsRangedAiming)와 사격 직후 홀드를 합친 값이다.
+	// ABP의 조준 레이어는 bIsRangedAiming이 아니라 이 값을 조건으로 써야 한다 (KAN-420).
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Aim", meta=(DisplayName="Should Use Aim Pose"))
+	bool bShouldUseAimPose = false;
+
+	// ABP의 Layered blend per bone 웨이트에 직접 물리는 조준 포즈 알파(0~1).
+	// bShouldUseAimPose를 시간으로 이징한 값이다. Select Float로 bool을 0/1로 바꿔 물리면
+	// 한 프레임에 점프해 팔이 팍 내려가므로, 반드시 이 값을 Blend Weights에 연결해야 한다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Aim", meta=(DisplayName="Aim Pose Blend Alpha"))
+	float AimPoseBlendAlpha = 0.f;
+
+	// 알파가 0에서 1까지 올라가는 데 걸리는 시간(초). 진입은 사격 몽타주가 덮어주므로 짧게 둔다.
+	UPROPERTY(EditAnywhere, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0"))
+	float AimPoseBlendInSeconds = 0.06f;
+
+	// 알파가 1에서 0까지 내려가는 데 걸리는 시간(초). 팔이 내려가는 것이 실제로 보이는 구간이다.
+	UPROPERTY(EditAnywhere, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0"))
+	float AimPoseBlendOutSeconds = 0.35f;
+};

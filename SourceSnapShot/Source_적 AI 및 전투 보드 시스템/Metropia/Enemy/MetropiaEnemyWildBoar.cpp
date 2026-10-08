@@ -1,0 +1,2 @@
+#include "MetropiaEnemyWildBoar.h"
+

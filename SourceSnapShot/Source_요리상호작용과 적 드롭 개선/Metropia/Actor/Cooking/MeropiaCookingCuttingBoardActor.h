@@ -1,0 +1,123 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "GameplayTagContainer.h"
+#include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
+#include "Metropia/Interface/MeropiaCookingItemReceiverInterface.h"
+#include "Metropia/Interface/MeropiaCookingProgressProviderInterface.h"
+#include "MeropiaCookingCuttingBoardActor.generated.h"
+
+class USphereComponent;
+class UMeropiaCookingProgressWidgetComponent;
+class UWidgetComponent;
+class AMeropiaCookingItemActor;
+
+UENUM(BlueprintType)
+enum class EMeropiaCookingCuttingBoardState : uint8
+{
+	Empty,
+	IngredientPlaced,
+	Chopped,
+	Failed
+};
+
+/**
+ * @brief 요리 레벨의 도마. 원재료를 놓고 F키를 연타해서 손질한다.
+ * @author 이성호
+ */
+UCLASS()
+class METROPIA_API AMeropiaCookingCuttingBoardActor : public AActor, public IMetropiaWorldInteractableInterface, public IMeropiaCookingItemReceiverInterface, public IMeropiaCookingProgressProviderInterface
+{
+	GENERATED_BODY()
+
+public:
+	AMeropiaCookingCuttingBoardActor();
+
+	UFUNCTION(BlueprintPure, Category="Cooking|CuttingBoard")
+	EMeropiaCookingCuttingBoardState GetState() const { return State; }
+
+	UFUNCTION(BlueprintPure, Category="Cooking|CuttingBoard")
+	bool CanAcceptItemType(FGameplayTag ItemType) const;
+
+	// 진행도 계산
+	float ComputeChopProgressRatio(int32 Progress, int32 Required) const;
+
+	UFUNCTION(BlueprintPure, Category="Cooking|CuttingBoard")
+	UWidgetComponent* GetGuideIconWidget() const { return GuideIconWidget; }
+
+	/**
+	 * @brief GuideItemActorClass의 인벤토리 아이콘을 GuideIconWidget에 반영한다.
+	 * @details 아이콘을 실제로 설정했으면 true를 반환한다. BeginPlay가 호출하며,
+	 *          런타임에 GuideItemActorClass를 바꿨을 때 BP에서도 호출할 수 있다.
+	 */
+	UFUNCTION(BlueprintCallable, Category="Cooking|CuttingBoard")
+	bool RefreshGuideIcon();
+
+protected:
+	virtual void BeginPlay() override;
+
+	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+	virtual bool TryReceiveItem_Implementation(AActor* ItemActor) override;
+
+	virtual float GetCookingProgressRatio_Implementation() const override;
+	virtual bool IsCookingProgressActive_Implementation() const override;
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard")
+	int32 ChopPressesRequired = 5;
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard", meta=(Categories="GameItems"))
+	FGameplayTag RawIngredientTag;
+
+	// GuideIconWidget에 표시할 아이콘의 출처. RawIngredientTag와 매칭되는 원재료 중
+	// 대표 클래스 하나를 지정한다(수락 판정 자체는 여전히 RawIngredientTag로 한다).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CuttingBoard")
+	TSubclassOf<AMeropiaCookingItemActor> GuideItemActorClass;
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard")
+	TSubclassOf<UCameraShakeBase> ChopCameraShakeClass;
+	
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard")
+	float ChopShakeScale = 1.0f;
+
+	UPROPERTY(VisibleAnywhere, Category="Cooking|CuttingBoard")
+	TObjectPtr<USphereComponent> DetectionVolume;
+	
+	UPROPERTY(editDefaultsOnly, Category="Cooking|CuttingBoard")
+	TObjectPtr<UStaticMeshComponent> TableMesh;
+	
+	UPROPERTY(editDefaultsOnly, Category="Cooking|CuttingBoard")
+	TObjectPtr<UStaticMeshComponent> CuttingBoardMesh;
+	
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard")
+	FVector ItemPositionOffset; // CuttingBoardMesh에 올라올 아이템 오프셋 값
+
+	UPROPERTY(VisibleAnywhere, Category="Cooking|CuttingBoard")
+	TObjectPtr<UMeropiaCookingProgressWidgetComponent> ProgressWidget;
+
+	// 어떤 재료를 놓아야 하는지 보여주는 월드 아이콘. WidgetClass는 BP에서
+	// UWorldIconWidget 기반 WBP로 지정한다. Empty가 아닐 때(재료가 놓여 있을 때)만 보인다.
+	UPROPERTY(VisibleAnywhere, Category="Cooking|CuttingBoard")
+	TObjectPtr<UWidgetComponent> GuideIconWidget;
+
+	UPROPERTY(VisibleAnywhere, Category="Cooking|CuttingBoard")
+	TObjectPtr<USceneComponent> SceneRoot;
+
+private:
+	void PutActorOnItemPositionOffset(AMeropiaCookingItemActor* ItemACtor);
+	bool TryAcceptRawIngredient(AActor* ItemActor);
+	void AdvanceChopProgress();
+	bool TryReplaceWithChoppedItem();
+	void ShakeCamera(AActor* Interactor);
+
+	// 상태 전환을 한 곳으로 모은다. 가이드 아이콘 표시/숨김이 여기에만 존재하도록 하기 위해서다.
+	void SetState(EMeropiaCookingCuttingBoardState NewState);
+	void UpdateGuideIconVisibility();
+
+	UPROPERTY(Transient)
+	TObjectPtr<AActor> PlacedItemActor;
+
+	EMeropiaCookingCuttingBoardState State = EMeropiaCookingCuttingBoardState::Empty;
+
+	int32 ChopProgress = 0;
+};

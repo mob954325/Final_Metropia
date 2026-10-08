@@ -1,0 +1,685 @@
+#include "MetropiaEnemyCharacterBase.h"
+
+#include "Metropia/Vision/MetropiaVisibilityGatedComponent.h"
+#include "Metropia/AI/MetropiaEnemyAIControllerBase.h"
+#include "BehaviorTree/BlackboardComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "InventoryManagement/Components/Inv_InventoryComponent.h"
+#include "Items/Inv_InventoryItem.h"
+#include "Items/Components/Inv_ItemComponent.h"
+#include "Items/Fragments/Inv_FragmentTags.h"
+#include "Items/Fragments/Inv_ItemFragment.h"
+#include "Metropia/CollisionChannels.h"
+#include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
+#include "Metropia/AbilitySystem/MetropiaAttributeSet.h"
+#include "Metropia/Components/UI/Interaction/MetropiaInteractionIconComponent.h"
+#include "Metropia/Components/Character/Enemy/MetropiaEnemyWidgetComponent.h"
+#include "Metropia/Components/GAS/MetropiaAbilitySetupComponent.h"
+#include "Metropia/Components/GAS/MetropiaCombatComponent.h"
+#include "Metropia/Components/GAS/MetropiaLifeStateComponent.h"
+#include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
+#include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Net/UnrealNetwork.h"
+
+struct FInv_ItemDropRateFragment;
+
+AMetropiaEnemyCharacterBase::AMetropiaEnemyCharacterBase()
+{
+	PrimaryActorTick.bCanEverTick = true;
+
+
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+	AIControllerClass = AMetropiaEnemyAIControllerBase::StaticClass();
+
+	AbilitySystemComponent = CreateDefaultSubobject<UMetropiaAbilitySystemComponent>("AbilitySystemComponent");
+	AbilitySystemComponent->SetIsReplicated(true);
+	AbilitySystemComponent->SetReplicationMode(EGameplayEffectReplicationMode::Mixed);
+
+	AbilitySetupComponent = CreateDefaultSubobject<UMetropiaAbilitySetupComponent>("AbilitySetupComponent");
+	AttributeSet = CreateDefaultSubobject<UMetropiaAttributeSet>("AttributeSet");
+	CombatComponent = CreateDefaultSubobject<UMetropiaCombatComponent>("CombatComponent");
+	LifeStateComponent = CreateDefaultSubobject<UMetropiaLifeStateComponent>("MetropiaLifeState");
+	EnemyWidgetComponent = CreateDefaultSubobject<UMetropiaEnemyWidgetComponent>("WidgetComponent");
+	InteractionIconComponent = CreateDefaultSubobject<UMetropiaInteractionIconComponent>("InteractionIconComponent"); // 상호작용 아이콘 ( 260727 : 강성근 )
+	InventoryComponent = CreateDefaultSubobject<UInv_InventoryComponent>("InventoryComponent");
+	VisibilityGatedComponent = CreateDefaultSubobject<UMetropiaVisibilityGatedComponent>("VisibilityGatedComponent");
+}
+
+void AMetropiaEnemyCharacterBase::BeginPlay()
+{
+	Super::BeginPlay();
+
+	// 콜라이더 오버랩 등록
+	UCapsuleComponent* capsuleComponent = GetCapsuleComponent();
+	if (capsuleComponent)
+	{
+		capsuleComponent->SetCollisionResponseToChannel(ECC_Projectile, ECR_Overlap);
+	}
+
+	check(AbilitySystemComponent);
+	if (AbilitySetupComponent)
+	{
+		AbilitySetupComponent->InitializeCharacterAbilities(AbilitySystemComponent, this, this);
+	}
+	else
+	{
+		AbilitySystemComponent->InitAbilityActorInfo(this, this);
+	}
+
+	if (EnemyWidgetComponent)
+	{
+		EnemyWidgetComponent->InitializeView();
+	}
+
+	// 이 컴포넌트가 추가되기 전에 저장된 적 BP는 인스턴싱 때 포인터가 아키타입(BPGC_ARCH_FOR_CDO_...) 쪽
+	// 컴포넌트를 가리킨 채로 남는다. 포인터는 유효해 보이지만 월드에 등록된 내 컴포넌트가 아니라서,
+	// 사망 푸시가 엉뚱한 객체로 가고 아이콘이 뜨지 않는다.
+	// FindComponentByClass는 이 액터가 실제로 소유한 컴포넌트를 주므로 직렬화 상태와 무관하다. ( 260728 )
+	InteractionIconComponent = FindComponentByClass<UMetropiaInteractionIconComponent>();
+
+	// 이미 죽은 상태로 스폰되거나 배치된 시체를 위해 초기 상태를 반영한다. ( 260805 )
+	OnRep_CurrentState();
+}
+
+void AMetropiaEnemyCharacterBase::GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(AMetropiaEnemyCharacterBase, currentState);
+}
+
+void AMetropiaEnemyCharacterBase::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+}
+
+UAbilitySystemComponent* AMetropiaEnemyCharacterBase::GetAbilitySystemComponent() const
+{
+	return AbilitySystemComponent;
+}
+
+void AMetropiaEnemyCharacterBase::SetMaxSpeed(float maxSpeed)
+{
+	GetCharacterMovement()->MaxWalkSpeed = maxSpeed;
+}
+
+EEnemyState AMetropiaEnemyCharacterBase::GetState() const
+{
+	return currentState;
+}
+
+/**
+ * @brief 적의 현재 상태 (currentState)를 변경하는 setter 함수
+ * @authors 이성호
+ * @details blackBoard의 enum값인 CurrentState도 같이 갱신한다.
+ * @param newState 새 상태
+ */
+void AMetropiaEnemyCharacterBase::SetState(EEnemyState newState)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (currentState == EEnemyState::Dead)
+	{
+		return;
+	}
+
+	if (currentState == newState)
+	{
+		return;
+	}
+
+	AMetropiaEnemyAIControllerBase* controller = Cast<AMetropiaEnemyAIControllerBase>(GetController());
+	if (!controller)
+	{
+		UE_LOG(LogTemp, Error, TEXT("AEnemyCharacterBase::SetState : Controller cannot be nullptr"));
+		return;
+	}
+
+	UBlackboardComponent* bb = controller->GetBlackboardComponent();
+	if (!bb)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("AEnemyAIControllerBase::ProcessTargetForgotten : BlackBoard is empty"));
+		return;
+	}
+
+	currentState = newState;
+
+	// SetFocus 갱신
+	if (newState == EEnemyState::Chase)
+	{
+		if (AActor* TargetActor = Cast<AActor>(bb->GetValueAsObject(controller->GetPlayerKeyName())))
+		{
+			controller->SetFocus(TargetActor);
+		}
+	}
+	else
+	{
+		controller->ClearFocus(EAIFocusPriority::Gameplay);
+	}
+
+	// blackboard는 서버에서만 있고 클라이언트에는 존재하지 않음.
+	bb->SetValueAsEnum("State", (uint8)newState);
+	OnCurrentStateChange();
+}
+
+/**
+ * @brief 두 TryAttack 오버로드가 공유하는 공격 가능 조건 검사.
+ * @authors 이성호
+ * @details 권한, 타깃/ASC 유효성, 상태(Attack), 사망, 스탯, 사거리, 쿨다운을 검사한다.
+ *			해당 검사는 State가 Attack일 때 통과한다. ( 260519 : 이성호 )
+ * @param targetActor 피격 엑터
+ * @return 공격 가능하면 true
+ */
+bool AMetropiaEnemyCharacterBase::CanTryAttack(AActor* targetActor)
+{
+	if (!HasAuthority() || !IsValid(targetActor) || !AbilitySystemComponent)
+	{
+		return false;
+	}
+
+	if (currentState != EEnemyState::Attack)
+	{
+		return false;
+	}
+
+	if (IMetropiaCombatInterface::Execute_IsDead(this))
+	{
+		return false;
+	}
+
+	const UMetropiaEnemyStatsDataAsset* StatsData = GetStatsData();
+	if (!StatsData)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("AMetropiaEnemyCharacterBase::TryAttack : StatsData is nullptr"));
+		return false;
+	}
+
+	const FEnemyStats& EnemyStats = StatsData->EnemyStats;
+	if (FVector::Dist2D(GetActorLocation(), targetActor->GetActorLocation()) > FMath::Square(EnemyStats.AttackRange))
+	{
+		return false;
+	}
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now - lastAttackTime < EnemyStats.AttackCooldown)
+	{
+		return false;
+	}
+
+	return true;
+}
+
+/**
+ * @brief 위치 기반 TryAttack이 사용하는 공격 가능 조건 검사.
+ * @details CanTryAttack과 동일하게 권한, 상태(Attack), 사망, 사거리, 쿨다운을 검사하되
+ *			대상 액터 유효성 검사만 제외한다.
+ * @param targetLocation 공격할 월드 좌표
+ * @return 공격 가능하면 true
+ */
+bool AMetropiaEnemyCharacterBase::CanTryAttackLocation(const FVector& targetLocation)
+{
+	if (!HasAuthority() || !AbilitySystemComponent)
+	{
+		return false;
+	}
+
+	if (currentState != EEnemyState::Attack)
+	{
+		return false;
+	}
+
+	if (IMetropiaCombatInterface::Execute_IsDead(this))
+	{
+		return false;
+	}
+
+	const UMetropiaEnemyStatsDataAsset* StatsData = GetStatsData();
+	if (!StatsData)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("AMetropiaEnemyCharacterBase::TryAttack(Location) : StatsData is nullptr"));
+		return false;
+	}
+
+	const FEnemyStats& EnemyStats = StatsData->EnemyStats;
+	if (FVector::DistSquared(GetActorLocation(), targetLocation) > FMath::Square(EnemyStats.AttackRange))
+	{
+		return false;
+	}
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now - lastAttackTime < EnemyStats.AttackCooldown)
+	{
+		return false;
+	}
+
+	return true;
+}
+
+/**
+ * @brief 적 캐릭터가 실제로 공격하는 함수 (태그 오버로드)
+ * @authors 이성호
+ * @details Behavior Tree의 TryAttack Task 노드에서 실행된다.
+ *			DynamicAbilityTags(입력 태그) 기준으로 스펙을 찾아 활성화한다.
+ * @param targetActor 피격 엑터
+ * @param attackTag 실행할 Startup Ability와 CombatComponent 몽타주를 찾는 태그
+ * @return 성공여부
+ */
+bool AMetropiaEnemyCharacterBase::TryAttack(AActor* targetActor, const FGameplayTag& attackTag)
+{
+	if (!attackTag.IsValid() || !CanTryAttack(targetActor))
+	{
+		return false;
+	}
+
+	if (AbilitySystemComponent->TryActivateAbilityByTag(attackTag))
+	{
+		UE_LOG(LogTemp, Display, TEXT("AMetropiaEnemyCharacterBase::TryAttack Active Attack Ability [%s]"), *attackTag.ToString());
+		lastAttackTime = GetWorld()->GetTimeSeconds();
+
+		OnTryAttack();
+		return true;
+	}
+
+	return false;
+}
+
+/**
+ * @brief 적 캐릭터가 좌표를 대상으로 실제로 공격하는 함수 (위치 기반 오버로드)
+ * @details 천장거미의 DropAttack BTTask에서 실행된다.
+ * @param targetLocation 공격할 월드 좌표
+ * @param attackTag 실행할 Startup Ability를 찾는 태그
+ * @return 성공여부
+ */
+bool AMetropiaEnemyCharacterBase::TryAttack(const FVector& targetLocation, const FGameplayTag& attackTag)
+{
+	if (!attackTag.IsValid())
+	{
+		UE_LOG(LogTemp, Error, TEXT(" AMetropiaEnemyCharacterBase::TryAttack : attackTag is invaild"));
+		return false;
+	}
+
+	if (!CanTryAttackLocation(targetLocation))
+	{
+		UE_LOG(LogTemp, Error, TEXT(" AMetropiaEnemyCharacterBase::TryAttack : Cant try attack at targetLocation"));
+		return false;
+	}
+
+	if (AbilitySystemComponent->TryActivateAbilityByTag(attackTag))
+	{
+		UE_LOG(LogTemp, Display, TEXT("AMetropiaEnemyCharacterBase::TryAttack(Location) Active Attack Ability [%s]"), *attackTag.ToString());
+		lastAttackTime = GetWorld()->GetTimeSeconds();
+
+		OnTryAttack();
+
+		return true;
+	}
+
+	return false;
+}
+
+/**
+ * @brief FindAttackAbilityHandle로 찾은 SpecHandle을 직접 활성화하는 TryAttack 오버로드.
+ * @details 태그 오버로드는 DynamicAbilityTags(입력 태그)로 스펙을 다시 찾지만,
+ *			이 오버로드는 이미 확정된 핸들을 그대로 활성화하므로
+ *			"찾은 어빌리티 == 실행되는 어빌리티"가 보장된다.
+ *			SpecHandle은 Blueprint 비호환 타입이므로 UFUNCTION으로 노출하지 않는다.
+ * @param targetActor 피격 엑터
+ * @param attackAbilityHandle 활성화할 공격 Ability의 SpecHandle
+ * @return 성공여부
+ */
+bool AMetropiaEnemyCharacterBase::TryAttack(AActor* targetActor, const FGameplayAbilitySpecHandle& attackAbilityHandle)
+{
+	if (!attackAbilityHandle.IsValid() )
+	{
+		UE_LOG(LogTemp, Error, TEXT(" AMetropiaEnemyCharacterBase::TryAttack : ability is invaild"));
+		return false;
+	}
+
+	if (!CanTryAttack(targetActor))
+	{
+		UE_LOG(LogTemp, Error, TEXT(" AMetropiaEnemyCharacterBase::TryAttack : Cant try attack"));
+		return false;
+	}
+
+	if (AbilitySystemComponent->TryActivateAbility(attackAbilityHandle))
+	{
+		UE_LOG(LogTemp, Display, TEXT("AMetropiaEnemyCharacterBase::TryAttack Active Attack Ability [Handle %s]"), *attackAbilityHandle.ToString());
+		lastAttackTime = GetWorld()->GetTimeSeconds();
+
+		OnTryAttack();
+
+		return true;
+	}
+
+	return false;
+}
+
+void AMetropiaEnemyCharacterBase::BroadcastMontage(UAnimMontage* montage)
+{
+	AActor* owner = GetOwner();
+
+	if (!owner || !owner->HasAuthority() || !montage)
+	{
+		return;
+	}
+
+	MulticastPlayAnimMontage(montage);
+}
+
+UMetropiaEnemyStatsDataAsset* AMetropiaEnemyCharacterBase::GetStatsData() const
+{
+	return AIData;
+}
+
+UMetropiaVisibilityGatedComponent* AMetropiaEnemyCharacterBase::GetVisibilityGatedComponent() const
+{
+	return VisibilityGatedComponent;
+}
+
+/**
+ * @brief 입력 태그(StartupInputTag)로 활성화할 공격 Ability의 SpecHandle을 검색합니다.
+ * @details 실제 활성화 경로(TryActivateAbilityByTag)와 동일한 선택 로직을 재사용하기 위해
+ *			ASC의 FindActivatableAbilityHandleByInputTag에 위임한다.
+ *			따라서 여기서 찾은 핸들은 TryActivate로 실행되는 스펙과 반드시 일치한다.
+ * @param attackAbilityTag 어빌리티 검색에 사용할 입력 태그 (Ability의 StartupInputTag)
+ * @param outAbilityHandle 검색 성공 시 선택된 어빌리티 스펙 핸들
+ * @return 검색된 어빌리티 스펙 핸들이 유효하면 true, 그렇지 않으면 false
+ * @author 이성호
+ */
+bool AMetropiaEnemyCharacterBase::FindAttackAbilityHandle(const FGameplayTag& attackAbilityTag, FGameplayAbilitySpecHandle& outAbilityHandle) const
+{
+	outAbilityHandle = FGameplayAbilitySpecHandle();
+
+	if (!AbilitySystemComponent)
+	{
+		return false;
+	}
+
+	return AbilitySystemComponent->FindActivatableAbilityHandleByInputTag(attackAbilityTag, outAbilityHandle);
+}
+
+/**
+ * @brief 다른 클라이언트에게 몽타주 실행요청을 한다.
+ * @param montage 실행할 몽타주
+ */
+void AMetropiaEnemyCharacterBase::MulticastPlayAnimMontage_Implementation(UAnimMontage* montage)
+{
+	if (!montage || HasAuthority() || IsLocallyControlled())
+	{
+		return;
+	}
+
+	UAnimInstance* animInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if(!animInstance)
+	{
+			return;
+	}
+
+	// 실행 중이 아니면 실행
+	if (!animInstance->Montage_IsPlaying(montage))
+	{
+		animInstance->Montage_Play(montage);
+	}
+}
+
+TArray<FMontageTagContainer> AMetropiaEnemyCharacterBase::GetAttackMontages_Implementation()
+{
+	return CombatComponent ? CombatComponent->GetAttackMontages() : TArray<FMontageTagContainer>();
+}
+
+FMontageTagContainer AMetropiaEnemyCharacterBase::GetMontageTagContainersByTag_Implementation(
+	const FGameplayTag& MontageTag)
+{
+	return CombatComponent ? CombatComponent->GetMontageTagContainerByTag(MontageTag) : FMontageTagContainer();
+}
+
+FVector AMetropiaEnemyCharacterBase::GetCombatSocketLocation_Implementation(const FGameplayTag& MontageTag)
+{
+	return CombatComponent ? CombatComponent->GetCombatSocketLocation(MontageTag) : FVector();
+}
+
+bool AMetropiaEnemyCharacterBase::IsDead_Implementation() const
+{
+	return LifeStateComponent && LifeStateComponent->IsDead();
+}
+
+void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
+{
+	if (LifeStateComponent)
+	{
+		const bool bWasDead = LifeStateComponent->IsDead();
+		EnemyWidgetComponent->HiddenWidget();
+
+		if (VisibilityGatedComponent)
+		{
+			VisibilityGatedComponent->bManageWidgetVisibility = false; // 사망 시 체력바 안보이게 visibility 설정
+		}
+		LifeStateComponent->Die();
+		if (!bWasDead)
+		{
+			SetRandomDropOnDead(); 
+		}
+
+		SetState(EEnemyState::Dead);
+		if (AMetropiaEnemyAIControllerBase* AIController = Cast<AMetropiaEnemyAIControllerBase>(GetController()))
+		{
+			AIController->StopAILogicOnDeath();
+		}
+		SetMeshCollisionOnDead();
+		KnockBackToAttacker(SourceActor);
+	}
+}
+
+void AMetropiaEnemyCharacterBase::OnHit_Implementation(AActor* SourceActor, AActor* TargetActor)
+{
+	if (!HasAuthority() || !IsValid(SourceActor))
+	{
+		return;
+	}
+
+	if (AMetropiaEnemyAIControllerBase* aiController = Cast<AMetropiaEnemyAIControllerBase>(GetController()))
+	{
+		if (UBlackboardComponent* blackBoard = aiController->GetBlackboardComponent())
+		{
+			blackBoard->SetValueAsVector("TargetPosition", SourceActor->GetActorLocation());
+		}
+
+		SetState(EEnemyState::Hurt);
+	}
+}
+
+bool AMetropiaEnemyCharacterBase::IsInvulnerable_Implementation() const
+{
+	return bIsInvulnerable;
+}
+
+/**
+ * @brief F키 범위 상호작용을 받았을 때 호출된다. (UMetropiaInteractionAbility가 범위 내 최근접 대상에게 호출)
+ * @details
+ *		- 살아있는 적은 루팅 대상이 아니므로 false를 반환해 상호작용을 소비하지 않고 다음 후보로 넘긴다.
+ *		- 사망한 적이면 이 적의 InventoryComponent를 상호작용한 플레이어의 루팅 창으로 연다.
+ *		- Interactor(플레이어 폰) 기준으로 그 플레이어의 인벤토리 컨트롤러를 해석하므로 멀티플레이에서도 안전하다.
+ *		- 아이템이 없는 시체여도 빈 루팅 창을 연다. (기획 결정)
+ * @param Interactor 상호작용을 시도한 액터(플레이어 폰)
+ * @return 루팅 창을 열었으면 true, 그렇지 않으면 false
+ */
+bool AMetropiaEnemyCharacterBase::TryWorldInteract_Implementation(AActor* Interactor)
+{
+	if (!IMetropiaCombatInterface::Execute_IsDead(this))
+	{
+		return false;
+	}
+
+	if (!IsValid(InventoryComponent))
+	{
+		return false;
+	}
+
+	UMetropiaInventoryControllerComponent* InventoryController =
+		UMetropiaBlueprintFunctionLibrary::GetInventoryControllerComponent(Interactor);
+	if (!IsValid(InventoryController))
+	{
+		return false;
+	}
+
+	InventoryController->OpenLootMenu(InventoryComponent);
+
+	// 한 번이라도 열린 시체는 아이콘이 체크 표시로 바뀐다. ( 260727 )
+	if (InteractionIconComponent)
+	{
+		InteractionIconComponent->SetLooted(true);
+	}
+
+	return true;
+}
+
+void AMetropiaEnemyCharacterBase::SetInvulnerable(bool bNewInvulnerable)
+{
+	bIsInvulnerable = bNewInvulnerable;
+}
+
+bool AMetropiaEnemyCharacterBase::CanBleed_Implementation() const
+{
+	return bCanBleed;
+}
+
+/**
+ * @brief 사망 시 호출되는 콜라이더 설정 함수
+ * @author 이성호
+ * @details 플레이어가 클릭할 수 있게 itemTrace로 변경한다.
+ */
+void AMetropiaEnemyCharacterBase::SetMeshCollisionOnDead()
+{
+	if (USkeletalMeshComponent* meshComp = GetMesh())
+	{
+		meshComp->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		meshComp->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
+	}
+}
+
+void AMetropiaEnemyCharacterBase::SetRandomDropOnDead()
+{
+	if (!HasAuthority() || !IsValid(InventoryComponent))
+	{
+		if (!IsValid(InventoryComponent))
+		{
+			UE_LOG(LogTemp, Error, TEXT("AMetropiaEnemyCharacterBase::SetRandomDropOnDead : inventory component is nullptr"));
+		}
+		return;
+	}
+
+	TArray<UInv_InventoryItem*> DropFailedItems;
+	for (UInv_InventoryItem* Item : InventoryComponent->GetAllItems())
+	{
+		if (const FInv_ItemDropRateFragment* DropFragment = GetFragment<FInv_ItemDropRateFragment>(Item, FragmentTags::ItemDropRateFragment))
+		{
+			if (!DropFragment)
+			{
+				continue;
+			}
+			
+			float RandValue = FMath::RandRange(0.0f, 100.f);
+			TArray<FDropItemTable> Table = DropFragment->GetItemTable();
+			
+			float RateSum = 0.f; // 최대 확률로 사용할 합
+			int32 TargetItemCount = 0;
+			
+			for (FDropItemTable& TableElement : Table)
+			{
+				if (RandValue > TableElement.ItemDropRate + RateSum)
+				{
+					RateSum += TableElement.ItemDropRate;
+					continue;
+				}
+				
+				// 아이템 개수 설정
+				TargetItemCount = TableElement.ItemCount;
+				break;
+			}
+			
+			if (TargetItemCount == 0)
+			{
+				// 개수가 0 이면 제거하고
+				DropFailedItems.Add(Item);
+			}
+			else
+			{
+				// 0보다 많으면 stack 속성의 개수를 수정한다.
+				Item->SetTotalStackCount(TargetItemCount);
+			}
+		}
+	}
+	
+	// 아이템 제거하기	
+	for (UInv_InventoryItem* Item : DropFailedItems)
+	{
+		InventoryComponent->RemoveItem(Item);
+	}
+}
+
+void AMetropiaEnemyCharacterBase::OnTryAttack()
+{
+	// 공격 시 실행할 내용
+}
+
+void AMetropiaEnemyCharacterBase::KnockBackToAttacker(AActor* Actor)
+{
+	FVector PushDir =  GetActorLocation() - Actor->GetActorLocation();	
+	USkeletalMeshComponent* SkeletalMesh = GetMesh();
+	if (!SkeletalMesh)
+	{
+		return;
+	}
+	
+	SkeletalMesh->AddImpulse(PushDir.GetSafeNormal() * KnockBackPower, NAME_None, true);
+}
+
+void AMetropiaEnemyCharacterBase::OnRep_CurrentState()
+{
+	// note : 뭘 추가할 수 있을지 모르겠음. 상태 전이에 따른 값 변화 같은걸 여기에 추가해야하나
+	// 시각정 청각적 연출?
+	// 시각적 상호작용 위젯 추가 (성근 : 260805)
+	
+	if (currentState == EEnemyState::Dead && InteractionIconComponent)
+	{
+		InteractionIconComponent->SetInteractionAvailable(true);
+	}
+}
+
+/**
+ * @brief 서버에서 OnRep_CurrentState를 실행하기 윈함 함수
+ * @author 이성호
+ */
+void AMetropiaEnemyCharacterBase::OnCurrentStateChange()
+{
+	OnRep_CurrentState();
+}
+
+void AMetropiaEnemyCharacterBase::DrawAttackRangeDebug() const
+{
+#if WITH_EDITOR
+
+	const UMetropiaEnemyStatsDataAsset* StatsData = GetStatsData();
+	if (!StatsData)
+	{
+		return;
+	}
+
+	DrawDebugSphere(
+		GetWorld(),
+		GetActorLocation(),
+		StatsData->EnemyStats.AttackRange,
+		24,
+		FColor::Red,
+		false,
+		0.f,
+		0,
+		2.f
+	);
+
+#endif
+}

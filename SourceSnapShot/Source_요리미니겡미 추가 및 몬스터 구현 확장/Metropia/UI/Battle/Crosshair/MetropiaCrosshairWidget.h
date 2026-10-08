@@ -1,0 +1,170 @@
+/*
+* [260702] 마우스 추적 조준선 위젯 신규 작성
+* [260702] 분산 조회 대상을 MetropiaWeaponSpreadAbility에서 MetropiaSpreadRangedAttack으로 변경
+* [260703] SpreadRing을 상/하/좌/우 SpreadLine 4개로 교체, State.Aiming 엣지에서 Animation_Aim 정/역재생 추가
+* [260703] 위젯 전체 스케일(CrosshairScale, 0~10 슬라이더)과 애니메이션 재생 속도(AnimSpeed) 변수 추가
+* [260703] State.Aiming 틱 폴링을 ASC RegisterGameplayTagEvent 델리게이트 구독으로 전환
+* [260703] 월드 투영 버전을 MetropiaRelibleCrosshairWidget으로 분리하고, PixelsPerSpreadDegree 수동 계수 방식으로 복원
+* [260703] CrosshairScale 축소 시 SpreadLine 이동거리에 반비례 보정을 넣어 실제 벌어짐 픽셀을 유지
+* [260706] 보정 기준을 프로퍼티 값에서 라인의 실제 누적 렌더 스케일로 확장 — 애니메이션 등 모든 스케일 변화량에 대응
+* [260709] SpreadLine 4개 오프셋 방식을 단일 Canvas 리사이즈 방식으로 교체 (4라인 버전은 MetropiaCrosshairWidgetLegacy로 보존)
+* [260709] 폰 교체 감지를 매 틱 ASC 재탐색에서 PlayerController::OnPossessedPawnChanged 델리게이트 구독으로 전환
+* [260709] 반비례 보정 폭주(전체 배율 축소) 방지용 벌어짐 상한(MaxSpreadOffset)과, 매 틱 Slate 무효화를 줄이는 크기 변화 게이트 추가
+* [260709] 조준선 아트를 무기별 크로스헤어 Fragment 아트 위젯으로 교체(Canvas_Spread에 호스팅). 중앙 도트도 아트 위젯이 담당하도록 Image_CenterDot 제거
+* [260709] 아트 갱신을 매 틱 폴링에서 인벤토리 OnItemEquipped/OnItemUnequipped 델리게이트 구독으로 전환하고, Fragment를 PlayerController 인벤토리에서 직접 조회
+* [260720] 메인(루트) 캔버스 중앙에 명중 이펙트 위젯을 붙이는 PlayHitEffect 추가
+* @date 2026-07-20
+*/
+
+/**
+ * @class : 마우스 커서를 따라다니며 탄 분산도를 표현하는 조준선 위젯
+ * @author : 강성근
+ * @details :
+ * 		- WBP에서 이 클래스를 부모로 지정하고 Image_CenterDot과 Canvas_Spread(단일 CanvasPanel)를 배치한다.
+ * 		- 위젯을 부모 캔버스에 배치할 때 앵커 좌상단(0,0), 위치(0,0), 정렬(0.5,0.5)로 두면 C++이 RenderTranslation으로 이동시킨다.
+ * 		- Canvas_Spread는 반드시 CanvasPanel 안의 자식이어야 하며(슬롯이 CanvasPanelSlot), 슬롯 정렬(0.5,0.5)로 두면
+ * 		  중심을 기준으로 대칭 확장된다. 조준선 아트(라인 등)는 이 캔버스의 각 모서리/변에 앵커시켜 두면 캔버스가
+ * 		  커질수록 센터에서 멀어진다.
+ * 		- 분산각은 UMetropiaSpreadRangedAttack에서 읽으며, 해당 어빌리티가 없으면 기본 크기(BaseCanvasSize)로 표시한다.
+ * 		  벌어짐은 PixelsPerSpreadDegree 계수로 튜닝하며, 캔버스는 각 변이 그만큼 밀려나도록 확장된다.
+ * 		- State.Aiming 감지 시 WBP의 Animation_Aim을 1회 정재생(루프 없음), 해제 시 역재생한다.
+ * 		  감지는 틱 폴링이 아니라 ASC의 RegisterGameplayTagEvent 구독으로 처리하며 RangedAim과는 무결합.
+ * 		- 월드 투영 기반 정밀 버전은 MetropiaRelibleCrosshairWidget으로, 4라인 오프셋 버전은
+ * 		  MetropiaCrosshairWidgetLegacy로 각각 분리 보존되어 있다.
+ * 		- [260709] 조준선 아트(도트/라인/링 등)는 이 위젯이 직접 배치하지 않고, 무기별 크로스헤어 아트 위젯을
+ * 		  Canvas_Spread에 앵커 (0,0)~(1,1)로 채워 호스팅한다. 아트 클래스는 장착 무기의 FInv_WeaponCrosshairFragment가
+ * 		  지정하며, 없으면 DefaultCrosshairArtClass로 폴백한다. 4라인·Ring 등 형태 차이는 아트 위젯 BP가 정의한다.
+ * 		- [260709] 중앙 도트도 아트 위젯이 담당하므로 Image_CenterDot 바인딩은 제거되었다.
+ * 		- [260709] 아트 교체는 매 틱이 아니라 무기 장착/해제 이벤트(PlayerController 인벤토리의 OnItemEquipped/
+ * 		  OnItemUnequipped)에 반응해 수행한다. 인벤토리 컴포넌트는 폰이 아닌 컨트롤러에 있어 리스폰과 무관하게 유지된다.
+ * 		- [260720] 크로스헤어 명중 이펙트: CueNotify가 PlayHitEffect를 호출하면 이 위젯의 메인(루트) 캔버스
+ * 		  중앙에 히트 이펙트 위젯을 자식으로 생성해 재생한다(애니 종료 시 위젯이 스스로 제거).
+ */
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "GameplayTagContainer.h"
+#include "MetropiaCrosshairWidget.generated.h"
+
+class APawn;
+class APlayerController;
+class UAbilitySystemComponent;
+class UCanvasPanel;
+class UInv_InventoryComponent;
+class UInv_InventoryItem;
+class UMetropiaRangedAttack;
+class UUserWidget;
+class UWidgetAnimation;
+
+UCLASS()
+class METROPIA_API UMetropiaCrosshairWidget : public UUserWidget
+{
+	GENERATED_BODY()
+
+public:
+	// 메인(루트) 캔버스 중앙에 히트 이펙트 위젯을 생성해 재생한다. CueNotify가 크로스헤어 명중 이펙트 표시에 호출한다.
+	void PlayHitEffect(TSubclassOf<UUserWidget> InWidgetClass, FName InAnimationName);
+
+	// 분산도에 따라 크기가 늘고 주는 단일 스프레드 캔버스. CanvasPanel 안의 자식이어야 슬롯 리사이즈가 가능하다.
+	// 조준선 아트 위젯은 이 캔버스에 앵커 (0,0)~(1,1)로 호스팅된다.
+	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
+	TObjectPtr<UCanvasPanel> Canvas_Spread;
+
+	// 무기에 크로스헤어 Fragment가 없을 때 쓰는 기본 조준선 아트 위젯 클래스.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Crosshair")
+	TSubclassOf<UUserWidget> DefaultCrosshairArtClass = nullptr;
+
+	// 분산 0일 때의 스프레드 캔버스 크기(px). 각 변이 여기서부터 벌어진다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Crosshair")
+	FVector2D BaseCanvasSize = FVector2D(48.0f, 48.0f);
+
+	// 분산 반각 1도당 캔버스의 각 변이 센터에서 멀어지는 거리(px). 캔버스 크기는 이 값의 2배씩 증가한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Crosshair", meta=(ClampMin="0"))
+	float PixelsPerSpreadDegree = 12.0f;
+
+	// 벌어짐 상한(px). 전체 배율을 크게 줄였을 때 반비례 보정으로 캔버스가 폭발적으로 커지는 것을 막는다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Crosshair", meta=(ClampMin="0"))
+	float MaxSpreadOffset = 256.0f;
+
+	// 조준선 전체 크기 배율. 아트만 스케일되고, 벌어짐 거리는 반비례 보정되어 실제 픽셀을 유지한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Crosshair", meta=(ClampMin="0.1", ClampMax="10", UIMin="0.1", UIMax="10"))
+	float CrosshairScale = 1.0f;
+
+	// Animation_Aim 재생 속도 배율 (정/역재생 공통)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Crosshair", meta=(ClampMin="0.01"))
+	float AnimSpeed = 1.0f;
+
+protected:
+	virtual void NativeOnInitialized() override;
+	virtual void NativePreConstruct() override;
+	virtual void NativeConstruct() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual void NativeDestruct() override;
+
+	// 에임 애니메이션
+	// WBP에서 같은 이름의 위젯 애니메이션을 만들면 자동 바인딩된다. BindWidgetAnim은 Transient가 필수.
+	UPROPERTY(Transient, meta=(BindWidgetAnimOptional))
+	TObjectPtr<UWidgetAnimation> Animation_Aim;
+
+private:
+	void UpdatePosition();
+	void UpdateSpreadCanvas();
+
+	// 전체 배율(CrosshairScale)을 값이 바뀐 경우에만 SetRenderScale로 적용한다. 매 틱 Slate 무효화를 피한다.
+	void ApplyCrosshairScaleIfChanged();
+
+	// 원하는 아트 클래스(장착 무기 Fragment ?? DefaultCrosshairArtClass)가 현재 호스팅 클래스와 다를 때만
+	// Canvas_Spread의 자식을 교체한다. 무기 장착/해제 이벤트에서 호출되며, 클래스가 같으면 조기 반환한다.
+	void UpdateCrosshairArt();
+
+	// 장착 무기의 FInv_WeaponCrosshairFragment가 지정한 아트 위젯 클래스. 없으면 nullptr (기본 아트 폴백).
+	TSubclassOf<UUserWidget> GetEquippedCrosshairArtClass() const;
+
+	// PlayerController 인벤토리의 OnItemEquipped/OnItemUnequipped에 1회 구독한다. 초기 아트도 여기서 1회 반영한다.
+	void BindInventoryEquipEvents();
+
+	// 무기 장착/해제 콜백. 아이템 종류와 무관하게 아트 클래스 변화만 UpdateCrosshairArt가 걸러 반영한다.
+	UFUNCTION()
+	void HandleEquippedItemChanged(UInv_InventoryItem* Item);
+
+	// 캔버스에 실제 적용되는 누적 렌더 스케일(CrosshairScale + Animation_Aim이 바꾼 스케일 포함, DPI 제외)을 구한다.
+	// 지오메트리 미확보 시 CrosshairScale 프로퍼티로 폴백.
+	float GetSpreadCompensationScale() const;
+
+	UMetropiaRangedAttack* GetRangedAttackAbility();
+
+	// 소유 PlayerController의 OnPossessedPawnChanged에 1회 바인딩한다. 이후 폰이 바뀔 때만 ASC 구독을 갱신한다.
+	void BindPossessedPawnChanged();
+
+	// 현재 소유 폰(PlayerController→PossessedPawn)의 ASC를 해석해, 이전 구독과 다르면 State.Aiming을 재구독한다.
+	void RefreshAimSubscription();
+	void UnregisterAimTagEvent();
+
+	// OnPossessedPawnChanged 콜백. 폰 교체/리스폰 시 ASC 구독과 분산 어빌리티 캐시를 갱신한다.
+	UFUNCTION()
+	void HandlePossessedPawnChanged(APawn* OldPawn, APawn* NewPawn);
+
+	// State.Aiming 태그 카운트 변화 콜백. NewCount > 0 정재생, 0 역재생.
+	void OnAimingTagChanged(const FGameplayTag Tag, int32 NewCount);
+
+	TWeakObjectPtr<UMetropiaRangedAttack> CachedRangedAttackAbility;
+	TWeakObjectPtr<UAbilitySystemComponent> AimTagAbilitySystemComponent;
+	FDelegateHandle AimTagDelegateHandle;
+
+	// OnPossessedPawnChanged를 바인딩한 컨트롤러. NativeDestruct에서 해제하기 위해 보관한다.
+	TWeakObjectPtr<APlayerController> BoundPawnChangeController;
+
+	// 장착 이벤트를 구독한 인벤토리 컴포넌트. NativeDestruct에서 해제하기 위해 보관한다.
+	TWeakObjectPtr<UInv_InventoryComponent> BoundInventoryComponent;
+
+	// 현재 Canvas_Spread에 호스팅 중인 아트 위젯과 그 클래스. 클래스 변화 감지로 불필요한 재생성을 막는다.
+	UPROPERTY(Transient)
+	TObjectPtr<UUserWidget> CurrentArtWidget;
+
+	TSubclassOf<UUserWidget> CurrentArtClass = nullptr;
+
+	// 마지막으로 SetRenderScale에 적용한 CrosshairScale. 변화 감지용(음수는 미적용 상태).
+	float AppliedRenderScale = -1.0f;
+};

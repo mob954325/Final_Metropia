@@ -1,0 +1,54 @@
+/**
+ * @class : 캐릭터의 생사 상태를 관리하는 컴포넌트입니다
+ * @details :
+ *			죽음 상태 복제, Die 처리, 이동 정지, 충돌 해제, 래그돌 전환을 담당합니다
+ * @authors : 이창진
+ */
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "MetropiaLifeStateComponent.generated.h"
+
+UCLASS(ClassGroup=(Metropia), meta=(BlueprintSpawnableComponent))
+class METROPIA_API UMetropiaLifeStateComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UMetropiaLifeStateComponent();
+
+	// 죽음 상태를 네트워크로 복제하기 위해 등록합니다
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	// 현재 캐릭터가 죽었는지 반환합니다
+	UFUNCTION(BlueprintPure, Category="Combat")
+	bool IsDead() const;
+
+	// 캐릭터를 죽음 상태로 전환합니다
+	UFUNCTION(BlueprintCallable, Category="Combat")
+	void Die();
+
+protected:
+	// 서버에서 확정된 죽음 상태
+	// OnRep_Dead를 통해 늦게 들어온 클라이언트도 죽음 처리를 적용합니다
+	UPROPERTY(ReplicatedUsing=OnRep_Dead, BlueprintReadOnly, Category="Combat")
+	bool bDead = false;
+
+	// bDead가 클라이언트에 복제되었을 때 호출
+	UFUNCTION()
+	void OnRep_Dead();
+
+	// 서버의 죽음 확정을 모든 클라이언트에게 즉시 알려줍니다
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastHandleDeath();
+
+private:
+	// 실제 죽음 처리를 월드에 반영합니다
+	void HandleDeath();
+
+	// 죽음 처리가 여러 번 실행되는 것을 막는 플래그입니다
+	// OnRep와 Multicast가 비슷한 시점에 들어와도 한 번만 처리합니다
+	bool bDeathHandled = false;
+};

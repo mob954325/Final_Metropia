@@ -1,0 +1,2 @@
+#include "MetropiaKettleDetailWidget.h"
+

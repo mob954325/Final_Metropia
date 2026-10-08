@@ -1,0 +1,168 @@
+/**
+ * @class : 블루프린트로 만들어 관리하기 위한 플레이어 컨트롤러 클래스입니다
+ * @authors : 이창진
+*/
+// @Update_260511_Gorange : 월드 미니맵 플레이어목록 업데이트 내용 추가
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/PlayerController.h"
+#include "InventoryManagement/Components/Inv_InventoryComponent.h"
+#include "Metropia/MetropiaComponentAccessors.h"
+#include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
+#include "Metropia/Components/UI/MetropiaSystemMenuControllerComponent.h"
+#include "MetropiaPlayerController.generated.h"
+
+class UMetropiaInputConfig;
+class UInv_InventoryItem;
+struct FGameplayTag;
+class UInputMappingContext;
+class UInputAction;
+struct FInputActionValue;
+class UMetropiaAbilityInputComponent;
+class UMetropiaBattleBoardInputComponent;
+class UMetropiaCheatControllerComponent;
+
+UENUM(BlueprintType)
+enum class EMetropiaPlayerControllerState : uint8
+{
+	ECombat UMETA(DisplayName="Combat"),
+	EInventory UMETA(DisplayName="Inventory"),
+	EBoard UMETA(DisplayName="Board")
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnLocalPlayerStateReadySignature, APlayerState*, PlayerState, AGameStateBase*, GameStateBase);
+
+UCLASS()
+class METROPIA_API AMetropiaPlayerController : public APlayerController
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(BlueprintAssignable)
+	FOnLocalPlayerStateReadySignature OnLocalPlayerStateReady;
+
+	UFUNCTION(Server, Reliable, BlueprintCallable)
+	void OnServerReady();
+
+	UFUNCTION(BlueprintCallable)
+	void ChangePlayerControllerState(const EMetropiaPlayerControllerState& NewState);
+
+	UFUNCTION(BlueprintCallable)
+	void ChangePlayerControllerIMC(const EMetropiaPlayerControllerState& NewState);
+
+	UFUNCTION(BlueprintCallable)
+	void SetInventoryToggleLocked(const bool& state);
+
+	UFUNCTION(BlueprintCallable)
+	bool GetInventoryToggleLocked();
+
+	UFUNCTION(BlueprintCallable)
+	void SetBattleBoardToggleLocked(const bool& state);
+
+	UFUNCTION(BlueprintCallable)
+	bool GetBattleBoardToggleLocked();
+
+	UFUNCTION(Client, Reliable)
+	void ClientPlayNodemapMoveSound();
+
+	UFUNCTION(Client, Reliable)
+	void ClientPlaySFX(FName SoundId);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetNakamaUserId(const FString& InUserId); // Nakama계정 연결을 위한 함수 추가 ( 이성호 : 260622 )
+
+protected:
+	AMetropiaPlayerController();
+
+	//인풋 제어 및 마우스 제어
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void OnPossess(APawn* InPawn) override;
+	virtual void OnRep_PlayerState() override;
+	virtual void SetupInputComponent() override;
+
+private:
+	// Pressed, Held, Released를 미리 바인딩 해놓고 코드를 짜기
+	UPROPERTY(EditAnywhere, Category="Input")
+	TObjectPtr<UInputMappingContext> CombatInputContext;
+
+	UPROPERTY(EditAnywhere, Category="Input")
+	TObjectPtr<UInputMappingContext> InventoryInputContext;
+
+	UPROPERTY(EditAnywhere, Category="Input")
+	TObjectPtr<UInputMappingContext> BattleBoardInputContext;
+
+	// 움직임은 Axis2D (Vector2D)니까 한번에 다 바인딩은 어려우니 따로 구현
+	UPROPERTY(EditAnywhere, Category="Input")
+	TObjectPtr<UInputAction> MoveAction;
+
+	void Move(const FInputActionValue& InputActionValue);
+
+	// 인풋을 추가할때는 이 밑의 세개의 함수에 액터컴포넌트 함수를 추가하면 됩니다.
+	void InputTagPressed(FGameplayTag InputTag);
+	void InputTagReleased(FGameplayTag InputTag);
+	void InputTagHeld(FGameplayTag InputTag);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Input", meta=(AllowPrivateAccess="true"))
+	EMetropiaPlayerControllerState InputState = EMetropiaPlayerControllerState::ECombat;
+
+	UPROPERTY(EditDefaultsOnly, Category="Input")
+	TObjectPtr<UMetropiaInputConfig> CombatInputConfig;
+
+	UPROPERTY(EditDefaultsOnly, Category="Input")
+	TObjectPtr<UMetropiaInputConfig> InventoryInputConfig;
+
+	UPROPERTY(EditDefaultsOnly, Category="Input")
+	TObjectPtr<UMetropiaInputConfig> BattleBoardInputConfig;
+
+	bool bInventoryToggleLocked = false;
+	bool bBattleBoardToggleLocked = false;
+	bool bHasSubmittedLocalPlayerInfo = false;
+	bool bHasTriedInitialWeaponEquip = false;
+
+	void TrySubmitLocalPlayerInfo();
+	void BindInventoryEquipmentEvents();
+	void TryEquipInitialWeapon();
+	void RefreshEquippedWeaponVisual();
+	bool IsVisualWeaponItem(const UInv_InventoryItem* Item) const;
+
+	void GameStateReadyBroadcast();
+
+	UFUNCTION()
+	void HandleInventoryItemEquipped(UInv_InventoryItem* EquippedItem);
+
+	UFUNCTION()
+	void HandleInventoryItemUnequipped(UInv_InventoryItem* UnequippedItem);
+
+	UFUNCTION()
+	void HandleNakamaAuthSucceeded(const FString& NakamaUserId);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSubmitLocalPlayerInfo(const FString& InPlayerName, const FString& InIpAddress);
+
+	void LoginToNakama();
+
+	UPROPERTY(VisibleAnywhere, Category="Input|Ability")
+	TObjectPtr<UMetropiaAbilityInputComponent> AbilityInputComponent;
+
+	UPROPERTY(VisibleAnywhere, Category="Input|BattleBoard")
+	TObjectPtr<UMetropiaBattleBoardInputComponent> BattleBoardInputComponent;
+
+	UPROPERTY(VisibleAnywhere, Category="Input|UI")
+	TObjectPtr<UMetropiaSystemMenuControllerComponent> SystemMenuControllerComponent;
+	METROPIA_ACTOR_COMPONENT(UMetropiaSystemMenuControllerComponent, SystemMenuControllerComponent);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Inventory", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UMetropiaInventoryControllerComponent> InventoryControllerComponent;
+	METROPIA_ACTOR_COMPONENT(UMetropiaInventoryControllerComponent, InventoryControllerComponent);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Inventory", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UInv_InventoryComponent> PlayerInventoryComponent;
+	METROPIA_ACTOR_COMPONENT(UInv_InventoryComponent, PlayerInventoryComponent);
+
+	// 디버그 치트 컴포넌트(Plastic Cheats). 제거하려면 이 멤버와 생성자의 CreateDefaultSubobject 한 줄을 지우면 됩니다.
+	UPROPERTY(VisibleAnywhere, Category="Cheat", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UMetropiaCheatControllerComponent> CheatControllerComponent;
+};
