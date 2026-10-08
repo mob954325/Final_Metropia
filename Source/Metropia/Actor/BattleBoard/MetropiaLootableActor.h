@@ -80,6 +80,9 @@ protected:
 	bool bPickupDelayElapsed = false;
 	float LastPickupOverlapTime = 0.f;
 	
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category="Components|PickUp")
-	float PickUpDelayTime = 0.5f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Components|PickUp")
+	float PickUpDelayTime = 0.01f;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Components|Interact")
+	bool bCanInteraction = true; 
 };

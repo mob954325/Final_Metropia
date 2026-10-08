@@ -1,10 +1,14 @@
 #include "MeropiaCookingCuttingBoardActor.h"
 
+#include "Camera/CameraShakeBase.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/SphereComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
+#include "Metropia/CollisionChannels.h"
 #include "Items/Components/Inv_ItemComponent.h"
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
 #include "Metropia/Components/Cooking/MeropiaCookingProgressWidgetComponent.h"
@@ -41,9 +45,75 @@ void AMeropiaCookingCuttingBoardActor::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// F키 상호작용/포커스 대상은 ECC_ItemTrace로 찾는다(AMetropiaItemSpawner와 동일). BP에 저장된 응답이
+	// Ignore/Overlap이면 포커스 후보에서 빠지거나 불안정하므로, BP 설정과 무관하게 메시가 항상 막도록 보장한다.
+	for (UStaticMeshComponent* Mesh : { TableMesh.Get(), CuttingBoardMesh.Get() })
+	{
+		if (IsValid(Mesh))
+		{
+			Mesh->SetCollisionResponseToChannel(ECC_ItemTrace, ECR_Block);
+
+			// 포커스 오버레이(MI_FocusOverlay)는 Translucent라 Nanite 메시에는 그려지지 않는다.
+			// 에셋은 그대로 두고 이 컴포넌트만 폴백 메시로 그려 오버레이가 보이게 한다.
+			if (!Mesh->IsDisallowNanite())
+			{
+				Mesh->bDisallowNanite = true;
+				Mesh->MarkRenderStateDirty();
+			}
+		}
+	}
+
 	// 아이콘은 로컬 시각 요소다. HasAuthority()로 가드하면 클라이언트에서 빈 아이콘이 남는다.
 	RefreshGuideIcon();
 	UpdateGuideIconVisibility();
+}
+
+void AMeropiaCookingCuttingBoardActor::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
+{
+	// 이전 포커스 대상의 구독은 항상 정리한다. 포커스가 다른 플레이어로 바뀌어도 한 곳만 구독하도록 하기 위해서다.
+	UnbindFocusedHeldComponent();
+	bIsFocused = bFocused;
+
+	if (bFocused && IsValid(Interactor))
+	{
+		FocusedHeldComponent = Interactor->FindComponentByClass<UMeropiaCookingHeldItemComponent>();
+		if (FocusedHeldComponent.IsValid())
+		{
+			FocusedHeldComponent->OnHeldItemChangedNative.AddUniqueDynamic(this, &ThisClass::RefreshFocusHighlight);
+		}
+	}
+
+	RefreshFocusHighlight();
+}
+
+void AMeropiaCookingCuttingBoardActor::UnbindFocusedHeldComponent()
+{
+	if (FocusedHeldComponent.IsValid())
+	{
+		FocusedHeldComponent->OnHeldItemChangedNative.RemoveDynamic(this, &ThisClass::RefreshFocusHighlight);
+	}
+	FocusedHeldComponent.Reset();
+}
+
+void AMeropiaCookingCuttingBoardActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	UnbindFocusedHeldComponent();
+	Super::EndPlay(EndPlayReason);
+}
+
+void AMeropiaCookingCuttingBoardActor::RefreshFocusHighlight()
+{
+	// 포커스 중이면서 그 플레이어가 지금 조합(조리)할 수 있을 때만 하이라이트한다.
+	const bool bCanCook = bIsFocused && FocusedHeldComponent.IsValid() && CanCook(FocusedHeldComponent->GetOwner());
+	UMaterialInterface* OverlayMaterial = bCanCook ? FocusOverlayMaterial.Get() : nullptr;
+	if (IsValid(TableMesh))
+	{
+		TableMesh->SetOverlayMaterial(OverlayMaterial);
+	}
+	if (IsValid(CuttingBoardMesh))
+	{
+		CuttingBoardMesh->SetOverlayMaterial(OverlayMaterial);
+	}
 }
 
 bool AMeropiaCookingCuttingBoardActor::TryWorldInteract_Implementation(AActor* Interactor)
@@ -83,19 +153,20 @@ bool AMeropiaCookingCuttingBoardActor::TryWorldInteract_Implementation(AActor* I
 		}
 	case EMeropiaCookingCuttingBoardState::IngredientPlaced:
 		{			
-			AdvanceChopProgress();			
+			AdvanceChopProgress(Interactor);			
 			ShakeCamera(Interactor);
 			return true;
 		}
 	case EMeropiaCookingCuttingBoardState::Chopped:
 		{
-			if (HeldItemComponent->IsHolding() || !HeldItemComponent->TryPickUp(PlacedItemActor))
+			// 완료 즉시 바로 플레이어가 가져간다 (261006 : 이성호)
+			/*if (HeldItemComponent->IsHolding() || !HeldItemComponent->TryPickUp(PlacedItemActor))
 			{
 				return false;
 			}
 			PlacedItemActor = nullptr;
 			SetState(EMeropiaCookingCuttingBoardState::Empty);
-			ChopProgress = 0;
+			ChopProgress = 0;*/
 			return true;
 		}
 	case EMeropiaCookingCuttingBoardState::Failed:
@@ -175,7 +246,7 @@ bool AMeropiaCookingCuttingBoardActor::TryAcceptRawIngredient(AActor* ItemActor)
 	return true;
 }
 
-void AMeropiaCookingCuttingBoardActor::AdvanceChopProgress()
+void AMeropiaCookingCuttingBoardActor::AdvanceChopProgress(AActor* Interactor)
 {
 	if (!HasAuthority())
 	{
@@ -189,21 +260,22 @@ void AMeropiaCookingCuttingBoardActor::AdvanceChopProgress()
 	{
 		return;
 	}
-
-	//if (TryReplaceWithChoppedItem())
-	//{
-	//	SetState(EMeropiaCookingCuttingBoardState::Chopped);
-	//}
-	if (!IsValid(PlacedItemActor))
+	
+	// 손질 완료
+	UMeropiaCookingHeldItemComponent* HeldItemComponent = Interactor->FindComponentByClass<UMeropiaCookingHeldItemComponent>();
+	if (!IsValid(HeldItemComponent))
 	{
-		ChopProgress = 0;
-		SetState(EMeropiaCookingCuttingBoardState::Empty);
+		UE_LOG(LogTemp, Error, TEXT("MeropiaCookingCuttingBoardActor::AdvanceChopProgress : interactor has no UMeropiaCookingHeldItemComponent"));
+		return;
 	}
-	else 
+	if (HeldItemComponent->IsHolding() || !HeldItemComponent->TryPickUp(PlacedItemActor))
 	{
-		SetState(EMeropiaCookingCuttingBoardState::Chopped);
-		// SetState(EMeropiaCookingCuttingBoardState::Failed);
-	}	
+		UE_LOG(LogTemp, Error, TEXT("MeropiaCookingCuttingBoardActor::AdvanceChopProgress : interactor failed to pick up item"));
+		return;
+	}
+	PlacedItemActor = nullptr;
+	SetState(EMeropiaCookingCuttingBoardState::Empty);
+	ChopProgress = 0;
 }
 
 bool AMeropiaCookingCuttingBoardActor::TryReplaceWithChoppedItem()
@@ -289,106 +361,89 @@ void AMeropiaCookingCuttingBoardActor::ShakeCamera(AActor* Interactor)
  * @brief 플레이어가 들고 있는 아이템을 확인하는 함수
  * @param heldComp 플레이어가 가지고 있는 HeldComponent
  */
-AMeropiaCookingItemActor* AMeropiaCookingCuttingBoardActor::CheckIngredient(UMeropiaCookingHeldItemComponent* heldComp)
+AMeropiaCookingItemActor* AMeropiaCookingCuttingBoardActor::CheckIngredient(UMeropiaCookingHeldItemComponent* HeldComponent)
 {
-	if (!heldComp)
-	{
-		return nullptr;
-	}
-	
-	TArray<AMeropiaCookingItemActor*> heldItems = heldComp->GetHeldAllItem();
-	
-	// 들고 있는 아이템 태그의 종류를 알아낸다.
-	int vegitableCount = 0;
-	int meatCount = 0;
-	int KimbapCount = 0;
-	
-	for (AMeropiaCookingItemActor* item : heldItems)
-	{
-		FGameplayTag itemTag = item->GetItemComponent()->GetItemManifest().GetItemType();
-		if (itemTag.MatchesTag(KimbapIngredientTag))
-		{
-			KimbapCount++;
-		}
-		else if (itemTag.MatchesTag(MeatIngredientTag))
-		{
-			meatCount++;			
-		}
-		else if (itemTag.MatchesTag(VegetableIngredientTag))
-		{
-			vegitableCount++;
-		}
-	}
-	
-	return GetCookingItem(KimbapCount, meatCount, vegitableCount);
-}
-
-AMeropiaCookingItemActor* AMeropiaCookingCuttingBoardActor::GetCookingItem(int kimbapCount, int meatCount, int vegitableCount)
-{
-	if (!HasAuthority() || kimbapCount != 1 || meatCount < 0 || vegitableCount < 0)
-	{
-		return nullptr;
-	}
-	
-	// 각 김밥 에셋 설정 확인
-	if (!VegitableMeatKimbap)
-	{
-		UE_LOG(LogTemp, Error, TEXT("VegitableMeatkimbap is not set."));
-		return nullptr;
-	}
-	
-	if (!MeatKimbap)
-	{
-		UE_LOG(LogTemp, Error, TEXT("Meatkimbap is not set."));		
-		return nullptr;
-	}
-	
-	if (!VegitableKimbap)
-	{
-		UE_LOG(LogTemp, Error, TEXT("Vegitablekimbap is not set."));				
-		return nullptr;
-	}
-	
-	if (!NormalKimbap)
-	{
-		UE_LOG(LogTemp, Error, TEXT("NormalKimbap is not set."));		
-		return nullptr;
-	}
-
-	// 종류에 따라서 김밥 반환
-	TSubclassOf<AMeropiaCookingItemActor> CookingItemClass;
-	const bool bHasMeat = meatCount > 0;
-	const bool bHasVegetable = vegitableCount > 0;
-
-	if (bHasMeat && bHasVegetable)
-	{
-		CookingItemClass = VegitableMeatKimbap;
-	}
-	else if (bHasMeat)
-	{
-		CookingItemClass = MeatKimbap;
-	}
-	else if (bHasVegetable)
-	{
-		CookingItemClass = VegitableKimbap;
-	}
-	else
-	{
-		CookingItemClass = NormalKimbap;
-	}
-
+	const TSubclassOf<AMeropiaCookingItemActor> CookingItemClass = ResolveCookingItemClass(HeldComponent);
 	UWorld* World = GetWorld();
-	if (!IsValid(World) || !CookingItemClass)
+	if (!HasAuthority() || !CookingItemClass || !IsValid(World))
 	{
 		return nullptr;
 	}
 
 	FActorSpawnParameters SpawnParameters;
 	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	return World->SpawnActor<AMeropiaCookingItemActor>(
-		CookingItemClass,
-		GetActorTransform(),
-		SpawnParameters);
+	return World->SpawnActor<AMeropiaCookingItemActor>(CookingItemClass, GetActorTransform(), SpawnParameters);
+}
+
+TSubclassOf<AMeropiaCookingItemActor> AMeropiaCookingCuttingBoardActor::ResolveCookingItemClass(
+	const UMeropiaCookingHeldItemComponent* HeldComponent) const
+{
+	if (!IsValid(HeldComponent))
+	{
+		return nullptr;
+	}
+
+	int32 KimbapCount = 0;
+	bool bHasVegetable = false;
+	bool bHasMeat = false;
+	bool bHasEctoplasm = false;
+	for (AMeropiaCookingItemActor* Item : HeldComponent->GetHeldAllItem())
+	{
+		if (!IsValid(Item) || !IsValid(Item->GetItemComponent()))
+		{
+			return nullptr;
+		}
+		const FGameplayTag ItemTag = Item->GetItemComponent()->GetItemManifest().GetItemType();
+		if (ItemTag.MatchesTag(KimbapIngredientTag))
+		{
+			++KimbapCount;
+		}
+		else if (ItemTag.MatchesTag(VegetableIngredientTag))
+		{
+			bHasVegetable = true;
+		}
+		else if (ItemTag.MatchesTag(MeatIngredientTag))
+		{
+			bHasMeat = true;
+		}
+		else if (ItemTag.MatchesTag(EctoplasmIngredientTag))
+		{
+			bHasEctoplasm = true;
+		}
+		else
+		{
+			// 알 수 없는 재료나 완성품을 조합에 섞어 소비하지 않는다.
+			return nullptr;
+		}
+	}
+
+	if (KimbapCount != 1 || (bHasVegetable && bHasEctoplasm))
+	{
+		return nullptr;
+	}
+	if (bHasVegetable)
+	{
+		return bHasMeat ? VegitableMeatKimbap : VegitableKimbap;
+	}
+	if (bHasEctoplasm)
+	{
+		return bHasMeat ? MeatEctoplasmKimbap : EctoplasmKimbap;
+	}
+	return bHasMeat ? MeatKimbap : NormalKimbap;
+}
+
+bool AMeropiaCookingCuttingBoardActor::CanCook(AActor* Interactor) const
+{
+	const UMeropiaCookingHeldItemComponent* HeldComponent = IsValid(Interactor)
+		? Interactor->FindComponentByClass<UMeropiaCookingHeldItemComponent>() : nullptr;
+	if (!IsValid(HeldComponent))
+	{
+		return false;
+	}
+	// 조리가 시작된 뒤에는 재료가 손에서 사라져도 연타 안내를 유지한다.
+	return State == EMeropiaCookingCuttingBoardState::IngredientPlaced
+		? IsValid(PlacedItemActor)
+		: State == EMeropiaCookingCuttingBoardState::Empty && ResolveCookingItemClass(HeldComponent) != nullptr;
 }
 
 float AMeropiaCookingCuttingBoardActor::ComputeChopProgressRatio(const int32 Progress, const int32 Required) const
@@ -455,6 +510,8 @@ void AMeropiaCookingCuttingBoardActor::SetState(const EMeropiaCookingCuttingBoar
 {
 	State = NewState;
 	UpdateGuideIconVisibility();
+	// CanCook은 도마 상태에도 의존하므로 상태가 바뀌면 하이라이트도 다시 계산한다.
+	RefreshFocusHighlight();
 }
 
 void AMeropiaCookingCuttingBoardActor::UpdateGuideIconVisibility()

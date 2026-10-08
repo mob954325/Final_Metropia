@@ -1,3 +1,7 @@
+/*
+* [260929] 플레이어 최소 체력 제한 해제 및 체력 0 사망 처리 복구
+* @date 2026-09-29
+*/
 /**
  * @class : GAS에서 숫자관련 속성들을 관리하는 UMetropiaAttributeSet 클래스
  * @authors : 이창진
@@ -8,6 +12,7 @@
 #include "AbilitySystemBlueprintLibrary.h"
 #include "GameplayEffectExtension.h"
 #include "Metropia/Metropia.h"
+#include "Metropia/AbilitySystem/Ability/MetropiaDamageGameplayAbility.h"
 #include "Metropia/Actor/Item/MetropiaProjectile.h"
 #include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
@@ -204,16 +209,25 @@ void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props)
 	}
 
 	// 일단은 플레이어 캐릭터만 최소 체력이 PlayerMinHealth에서 더 안내려간다. - 20260616 창진
+	// [260929] 위 제한을 해제하고 플레이어도 체력이 0까지 감소하도록 변경한다.
 	const bool bIsPlayerCharacter = Props.TargetCharacter && Props.TargetCharacter->IsPlayerControlled();
 
 	const float NewHealth = GetHealth() - Damage;
-	const float MinHealth = bIsPlayerCharacter ? PlayerMinHealth : 0.f;
 
-	SetHealth(FMath::Clamp(NewHealth, MinHealth, GetMaxHealth()));
+	SetHealth(FMath::Clamp(NewHealth, 0.f, GetMaxHealth()));
 	UBattleDamageWidget::ShowDamageOnActor(Props.TargetAvatarActor, Damage);
 
+	// 넉백은 맞은 공격(무기/발사체/스킬)마다 다르다. OnHit/Die가 쓰도록 먼저 넘겨둔다. ( 260929 : KAN-799 )
+	if (AMetropiaEnemyCharacterBase* Enemy = Cast<AMetropiaEnemyCharacterBase>(Props.TargetCharacter))
+	{
+		float KnockBackPower = 0.f;
+		FMetropiaAirKnockBack AirKnockBack;
+		ResolveKnockBackForEffect(Props.EffectContextHandle, KnockBackPower, AirKnockBack);
+		Enemy->SetIncomingKnockBack(KnockBackPower, AirKnockBack);
+	}
+
 	// 피격했지만 살아있으면 OnHit을 호출한다. 죽는 타격은 아래 Die() 분기로 처리된다. - OnHit 배선
-	const bool bSurvives = bIsPlayerCharacter || NewHealth > 0.f; 
+	const bool bSurvives = GetHealth() > 0.f;
 	if (bSurvives
 		&& Props.TargetCharacter
 		&& Props.TargetCharacter->Implements<UMetropiaCombatInterface>())
@@ -237,7 +251,8 @@ void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props)
 	}
 
 	// 플레이어는 죽음 처리하지 않고, 적/AI만 기존처럼 죽음 처리한다. - 20260616 창진
-	if (!bIsPlayerCharacter && NewHealth <= 0.f)
+	// [260929] 플레이어도 기존 Die 경로로 사망 처리한다.
+	if (!bSurvives)
 	{
 		if (Props.TargetCharacter && Props.TargetCharacter->Implements<UMetropiaCombatInterface>())
 		{
@@ -339,6 +354,35 @@ FName UMetropiaAttributeSet::GetEnemyAttackedSoundIdForSourceObject(const UObjec
 	}
 
 	return MetropiaAttributeSetSound::EnemyMeleeAttackedSoundId;
+}
+
+void UMetropiaAttributeSet::ResolveKnockBackForEffect(
+	const FGameplayEffectContextHandle& EffectContextHandle,
+	float& OutKnockBackPower,
+	FMetropiaAirKnockBack& OutAirKnockBack)
+{
+	OutKnockBackPower = 0.f;
+	OutAirKnockBack = FMetropiaAirKnockBack();
+
+	// 총은 사격 시점의 무기 넉백이 투사체에 실려 온다. 공중 넉백 여부는 투사체(RPG 탄) BP가 정한다.
+	if (const AMetropiaProjectile* Projectile = Cast<AMetropiaProjectile>(EffectContextHandle.GetSourceObject()))
+	{
+		OutKnockBackPower = Projectile->DamageEffectParams.KnockBackPower;
+		OutAirKnockBack = Projectile->AirKnockBack;
+		return;
+	}
+
+	// 수류탄처럼 어빌리티가 직접 때린 경우는 그 어빌리티 설정을 쓴다. 그 외(장판, 자기장 등)는 기본값.
+	const UGameplayAbility* Ability = EffectContextHandle.GetAbilityInstance_NotReplicated();
+	if (!Ability)
+	{
+		Ability = EffectContextHandle.GetAbility();
+	}
+	if (const UMetropiaDamageGameplayAbility* DamageAbility = Cast<UMetropiaDamageGameplayAbility>(Ability))
+	{
+		OutKnockBackPower = DamageAbility->GetResolvedKnockBackPower();
+		OutAirKnockBack = DamageAbility->GetAirKnockBack();
+	}
 }
 
 FName UMetropiaAttributeSet::GetPlayerHitSoundId()

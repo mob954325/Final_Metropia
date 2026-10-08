@@ -119,6 +119,15 @@ void UMetropiaMouseBeam::UpdateBeam()
 		TargetLocation.Z = BeamStart.Z;
 	}
 
+	// 커서가 캐릭터 가까이면 레이저가 뒤나 바닥으로 꺾인다. 탄과 같은 규칙으로 커서 방향 수평으로 뻗는다. ( KAN-825 )
+	if (const AActor* OwnerActor = GetOwner())
+	{
+		const AMetropiaCharacter* CloseAimCharacter = Cast<AMetropiaCharacter>(OwnerActor);
+		const float CloseAimRadius = CloseAimCharacter ? CloseAimCharacter->GetCloseAimRadius() : UMetropiaMathLibrary::DefaultCloseAimRadius;
+		TargetLocation = UMetropiaMathLibrary::ResolveMuzzleAimTarget(
+			TargetLocation, BeamStart, OwnerActor->GetActorLocation(), OwnerActor->GetActorForwardVector(), CloseAimRadius);
+	}
+
 	FVector BeamDirection = (TargetLocation - BeamStart).GetSafeNormal();
 	if (BeamDirection.IsNearlyZero())
 	{

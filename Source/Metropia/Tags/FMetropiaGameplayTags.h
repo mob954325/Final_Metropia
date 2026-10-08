@@ -50,6 +50,7 @@ public:
 	FGameplayTag InputTag_Q;
 	FGameplayTag InputTag_2;
 	FGameplayTag InputTag_3;
+	FGameplayTag InputTag_4;
 	FGameplayTag InputTag_Shift;
 	FGameplayTag InputTag_Cooking_Interact;
 	FGameplayTag InputTag_Cooking_Throw;
@@ -75,6 +76,7 @@ public:
 	FGameplayTag Player_InputReleased;
 	FGameplayTag Player_CursorTrace;
 	FGameplayTag State_Rolling;
+	FGameplayTag State_SkillCasting;
 	FGameplayTag State_SkillTargeting;
 	FGameplayTag State_HeavyAttack;
 	FGameplayTag State_Interaction;

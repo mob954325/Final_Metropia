@@ -1,3 +1,7 @@
+/*
+* [260928] 보드 타이머를 누적 시간으로 표시하고 색상 변경 로직을 주석 처리
+*/
+// @date 2026-09-28
 #pragma once
 
 #include "CoreMinimal.h"
@@ -41,6 +45,7 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void UpdateCurrnetRound(int32 currRound);
 
+	// 현재 색상 변경 기능은 사용하지 않으며 설정값은 보존한다.
 	// 남은 시간 구간별 텍스트 색상. 어느 임계값에도 해당하지 않으면 DefaultTimeColor 사용
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Board|Time")
 	TArray<FBoardTimeColorStep> TimeColorSteps;
@@ -56,10 +61,14 @@ public:
 	TObjectPtr<UTextBlock> CurrentRound;
 	
 private:
+	/*
 	// 최대 제한시간을 조회하기 위해 캐시한 GameState
 	UPROPERTY()
 	TObjectPtr<AMetropiaDungeonGameState> CachedGameState;
+	*/
 
+	/*
 	// 남은 시간 구간에 맞는 텍스트 색상 결정 (해당 구간 중 가장 낮은 임계값 우선, 없으면 기본색)
 	FLinearColor ResolveTimeColor(int32 leftTime) const;
+	*/
 };

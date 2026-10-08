@@ -1,4 +1,14 @@
 /*
+* [260928] 체력 게이지 접근 전 위젯 객체 유효성 검사 보강
+* @date 2026-09-28
+*/
+
+/*
+* [260927] 체력 비율·색상·피격 구간 연출을 공용 게이지바에 연결
+* @date 2026-09-27
+*/
+
+/*
 * [260713] GameplayCue 피격 분기 OnHitCue 구현 - 피격 애니메이션 재생
 * [260713] 피격 애니메이션 재생을 HandleHealthChanged(실제 체력 감소)로 이관 - GameplayCue 경로 미사용
 * [260714] 데미지 화이트박스 풀링 재생(감소 구간 배치) 추가
@@ -8,11 +18,6 @@
 * [260714] Width 기준을 캔버스에서 ProgressBar 폭으로 되돌림
 * [260714] 피격 시 Tilt_Left/Tilt_Right 중 하나 랜덤 재생 추가
 * @date 2026-07-14
-*/
-
-/**
- * @class : 캐릭터 머리 위에 있는 체력 바입니다.
- * @authors : 이창진
 */
 
 #include "MetropiaCharacterHealthBar.h"
@@ -25,6 +30,7 @@
 #include "GameplayEffectTypes.h"
 #include "Metropia/AbilitySystem/MetropiaAttributeSet.h"
 #include "Metropia/UI/Battle/Damage/BattleProgressBarEffect.h"
+#include "Metropia/UI/Common/GuageBar/MetropiaGuageBar.h"
 #include "GameFramework/Character.h"
 
 void UMetropiaCharacterHealthBar::NativeConstruct()
@@ -143,19 +149,12 @@ void UMetropiaCharacterHealthBar::NativePreConstruct()
 
 void UMetropiaCharacterHealthBar::ApplyFillStyle()
 {
-	if (!Health_ProgressBar)
+	if (!IsValid(Health_ProgressBar))
 	{
 		return;
 	}
 
-	if (FillImage)
-	{
-		FProgressBarStyle Style = Health_ProgressBar->GetWidgetStyle();
-		Style.FillImage.SetResourceObject(FillImage);
-		Health_ProgressBar->SetWidgetStyle(Style);
-	}
-
-	Health_ProgressBar->SetFillColorAndOpacity(FillColor);
+	Health_ProgressBar->SetFillColor(FillColor);
 }
 
 UAbilitySystemComponent* UMetropiaCharacterHealthBar::GetOwnerAbilitySystemComponent() const
@@ -208,9 +207,9 @@ void UMetropiaCharacterHealthBar::UnbindAttributeDelegates()
 
 void UMetropiaCharacterHealthBar::RefreshHealthBar()
 {
-	if (Health_ProgressBar)
+	if (IsValid(Health_ProgressBar))
 	{
-		Health_ProgressBar->SetPercent(GetHealthPercent());
+		Health_ProgressBar->SetValue(GetHealthPercent());
 	}
 
 	if (TextBlock_Health)
@@ -272,12 +271,12 @@ UBattleProgressBarEffect* UMetropiaCharacterHealthBar::FindFreeDamageEffect() co
 /**
  *	@brief : 감소한 체력 구간에 맞춰 데미지 화이트박스를 배치하고 풀링 재생합니다
  *	@details :
- *				진행바(ProgressBar) 폭을 기준으로 감소 구간(NewHealth~OldHealth)의 좌측 X와 폭을 계산합니다.
+ *				게이지바 폭을 기준으로 감소 구간(NewHealth~OldHealth)의 좌측 X와 폭을 계산합니다.
  *				X 위치/X 크기만 조정하고 Y는 디자인값을 유지하며, 재생이 끝나면 각 화이트박스가 스스로 Collapse 되어 풀로 반납됩니다.
  */
 void UMetropiaCharacterHealthBar::PlayDamageSegmentEffect(float OldHealth, float NewHealth)
 {
-	if (!Health_ProgressBar)
+	if (!IsValid(Health_ProgressBar))
 	{
 		return;
 	}
@@ -301,7 +300,7 @@ void UMetropiaCharacterHealthBar::PlayDamageSegmentEffect(float OldHealth, float
 		return;
 	}
 
-	// 진행바 폭을 기준으로 계산한다
+	// 게이지바 폭을 기준으로 계산한다
 	const float BarWidth = Health_ProgressBar->GetCachedGeometry().GetLocalSize().X;
 	if (BarWidth <= 0.f)
 	{

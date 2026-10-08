@@ -35,6 +35,14 @@
 #include "Metropia/Player/MetropiaPlayerController.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 
+// 발사 조준 진단 ( KAN-787 ). 켜기: Metropia.DebugShotAim 1
+// 초록 = 탄이 실제로 나간 방향, 파랑 = 쏘는 순간의 마우스 조준점, 노랑 = 발동 시점에 받아 둔 옛 조준점.
+static TAutoConsoleVariable<int32> CVarMetropiaDebugShotAim(
+	TEXT("Metropia.DebugShotAim"),
+	0,
+	TEXT("1이면 발사마다 탄 방향(초록)/현재 조준점(파랑)/옛 조준점(노랑)을 0.5초 그린다."),
+	ECVF_Cheat);
+
 namespace MetropiaRangedAttackNotify
 {
 	static const FName FireNotifyName(TEXT("AN_MontageEvent"));
@@ -64,6 +72,11 @@ UMetropiaRangedAttack::UMetropiaRangedAttack()
 	// 스킬이 바닥을 고르는 중에는 공격이 나가면 안 된다. 입력 가드가 뚫려도 여기서 막힌다.
 	// ( KAN-720 QA: 좌클릭 유지가 InputTagHeld로 총을 발사하던 건 )
 	ActivationBlockedTags.AddTag(GameplayTags.State_SkillTargeting);
+
+	// 수류탄 등 스킬 몽타주가 재생되는 동안에는 좌클릭 사격이 켜지지 않는다. ( KAN-903 )
+	// 사격 몽타주가 스킬 몽타주를 끊거나 어빌리티가 서로 꼬이는 것을 막는다.
+	// LMB를 누르고 있으면 시전이 끝난 다음 프레임부터 다시 발사된다.
+	ActivationBlockedTags.AddTag(GameplayTags.State_SkillCasting);
 }
 
 bool UMetropiaRangedAttack::CanActivateAbility(
@@ -116,6 +129,18 @@ void UMetropiaRangedAttack::ActivateAbility(const FGameplayAbilitySpecHandle Han
 		*GetNameSafe(ProjectileClass),
 		*MetropiaRangedAttackNotify::TagString(AttackMontageTag),
 		*MetropiaRangedAttackNotify::TagString(ProjectileSocketTag));
+
+	// 마지막 탄약 소모 시 전환되지 못한 경우에도 빈 총 사격 입력에서 기본 권총 전환을 재확인한다.
+	if (IsValid(AvatarActor) && AvatarActor->HasAuthority() && bHasEquippedRangedWeapon && !bHasAmmoForShot)
+	{
+		UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponent();
+		if (IsValid(InventoryComponent) && InventoryComponent->HandleEquippedWeaponOutOfAmmo())
+		{
+			UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][Activate] empty weapon: switched to base weapon"));
+			EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
+			return;
+		}
+	}
 
 	if (ShouldPlayDryFireSFXForState(bHasEquippedRangedWeapon, bHasAmmoForShot))
 	{
@@ -204,6 +229,12 @@ void UMetropiaRangedAttack::DecreaseAmmoCount()
 		return;
 	}
 
+	// 한 발 쏠 때마다 쏜 캐릭터를 잠깐 느리게 한다(사격 감속, KAN-794). 탄 소모는 모든 총이 발사마다 반드시 거치는 자리다.
+	if (AMetropiaCharacter* FiringCharacter = Cast<AMetropiaCharacter>(GetAvatarActorFromActorInfo()))
+	{
+		FiringCharacter->NotifyWeaponFired();
+	}
+
 	UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponent();
 	if (!IsValid(InventoryComponent))
 	{
@@ -247,6 +278,36 @@ UMetropiaRangedAttack* UMetropiaRangedAttack::FindOnActor(const AActor* Actor)
 	}
 
 	return BestMatch;
+}
+
+const UMetropiaRangedAttack* UMetropiaRangedAttack::FindActiveOnActor(const AActor* Actor)
+{
+	if (!IsValid(Actor))
+	{
+		return nullptr;
+	}
+
+	UAbilitySystemComponent* AbilitySystemComponent = UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(const_cast<AActor*>(Actor));
+	if (!IsValid(AbilitySystemComponent))
+	{
+		return nullptr;
+	}
+
+	// 무기별 사격 어빌리티가 전부 함께 부여돼 있으므로, 부여 여부가 아니라 지금 돌고 있는지로 고른다.
+	for (const FGameplayAbilitySpec& Spec : AbilitySystemComponent->GetActivatableAbilities())
+	{
+		if (!Spec.IsActive())
+		{
+			continue;
+		}
+
+		if (const UMetropiaRangedAttack* RangedAttack = Cast<UMetropiaRangedAttack>(Spec.GetPrimaryInstance()))
+		{
+			return RangedAttack;
+		}
+	}
+
+	return nullptr;
 }
 
 /**
@@ -307,9 +368,29 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	// DrawDebugSphere(World, SocketLocation, 5.0f, 12, FColor::Red, false, 3.0f);
 #endif
 
-	const FVector TargetLocation = ProjectileTargetLocation.IsNearlyZero()
+	FVector TargetLocation = ProjectileTargetLocation.IsNearlyZero()
 		? SocketLocation + AvatarActor->GetActorForwardVector() * 5000.f
 		: ProjectileTargetLocation;
+
+	// 발동 순간에 받아 둔 조준점은 이미 옛 값이다. 빠르게 돌리며 쏘면(특히 미니건 뒤따르는 발) 레이저는
+	// 지금 마우스를, 탄은 옛 마우스를 향해 서로 다른 방향으로 나갔다. 쏘는 이 순간의 조준점으로 다시 잡는다. ( KAN-787 )
+	if (const AMetropiaCharacter* AimingCharacter = Cast<AMetropiaCharacter>(AvatarActor))
+	{
+		FVector LiveTargetLocation;
+		if (AimingCharacter->GetMouseAimTargetLocation(LiveTargetLocation, AimHeightOffset))
+		{
+			TargetLocation = LiveTargetLocation;
+		}
+	}
+
+	// 커서가 캐릭터 가까이면 총구→조준점이 뒤로 뒤집히거나(탄이 뒤로 나가며 떨림) 바닥으로 꺾인다.
+	// 반경 안에서는 커서 방향으로 총구 높이에서 수평으로 쏜다. 레이저와 같은 규칙이다. ( KAN-825 )
+	// 치명타 판정 구의 중심은 커서 지점 그대로 둔다. 가까운 조준에서 목표가 50m 앞으로 바뀌어도 판정은 크로스헤어 기준이다.
+	const FVector CritZoneAimLocation = TargetLocation;
+	const AMetropiaCharacter* CloseAimCharacter = Cast<AMetropiaCharacter>(AvatarActor);
+	const float CloseAimRadius = CloseAimCharacter ? CloseAimCharacter->GetCloseAimRadius() : UMetropiaMathLibrary::DefaultCloseAimRadius;
+	TargetLocation = UMetropiaMathLibrary::ResolveMuzzleAimTarget(
+		TargetLocation, SocketLocation, AvatarActor->GetActorLocation(), AvatarActor->GetActorForwardVector(), CloseAimRadius);
 
 	FRotator Rotation = (TargetLocation - SocketLocation).Rotation();
 	if (bOverridePitch) Rotation.Pitch = PitchOverride;
@@ -327,6 +408,18 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	// 파생 클래스가 발사 직전 회전을 보정할 수 있는 훅. 기본은 무보정. (SpreadRangedAttack이 탄 분산을 적용)
 	Rotation = AdjustProjectileSpawnRotation(Rotation);
 
+#if ENABLE_DRAW_DEBUG
+	if (CVarMetropiaDebugShotAim.GetValueOnGameThread() != 0)
+	{
+		DrawDebugLine(World, SocketLocation, SocketLocation + Rotation.Vector() * 1500.f, FColor::Green, false, 0.5f, 0, 2.f);
+		DrawDebugLine(World, SocketLocation, TargetLocation, FColor::Blue, false, 0.5f, 0, 1.f);
+		if (!ProjectileTargetLocation.IsNearlyZero())
+		{
+			DrawDebugLine(World, SocketLocation, ProjectileTargetLocation, FColor::Yellow, false, 0.5f, 0, 1.f);
+		}
+	}
+#endif
+
 	UE_LOG(
 		LogGameplayTags,
 		Warning,
@@ -338,7 +431,7 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 		*GetNameSafe(Cast<APawn>(GetOwningActorFromActorInfo())));
 
 	FTransform SpawnTransform;
-	SpawnTransform.SetLocation(SocketLocation);
+	SpawnTransform.SetLocation(AdjustProjectileSpawnLocation(SocketLocation, Rotation));
 	SpawnTransform.SetRotation(Rotation.Quaternion());
 
 	// BeginPlay 전에 필요한 데이터를 세팅하기 위해 지연 생성
@@ -362,9 +455,14 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	// 중심은 조준점, 반지름/배율은 장착 무기 CritZone Fragment 값(없으면 DefaultCritZone).
 	const FInv_WeaponCritZoneFragment& CritZone = GetEffectiveCritZone();
 	const float CritZoneRadius = CritZone.GetCritZoneRadius();
-	projectile->CritZoneCenter = TargetLocation;
+	projectile->CritZoneCenter = CritZoneAimLocation;
 	projectile->CritZoneRadius = CritZoneRadius;
 	projectile->CriticalDamageMultiplier = CritZone.GetCriticalDamageMultiplier();
+
+	// 무기별 트레이서/피격 이펙트. 비어 있으면 투사체 BP 값 그대로다. BeginPlay 전에 넣어야 트레이서가 바뀐다.
+	projectile->TracerEffectOverride = TracerEffect;
+	projectile->HitEffectOverride = HitEffect;
+	projectile->HitEffectScale = HitEffectScale;
 
 #if ENABLE_DRAW_DEBUG
 	// 디버깅용: 사격 때마다 판정 구를 표시한다. 표시 여부/유지 시간은 어빌리티가 관리한다. (Shipping 빌드에서는 컴파일 제외)

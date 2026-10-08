@@ -1,3 +1,8 @@
+/*
+* [261006] 퀘스트 테스트 치트 추가 (발급 / 진행 +1 / 제거)
+*/
+// @date 2026-10-06
+
 /**
  * @brief   PlayerController에 붙여 디버그 치트(Plastic Cheats)를 관리하는 컴포넌트.
  * @details 치트가 참조할 데이터는 EditDefaultsOnly 프로퍼티로 에디터에서 지정한다.
@@ -43,4 +48,13 @@ private:
 	// 이동 생성만 public 이므로 TOptional::Emplace 로 BeginPlay 때 지연 구성한다.
 	TOptional<dbg::sig<void>> GiveItemSignal;
 	dbg::connection           GiveItemConn;
+
+	// --- 치트: 퀘스트 테스트 (대상 퀘스트 ID는 입력칸으로 지정, 기본값은 테스트 퀘스트) ---
+	dbg::var<FString> QuestIdVar;
+	TOptional<dbg::sig<void>> IssueQuestSignal;
+	TOptional<dbg::sig<void>> AddQuestProgressSignal;
+	TOptional<dbg::sig<void>> RemoveQuestSignal;
+	dbg::connection           IssueQuestConn;
+	dbg::connection           AddQuestProgressConn;
+	dbg::connection           RemoveQuestConn;
 };

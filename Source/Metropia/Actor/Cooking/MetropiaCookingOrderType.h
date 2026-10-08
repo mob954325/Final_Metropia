@@ -1,5 +1,15 @@
-﻿#pragma once
+﻿/*
+* [260928] 주문 목록에 표시할 레시피 재료 목록 추가
+* @date 2026-09-28
+* [261005] 주문 가능 여부 판정에 쓰는 필요 재고 목록 추가
+* @date 2026-10-05
+*/
 
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Templates/SubclassOf.h"
+#include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
 #include "MetropiaCookingOrderType.generated.h"
 
 class AMetropiaItemActor;
@@ -23,6 +33,34 @@ struct FMetropiaCookingOrderDef
 	
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Cooking|Order", meta=(ClampMin="0"))
 	float PickRate = 1.f; // 뽑일 확률 ( 가중치 )
+
+	// 주문 목록 UI에 아이콘으로 표시할 레시피 재료. 조합 판정은 도마가 따로 한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Cooking|Order")
+	TArray<TSubclassOf<AMetropiaItemActor>> Ingredients;
+
+	// 이 주문을 만들려면 필요한 재고(재료 타입 -> 개수). 비어 있으면 재고와 무관하게 언제든 주문 가능하다(충무김밥).
+	// 스포너가 손님에게 주문을 배정할 때 UMeropiaCookingIngredientStockSubsystem 재고와 비교한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Cooking|Order")
+	TMap<EMeropiaCookingIngredientType, int32> RequiredStock;
+};
+
+// 영업 한 회차의 김밥별 판매 실적이다.
+USTRUCT(BlueprintType)
+struct FMetropiaCookingItemSales
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result")
+	FName ItemId = NAME_None;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result")
+	FText DisplayName;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result")
+	int32 SoldCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result")
+	int32 EarnedMoney = 0;
 };
 
 UENUM(BlueprintType)

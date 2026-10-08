@@ -11,8 +11,7 @@
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
 
-// SpawnNextCustomer and its state are intentionally private; expose them only to
-// this automation test translation unit so the test can exercise the real flow.
+// 수용 인원 테스트에서 스폰 상태와 손님 목록에 접근한다.
 #define private public
 #include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
 #undef private

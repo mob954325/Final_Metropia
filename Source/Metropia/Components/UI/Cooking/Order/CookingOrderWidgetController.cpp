@@ -6,6 +6,9 @@
 * [260923] 1초마다 손님의 남은 인내심 비율을 주문 모델에 반영
 * [260923] 주문 목록 증분 동기화와 표시 중인 게이지 직접 갱신
 * @date 2026-09-23
+* [260928] 주문 정의의 레시피 재료로 주문 엔트리 재료 목록 모델 생성
+* [260928] 주문 제거 시 엔트리 퇴장 애니메이션이 끝난 뒤 ListView에서 제거
+* @date 2026-09-28
 */
 
 #include "CookingOrderWidgetController.h"
@@ -22,6 +25,7 @@
 #include "Metropia/UI/Cooking/MainOverlay/Order/Model/OrderEntryObject.h"
 #include "Metropia/UI/Cooking/MainOverlay/Order/MetropiaOrderEntryWidget.h"
 #include "Metropia/UI/Cooking/MainOverlay/CookingMainWidget.h"
+#include "Metropia/UI/Cooking/OrderListView/Model/IngredientEntryObject.h"
 #include "Metropia/UI/HUD/MetropiaHUD.h"
 
 UCookingOrderWidgetController::UCookingOrderWidgetController()
@@ -82,10 +86,38 @@ void UCookingOrderWidgetController::AddOrder(UOrderEntryObject* Order)
 
 void UCookingOrderWidgetController::RemoveOrder(UOrderEntryObject* Order)
 {
-	if (OrderItems.Remove(Order) > 0)
+	if (!OrderItems.Contains(Order))
 	{
-		RefreshOrders();
+		return;
 	}
+
+	// 표시 중인 엔트리가 있으면 퇴장 애니메이션이 끝난 뒤 목록에서 뺀다.
+	const UCommonListView* OrdersListView = GetOrdersListView();
+	UMetropiaOrderEntryWidget* EntryWidget = IsValid(OrdersListView)
+		? OrdersListView->GetEntryWidgetFromItem<UMetropiaOrderEntryWidget>(Order)
+		: nullptr;
+	const float ExitDuration = IsValid(EntryWidget) ? EntryWidget->PlayExitAnimation() : 0.0f;
+
+	UWorld* World = GetWorld();
+	if (ExitDuration <= 0.0f || !IsValid(World))
+	{
+		OrderItems.Remove(Order);
+		RefreshOrders();
+		return;
+	}
+
+	FTimerHandle ExitTimerHandle;
+	World->GetTimerManager().SetTimer(
+		ExitTimerHandle,
+		FTimerDelegate::CreateWeakLambda(this, [this, WeakOrder = TWeakObjectPtr<UOrderEntryObject>(Order)]()
+		{
+			if (OrderItems.Remove(WeakOrder.Get()) > 0)
+			{
+				RefreshOrders();
+			}
+		}),
+		ExitDuration,
+		false);
 }
 
 void UCookingOrderWidgetController::ClearOrders()
@@ -130,16 +162,15 @@ void UCookingOrderWidgetController::HandleCustomerReachedTable(
 	}
 
 	OrderEntry->StressValue = 1.0f;
+	OrderEntry->Image_Food = GetItemIcon(Order.ItemActor);
 	OrderEntry->Model_Ingredients.Reset();
 
-	AMetropiaItemActor* ItemDefaultObject = Order.ItemActor.GetDefaultObject();
-	if (IsValid(ItemDefaultObject) && IsValid(ItemDefaultObject->GetItemComponent()))
+	// AddOrder 전에 채워야 엔트리 위젯의 NativeOnListItemObjectSet에서 재료 목록이 보인다.
+	for (const TSubclassOf<AMetropiaItemActor>& IngredientClass : Order.Ingredients)
 	{
-		const FInv_ItemManifest Manifest = ItemDefaultObject->GetItemComponent()->GetItemManifest();
-		if (const FInv_ImageFragment* ImageFragment = UMetropiaBlueprintFunctionLibrary::FindIconFragmentOrNull(Manifest))
-		{
-			OrderEntry->Image_Food = ImageFragment->GetIcon();
-		}
+		UIngredientEntryObject* IngredientEntry = NewObject<UIngredientEntryObject>(OrderEntry);
+		IngredientEntry->Image_Ingredient = GetItemIcon(IngredientClass);
+		OrderEntry->Model_Ingredients.Add(IngredientEntry);
 	}
 
 	CustomerOrders.Add(CustomerKey, TWeakObjectPtr<UOrderEntryObject>(OrderEntry));
@@ -250,4 +281,17 @@ UCommonListView* UCookingOrderWidgetController::GetOrdersListView() const
 	const AMetropiaHUD* HUD = IsValid(OwningPlayer) ? Cast<AMetropiaHUD>(OwningPlayer->GetHUD()) : nullptr;
 	const UCookingMainWidget* MainWidget = IsValid(HUD) ? Cast<UCookingMainWidget>(HUD->WidgetOverlay) : nullptr;
 	return IsValid(MainWidget) ? MainWidget->GetOrdersListView() : nullptr;
+}
+
+UTexture2D* UCookingOrderWidgetController::GetItemIcon(TSubclassOf<AMetropiaItemActor> ItemClass)
+{
+	AMetropiaItemActor* ItemDefaultObject = ItemClass.GetDefaultObject();
+	if (!IsValid(ItemDefaultObject) || !IsValid(ItemDefaultObject->GetItemComponent()))
+	{
+		return nullptr;
+	}
+
+	const FInv_ItemManifest Manifest = ItemDefaultObject->GetItemComponent()->GetItemManifest();
+	const FInv_ImageFragment* ImageFragment = UMetropiaBlueprintFunctionLibrary::FindIconFragmentOrNull(Manifest);
+	return ImageFragment ? ImageFragment->GetIcon() : nullptr;
 }

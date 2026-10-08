@@ -1,4 +1,8 @@
 /*
+* [260929] 사망 연출 컴포넌트 타입을 CombatDeathEffectController로 변경
+* @date 2026-09-29
+* [260929] 사망 연출 CombatSystemController 기본 컴포넌트 참조 추가
+* @date 2026-09-29
 * [260921] 시스템·전투 위젯 컨트롤러 컴포넌트를 플레이어 컨트롤러에 등록
 * [260922] 옵션 위젯 컨트롤러 컴포넌트 등록
 * @date 2026-09-21
@@ -22,6 +26,7 @@
 #include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "MetropiaPlayerController.generated.h"
 
+class UMetropiaInteractionWidgetController;
 class UMetropiaInputConfig;
 class UInv_InventoryItem;
 struct FGameplayTag;
@@ -33,6 +38,7 @@ class UMetropiaBattleBoardInputComponent;
 class UMetropiaCheatControllerComponent;
 class UMetropiaReloadWidgetController;
 class UMetropiaCombatSystemWidgetController;
+class UCombatDeathEffectController;
 
 UENUM(BlueprintType)
 enum class EMetropiaPlayerControllerState : uint8
@@ -174,6 +180,13 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, Category="UI|Combat")
 	TObjectPtr<UMetropiaCombatSystemWidgetController> CombatSystemWidgetControllerComponent;
+
+	UPROPERTY(EditDefaultsOnly, Category="UI|Combat")
+	TObjectPtr<UMetropiaInteractionWidgetController> InteractionWidgetControllerComponent;
+
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Death", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UCombatDeathEffectController> CombatDeathEffectController;
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Inventory", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UMetropiaInventoryControllerComponent> InventoryControllerComponent;

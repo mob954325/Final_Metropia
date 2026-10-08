@@ -1,4 +1,10 @@
 /*
+* [260929] 사망 연출 컴포넌트 생성 타입을 CombatDeathEffectController로 변경
+* [260929] 새 Pawn 소유 시 이전 사망 연출의 시간 배율과 카메라 복구
+* [260929] 사망 연출 CombatDeathEffectController를 기본 컴포넌트로 등록
+* [260928] 인벤토리 컨트롤러 기본 서브오브젝트 이름 원복
+* [260928] 인벤토리 컨트롤러 기본 서브오브젝트 이름 변경
+* [260928] 블루프린트에서 비어 있는 인벤토리 컨트롤러 참조 복구
 * [260629] Nakama 자동 로그인 호출을 SaveGame 기반 게스트 로그인으로 변경
 * [260804] 인벤토리 컴포넌트 초기화위치 변경
 * [260921] 시스템·전투 위젯 컨트롤러 컴포넌트를 플레이어 컨트롤러에 등록
@@ -7,6 +13,7 @@
 // @date 2026-06-29
 // @date 2026-09-21
 // @date 2026-09-22
+// @date 2026-09-28
 
 /**
  * @class : 블루프린트로 만들어 관리하기 위한 플레이어 컨트롤러 클래스입니다
@@ -37,7 +44,9 @@
 #include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/Components/Cheat/MetropiaCheatControllerComponent.h"
+#include "Metropia/Components/Combat/CombatDeathEffectController.h"
 #include "NakamaSubsystem.h"
+#include "Metropia/Components/UI/Common/Interaction/MetropiaInteractionWidgetController.h"
 #include "UObject/ConstructorHelpers.h"
 
 AMetropiaPlayerController::AMetropiaPlayerController()
@@ -45,7 +54,7 @@ AMetropiaPlayerController::AMetropiaPlayerController()
 	// AbilityInput 추가 (20260514 : 이창진)
 	AbilityInputComponent = CreateDefaultSubobject<UMetropiaAbilityInputComponent>("AbilityInputComponent");
 	// InventoryComponent 추가 (20260514 : 이창진)
-	InventoryControllerComponent = CreateDefaultSubobject<UMetropiaInventoryControllerComponent>("InventoryControllerComponent");
+	InventoryControllerComponent = CreateDefaultSubobject<UMetropiaInventoryControllerComponent>("MetropiaInventoryControllerComponent");
 	PlayerInventoryComponent = CreateDefaultSubobject<UInv_InventoryComponent>("PlayerInventoryComponent");
 	// BattleBoardInput 추가 ( 260513 : 이성호 )
 	BattleBoardInputComponent = CreateDefaultSubobject<UMetropiaBattleBoardInputComponent>("BattleBoardInputComponent");
@@ -55,15 +64,24 @@ AMetropiaPlayerController::AMetropiaPlayerController()
 	OptionWidgetControllerComponent = CreateDefaultSubobject<UMetropiaOptionWidgetController>("OptionWidgetControllerComponent");
 	// 전투 UI 컨트롤러 추가 ( 260922 : 강성근 )
 	CombatSystemWidgetControllerComponent = CreateDefaultSubobject<UMetropiaCombatSystemWidgetController>("CombatSystemWidgetControllerComponent");
+	// 전투 사망연출 컨트롤러 추가 ( 260929 : 강성근 )
+	CombatDeathEffectController = CreateDefaultSubobject<UCombatDeathEffectController>("CombatDeathEffectController");
 	// 디버그 치트 컴포넌트 추가 
 	CheatControllerComponent = CreateDefaultSubobject<UMetropiaCheatControllerComponent>("CheatControllerComponent");
 	// 장전위젯 컨트롤러 추가
 	ReloadWidgetControllerComponent = CreateDefaultSubobject<UMetropiaReloadWidgetController>("ReloadWidgetControllerComponent");
+	// 상호작용 위젯 컨트롤러 추가
+	InteractionWidgetControllerComponent = CreateDefaultSubobject<UMetropiaInteractionWidgetController>("InteractionWidgetControllerComponent");
 }
 
 void AMetropiaPlayerController::PostInitializeComponents()
 {
 	Super::PostInitializeComponents();
+
+	if (!IsValid(InventoryControllerComponent))
+	{
+		InventoryControllerComponent = FindComponentByClass<UMetropiaInventoryControllerComponent>();
+	}
 	
 	// InventoryComponent 초기화
 	// @details : 원래는 생성자에서 FObjectFinder로 하드코딩된 경로를 찾았다. 레퍼런스로 바꾸면서 초기화 순서를 변경하였다.
@@ -103,6 +121,11 @@ void AMetropiaPlayerController::BeginPlay()
 void AMetropiaPlayerController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
+
+	if (CombatDeathEffectController)
+	{
+		CombatDeathEffectController->ResetDeathSlowdown();
+	}
 
 	BindInventoryEquipmentEvents();
 	RefreshEquippedWeaponVisual();

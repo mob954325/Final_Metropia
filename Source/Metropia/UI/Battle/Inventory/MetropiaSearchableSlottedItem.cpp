@@ -130,6 +130,15 @@ void UMetropiaSearchableSlottedItem::ApplySearchVisual()
 	
 	if (UTextBlock* StackCount = GetStackCount())
 	{
-		StackCount->SetVisibility(bSearched ? ESlateVisibility::Visible : ESlateVisibility::Hidden);
+		// 스택이 안 되는 아이템(무기 등)은 UpdateStackCount(0)이 숨겨 둔 상태를 유지해야 한다.
+		// 여기서 Visible로 되돌리면 BP 기본 텍스트 "0"이 그대로 보인다.
+		if (!IsStackable())
+		{
+			StackCount->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		else
+		{
+			StackCount->SetVisibility(bSearched ? ESlateVisibility::Visible : ESlateVisibility::Hidden);
+		}
 	}
 }

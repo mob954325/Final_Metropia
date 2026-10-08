@@ -5,6 +5,10 @@
 * [260923] 약한 손님 참조로 주문 항목을 추적하고 퇴장 시 제거
 * [260923] 1초마다 손님의 남은 인내심 비율을 주문 모델에 반영
 * @date 2026-09-23
+* [260928] 아이템 클래스의 인벤토리 아이콘 조회 함수 추가
+* @date 2026-09-28
+* [261001] 손님 머리 위 주문 위젯(UCustomerOrderWidget)에서도 쓰도록 아이콘 조회 함수를 public으로 변경
+* @date 2026-10-01
 */
 
 #pragma once
@@ -17,6 +21,8 @@
 
 class UCommonListView;
 class UOrderEntryObject;
+class UTexture2D;
+class AMetropiaItemActor;
 class AMetropiaCookingCustomerCharacter;
 
 /** 주문 모델 목록을 보관하고 CookingMainWidget의 CommonListView_Orders에 반영한다. */
@@ -36,6 +42,8 @@ public:
 
 	// 보관 중인 모델 내용이 바뀌었을 때 표시 중인 엔트리에도 다시 적용한다.
 	void RefreshOrders();
+
+	static UTexture2D* GetItemIcon(TSubclassOf<AMetropiaItemActor> ItemClass);
 
 protected:
 	virtual void BeginPlay() override;

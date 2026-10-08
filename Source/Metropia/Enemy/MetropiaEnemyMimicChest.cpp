@@ -1,4 +1,4 @@
-/*
+﻿/*
  * [250805] 깨어나기 전 상태일때 상호작용 위젯을 띄움.
  */
 
@@ -26,6 +26,7 @@
 AMetropiaEnemyMimicChest::AMetropiaEnemyMimicChest()
 {
 	bCanBleed = false;
+	bBlockChase = true; // 깨어나기(Wake) 전에는 Idle로 대기하며 추격하지 않는다.
 	HealthBarWidgetComponent = CreateDefaultSubobject<UWidgetComponent>(TEXT("HealthBarWidgetComponent"));
 	HealthBarWidgetComponent->SetupAttachment(GetCapsuleComponent());
 	InteractionIconComponent = CreateDefaultSubobject<UMetropiaInteractionIconComponent>(TEXT("InteractionIconComponent"));
@@ -144,6 +145,7 @@ void AMetropiaEnemyMimicChest::Wake()
 	}
 
 	Blackboard->SetValueAsBool(TEXT("IsAwake"), true);
+	SetChaseBlocked(false); // 깨어났으므로 Chase 차단을 풀고 바로 추격한다.
 	AIController->ReevaluateSight(); // 시야 재평가
 
 	bHasWoken = true;

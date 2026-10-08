@@ -1,4 +1,10 @@
 /*
+* [261006] 초기화 시 이미 표시 범위 안에 있던 로컬 플레이어를 인식하도록 오버랩 동기화 추가
+* [261006] DT에서 지정하는 아이콘 위젯 로컬 오프셋 설정 추가
+* [261006] 로컬 오프셋을 기준점 오프셋(SetAnchorOffset)으로 변경하고 기준점 월드 위치 조회(GetAnchorWorldLocation) 추가
+* @date 2026-10-06
+* [261002] InteractSphere 대신 실제 상호작용 대상 선택으로 아이콘 활성화
+* @date 2026-10-02
 * [260730] UMetropiaEnemyInteractionIconComponent에서 적 의존부(사망 판정)를 제외한
 *          아이콘 생성/표시 로직만 분리해 범용 베이스 클래스로 신규 작성.
 * @date 2026-07-30
@@ -19,15 +25,15 @@ class UWidgetComponent;
  * @authors 강성근
  * @details
  *		- 어떤 액터에도 붙을 수 있다. 언제 상호작용 가능해지는지는 이 컴포넌트가 알지 않는다.
- *		- 스피어 2개와 Screen Space 위젯컴포넌트를 OnRegister에서 직접 생성한다.
+ *		- ViewSphere와 Screen Space 위젯컴포넌트를 OnRegister에서 직접 생성한다.
  *		    ViewSphere     : 아이콘을 보여줄 범위. ViewRadius로 크기를 정한다 (순수 연출값)
- *		    InteractSphere : 실제 F키가 먹는 범위. 크기를 이 컴포넌트가 갖지 않는다 (아래 참고)
+ *		    [260730 이전 구조] InteractSphere : 실제 F키가 먹는 범위를 오버랩으로 판정했다.
  *		- Tick도 타이머도 쓰지 않는다. 상태 3개의 조합으로만 결정한다.
  *		    bLocalPlayerInView          : ViewSphere 오버랩이 갱신
  *		    bInteractionAvailable       : 소유 액터가 갱신 (SetInteractionAvailable)
- *		    bLocalPlayerInInteractRadius: InteractSphere 오버랩이 갱신
+ *		    bInteractionFocused         : 실제 대상 선택 경로가 갱신 (SetInteractionFocused)
  *		  표시 = bLocalPlayerInView && bInteractionAvailable
- *		  활성 = 표시 && bLocalPlayerInInteractRadius
+ *		  활성 = 표시 && bInteractionFocused
  */
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class METROPIA_API UMetropiaInteractionIconComponent : public UActorComponent
@@ -47,15 +53,31 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Interaction")
 	void SetInteractionAvailable(bool bInAvailable);
 
+	bool IsInteractionAvailable() const { return bInteractionAvailable; }
+
+	// 실제 상호작용 대상으로 선택되거나 해제될 때 호출한다.
+	UFUNCTION(BlueprintCallable, Category="Interaction")
+	void SetInteractionFocused(bool bInFocused);
+
 	// 루팅여부 설정. 아이콘이 체크표시로 변함
 	UFUNCTION(BlueprintCallable, Category="Interaction")
 	void SetLooted(bool bInLooted);
+
+	// 상호작용 기준점의 오프셋(cm). 부모(캐릭터는 메시, 그 외는 루트) 기준 로컬 좌표다.
+	// 아이콘 위젯 위치와 호출 알림 위젯의 투영 원점이 이 기준점을 따른다. ViewSphere 중심은 옮기지 않는다.
+	// 위젯이 만들어지기 전에 호출해도 값을 보관했다가 생성 시 적용한다.
+	UFUNCTION(BlueprintCallable, Category="Interaction")
+	void SetAnchorOffset(const FVector& InOffset);
+
+	// 기준점의 월드 위치. 부모 변환에 오프셋을 적용한 값이며 위젯 생성 여부와 무관하다.
+	UFUNCTION(BlueprintPure, Category="Interaction")
+	FVector GetAnchorWorldLocation() const;
 
 	// 표시 조건 판정
 	static bool ShouldShowIcon(bool bInLocalPlayerInView, bool bInInteractionAvailable);
 
 	// 활성 조건 판정
-	static bool ShouldActivateIcon(bool bInShouldShow, bool bInLocalPlayerInInteractRadius);
+	static bool ShouldActivateIcon(bool bInShouldShow, bool bInInteractionFocused);
 
 protected:
 	virtual void BeginPlay() override;
@@ -78,21 +100,21 @@ protected:
 		int32 OtherBodyIndex);
 	
 private:
-	void CreateSpheres();
+	void CreateViewSphere();
 	void CreateIconWidget();
 
-	// 스피어 하나를 만들어 부착까지 끝낸다. 두 스피어의 설정이 콜리전 프리셋까지 동일해서 공용화한다.
+	// 표시 거리용 스피어를 만들어 부착까지 끝낸다.
 	USphereComponent* CreateSphere(FName ComponentName, float InitialRadius);
 
 	// 소유 액터에서 아이콘과 스피어를 붙일 컴포넌트를 고른다. 캐릭터면 메시, 아니면 루트.
 	USceneComponent* ResolveAttachTarget() const;
 
-	// 두 콜백이 공유하는 실제 처리부. 어느 스피어에서 온 이벤트인지로 갱신할 상태를 고른다.
+	// 두 콜백이 공유하는 표시 거리 오버랩 처리부.
 	void HandleSphereOverlap(const UPrimitiveComponent* Sphere, const AActor* OtherActor, bool bEntered);
-	
-	// InteractSphere 크기를 그 플레이어의 실제 F키 도달 범위로 맞춘다.
-	void ResizeInteractSphereFor(const AActor* PlayerActor);
-	
+
+	// 현재 ViewSphere 오버랩으로 bLocalPlayerInView를 맞춘다. 이벤트 없이 기록된 초기 오버랩을 반영하기 위함이다.
+	void SyncLocalPlayerInView();
+
 	// 아이콘 위젯을 얻는다. 없으면 다시 만들기를 시도한다.
 	UMetropiaInteractionIcon* ResolveIconWidget();
 
@@ -113,10 +135,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USphereComponent> ViewSphere;
 
-	// 크기는 ResizeInteractSphereFor가 정한다. 플레이어를 만나기 전까지는 0이라 아무것도 겹치지 않는다.
-	UPROPERTY(Transient)
-	TObjectPtr<USphereComponent> InteractSphere;
-
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetComponent> IconWidgetComponent;
 
@@ -125,7 +143,9 @@ private:
 	TObjectPtr<UMetropiaInteractionIcon> IconWidget;
 
 	bool bLocalPlayerInView = false;
-	bool bLocalPlayerInInteractRadius = false;
+	bool bInteractionFocused = false;
 	bool bInteractionAvailable = false;
 	bool bLooted = false;
+
+	FVector AnchorOffset = FVector::ZeroVector;
 };

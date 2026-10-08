@@ -28,6 +28,13 @@ UMetropiaEnemySkillAttack::UMetropiaEnemySkillAttack()
 
 	// 3번 키. GA_BulletRain이 InputTag_2를 쓰는 것과 같은 방식이다. (KAN-729/KAN-743)
 	StartupInputTag = FMetropiaGameplayTags::Get().InputTag_3;
+
+	// 시전 중에는 캐릭터가 마우스를 따라 돌지 않는다(UMetropiaCombatMouseChasing).
+	// 폭발 이펙트가 메시에 붙어 있고 판정도 시전자 전방 기준이라, 도중에 돌면 연출과 판정이 같이 돌아간다.
+	ActivationOwnedTags.AddTag(FMetropiaGameplayTags::Get().State_SkillCasting);
+
+	// 스킬 데미지는 장착한 총의 AttackPower가 아니라 이 GA의 Damage 값으로만 정한다.
+	bUseEquippedWeaponAttackPower = false;
 }
 
 void UMetropiaEnemySkillAttack::ActivateAbility(
@@ -139,6 +146,11 @@ FGameplayTag UMetropiaEnemySkillAttack::GetMontageTag()
 
 void UMetropiaEnemySkillAttack::PerformHitCheck()
 {
+	PerformHitCheckAt(ForwardOffset, SkillRadius);
+}
+
+void UMetropiaEnemySkillAttack::PerformHitCheckAt(float InForwardOffset, float InRadius)
+{
 	AActor* Avatar = GetAvatarActorFromActorInfo();
 	UWorld* World = GetWorld();
 	if (!Avatar || !World || !Avatar->HasAuthority() || !Avatar->Implements<UMetropiaCombatInterface>())
@@ -146,11 +158,11 @@ void UMetropiaEnemySkillAttack::PerformHitCheck()
 		return;
 	}
 
-	const FVector HitOrigin = Avatar->GetActorLocation() + Avatar->GetActorForwardVector() * ForwardOffset;
+	const FVector HitOrigin = Avatar->GetActorLocation() + Avatar->GetActorForwardVector() * InForwardOffset;
 
 	if (CVarMetropiaEnemySkillDebug.GetValueOnGameThread() != 0)
 	{
-		DrawDebugSphere(World, HitOrigin, SkillRadius, 24, FColor::Orange, false, 1.5f, 0, 2.f);
+		DrawDebugSphere(World, HitOrigin, InRadius, 24, FColor::Orange, false, 1.5f, 0, 2.f);
 	}
 
 	TArray<FOverlapResult> Overlaps;
@@ -160,7 +172,7 @@ void UMetropiaEnemySkillAttack::PerformHitCheck()
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(MetropiaEnemySkillHitCheck), false);
 	QueryParams.AddIgnoredActor(Avatar);
 
-	const FCollisionShape HitShape = FCollisionShape::MakeSphere(SkillRadius);
+	const FCollisionShape HitShape = FCollisionShape::MakeSphere(InRadius);
 	if (!World->OverlapMultiByObjectType(Overlaps, HitOrigin, FQuat::Identity, ObjectQueryParams, HitShape, QueryParams))
 	{
 		return;
@@ -236,6 +248,17 @@ void UMetropiaEnemySkillAttack::OnMontageNotifyBeginReceived(
 	if (NotifyName == HitCheckNotifyName)
 	{
 		PerformHitCheck();
+		return;
+	}
+
+	// 앞쪽 폭발처럼 위치/크기가 다른 타격은 Notify 이름으로 찾아 각자의 구로 판정한다.
+	for (const FMetropiaSkillHitCheck& HitCheck : AdditionalHitChecks)
+	{
+		if (HitCheck.NotifyName == NotifyName)
+		{
+			PerformHitCheckAt(HitCheck.ForwardOffset, HitCheck.Radius);
+			return;
+		}
 	}
 }
 

@@ -1,3 +1,10 @@
+/*
+* [261006] 요리 월드 상호작용 성공 시 SFX_Cook_Throw 재생
+* @date 2026-10-06
+* [261002] 아이콘과 같은 대상 선택을 사용하며 선택된 대상에만 F 입력 실행
+* @date 2026-10-02
+*/
+
 /**
  * @brief : Ability에서 상호작용 기능을 하는 UMetropiaInteractionAbility 클래스입니다
  * @details :
@@ -9,13 +16,12 @@
 #include "MetropiaInteractionAbility.h"
 
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
-#include "CollisionQueryParams.h"
-#include "Engine/World.h"
-#include "Metropia/CollisionChannels.h"
+#include "Metropia/Audio/MetropiaCookingSoundIds.h"
+#include "Metropia/Character/MeropiaCookingLevelCharacter.h"
+#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/Interface/MetropiaInteractableInterface.h"
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
-#include "Engine/OverlapResult.h"
 #include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
 #include "Metropia/Components/Character/MetropiaRoutingRangeComponent.h"
 
@@ -61,12 +67,19 @@ void UMetropiaInteractionAbility::ActivateAbility(const FGameplayAbilitySpecHand
 	}
 
 	AActor* AvatarActor = GetAvatarActorFromActorInfo();
-
+	
 	// 상호작용 가능한 월드 오브젝트(미믹상자 등)에게 F키 입력을 알린다. (260714 : 이성호 )
 	if (!TryNotifyNearbyWorldInteractable(AvatarActor))
 	{
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
 		return; 
+	}
+
+	if (Cast<AMeropiaCookingLevelCharacter>(AvatarActor))
+	{
+		// 요리 상호작용은 월드 처리 후 즉시 종료하여 상태 태그가 남지 않게 한다.
+		EndAbility(Handle, ActorInfo, ActivationInfo, true, false);
+		return;
 	}
 
 	// 상호작용 인터페이스를 구현한 Actor인지 확인한다.
@@ -75,6 +88,9 @@ void UMetropiaInteractionAbility::ActivateAbility(const FGameplayAbilitySpecHand
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
 		return;
 	}
+	
+	// 사운드 재생하기 (261006:강성근)
+	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_Throw, FVector::ZeroVector);
 	
 	CancelAimingAbility(AvatarActor);	
 	
@@ -87,7 +103,7 @@ void UMetropiaInteractionAbility::ActivateAbility(const FGameplayAbilitySpecHand
 }
 
 /**
- * @brief 주변에서 IMetropiaWorldInteractableInterface를 구현한 가장 가까운 액터를 찾아 알립니다.
+ * @brief 아이콘과 같은 선택 함수로 가장 가까운 월드 상호작용 대상 하나에 알립니다.
  * @details 미믹상자처럼 F키로 깨어나야 하는 월드 오브젝트를 위해 존재합니다.
  *			플레이어 자신의 상호작용 몽타주 흐름과는 독립적으로 항상 시도합니다.
  *			[260715] UMetropiaRoutingRangeComponent의 RoutingRange 값을 참조해서 찾도록 수정
@@ -99,70 +115,18 @@ bool UMetropiaInteractionAbility::TryNotifyNearbyWorldInteractable(AActor* Avata
 		return false;
 	}
 
-	UWorld* World = AvatarActor->GetWorld();
-	if (!IsValid(World))
+	const UMetropiaRoutingRangeComponent* RoutingRangeComponent =
+		AvatarActor->FindComponentByClass<UMetropiaRoutingRangeComponent>();
+	if (!IsValid(RoutingRangeComponent))
 	{
+		UE_LOG(LogTemp, Error,
+			TEXT("UMetropiaInteractionAbility::TryNotifyNearbyWorldInteractable : No UMetropiaRoutingRangeComponent found"));
 		return false;
 	}
-	
-	// 
-	UMetropiaRoutingRangeComponent* routingRangeComp = AvatarActor->GetComponentByClass<UMetropiaRoutingRangeComponent>();
-	if (!routingRangeComp)
-	{
-		UE_LOG(LogTemp, Error, TEXT("UMetropiaInteractionAbility::TryNotifyNearbyWorldInteractable : No UMetropiaRoutingRangeComponent found"));
-		return false;
-	}
-	
-	float worldInteractRadius = routingRangeComp->GetRoutingRange();	
-	TArray<FOverlapResult> Overlaps;
-	const FCollisionShape SphereShape = FCollisionShape::MakeSphere(worldInteractRadius);
 
-	World->OverlapMultiByChannel(
-		Overlaps,
-		AvatarActor->GetActorLocation(),
-		FQuat::Identity,
-		ECC_ItemTrace,
-		SphereShape
-	);
-	
-	// 주변에 상호작용할 물체가 없으면 false
-	if (Overlaps.IsEmpty()) 
-	{
-		return false;
-	}
-	
-	const FVector AvatarLocation = AvatarActor->GetActorLocation();
-	TArray<TPair<float, AActor*>> Candidates;
-	for (const FOverlapResult& Overlap : Overlaps)
-	{
-		AActor* Candidate = Overlap.GetActor();
-		if (!IsValid(Candidate) || Candidate == AvatarActor || !Candidate->Implements<UMetropiaWorldInteractableInterface>())
-		{
-			continue;
-		}
-
-		const bool bAlreadyAdded = Candidates.ContainsByPredicate(
-			[Candidate](const TPair<float, AActor*>& Entry) { return Entry.Value == Candidate; });
-		if (bAlreadyAdded)
-		{
-			continue;
-		}
-
-		const float DistSq = FVector::DistSquared(AvatarLocation, Candidate->GetActorLocation());
-		Candidates.Emplace(DistSq, Candidate);
-	}
-	
-	// 가까운 순서로 정렬
-	Candidates.Sort([](const TPair<float, AActor*>& A, const TPair<float, AActor*>& B) { return A.Key < B.Key; });
-	for (const TPair<float, AActor*>& Entry : Candidates)
-	{
-		if (IMetropiaWorldInteractableInterface::Execute_TryWorldInteract(Entry.Value, AvatarActor))
-		{
-			break;
-		}
-	}
-	
-	return true;
+	// 강조된 대상과 실행 대상을 일치시킨다. 거절하면 다른 물체로 입력을 넘기지 않는다.
+	AActor* Target = RoutingRangeComponent->FindWorldInteractionTarget();
+	return IsValid(Target) && IMetropiaWorldInteractableInterface::Execute_TryWorldInteract(Target, AvatarActor);
 }
 
 /**
@@ -223,7 +187,6 @@ void UMetropiaInteractionAbility::EndAbility(const FGameplayAbilitySpecHandle Ha
 	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo,
 	bool bReplicateEndAbility, bool bWasCancelled)
 {
-
 	ActiveMontageTask = nullptr;
 	CurrentMontagePhase = EInteractionMontagePhase::None;
 	bWantsToPlayEndMontage = false;

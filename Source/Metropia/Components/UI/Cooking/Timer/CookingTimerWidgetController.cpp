@@ -2,6 +2,8 @@
  * [260922] 손님 스폰 시작 델리게이트를 구독해 남은 시간을 UI에 표시
  * [260922] 남은 시간 비율을 게이지바에 반영
 * @date 2026-09-22
+ * [260928] 손님 스폰 시작(미니게임 시작) 시 요리 메인 위젯 등장 애니메이션 재생
+* @date 2026-09-28
 */
 
 
@@ -67,6 +69,12 @@ void UCookingTimerWidgetController::HandleCustomerSpawnStart(float SpawnDuration
 		SpawnDurationSeconds = FMath::Max(0.0f, SpawnDuration);
 		SpawnEndTimeSeconds = World->GetTimeSeconds() + SpawnDurationSeconds;
 		UpdateRemainTimeText();
+
+		// 미니게임 시작: 숨겨둔 주문 목록·남은 시간 바 등장
+		if (UCookingMainWidget* MainWidget = GetCookingMainWidget())
+		{
+			MainWidget->PlayIntroAnimation();
+		}
 
 		if (SpawnDurationSeconds > 0.0f)
 		{

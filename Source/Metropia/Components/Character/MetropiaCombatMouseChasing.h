@@ -38,6 +38,7 @@ private:
 	bool GetMouseTargetLocation(FVector& OutTargetLocation) const;
 	void FaceTargetLocal(const FVector& TargetLocation, float DeltaTime, bool bAllowAimSlowdown) const;
 	bool IsOwnerRolling() const;
+	bool IsOwnerCastingSkill() const;
 	bool IsOwnerAiming() const;
 
 	UFUNCTION(Server, Unreliable)
@@ -59,8 +60,10 @@ private:
 	UPROPERTY(EditAnywhere, Category="Mouse Chasing")
 	bool bOverrideMovementRotation = true;
 
+	// 조준 중 몸통이 마우스를 따라 도는 속도(도/초). 0 이하면 즉시 돈다(FMath::RInterpConstantTo 규칙). ( KAN-793 )
+	// 180 → 720으로 올려도 마우스를 위아래로 흔들 때 늦게 따라왔다. 덕코프처럼 바로 겨누도록 기본을 즉시(0)로 둔다.
 	UPROPERTY(EditAnywhere, Category="Mouse Chasing", meta=(ClampMin="0.0", UIMin="0.0"))
-	float AimingRotationInterpSpeed = 180.f;
+	float AimingRotationInterpSpeed = 0.f;
 
 	UPROPERTY(EditAnywhere, Category="Mouse Chasing", meta=(ClampMin="0.0", ClampMax="180.0", UIMin="0.0", UIMax="180.0"))
 	float AimingSnapThresholdDegrees = 90.f;

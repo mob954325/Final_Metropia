@@ -4,14 +4,44 @@
 #include "MetropiaEnemyCharacterBase.h"
 #include "MetropiaEnemyCeilingSpider.generated.h"
 
+class AMetropiaCharacter;
+class AMetropiaSpiderWebTriggerActor;
+class UPrimitiveComponent;
+
 /**
- * @brief 천장거미(CEILING_STALKER) 몬스터가 사용하는 캐릭터 클래스
- * @details 천장 등반/낙하 공격 흐름은 UMetropiaBTTask_ClimbToCeiling, UMetropiaBTService_ShadowTelegraph,
- *			UMetropiaBTTask_DropAttack이 담당하므로 이 클래스는 빈 서브클래스로 둔다.
+ * @brief 적 거미가 사용하는 스크립트
+ * @author 이성호
+ * @author AMetropiaSpiderWebTriggerActor에 의해 BT가 활성화되며 Attack과 Chasing, Hit 상태만 존재한다.
  */
 UCLASS()
 class METROPIA_API AMetropiaEnemyCeilingSpider : public AMetropiaEnemyCharacterBase
 {
 	GENERATED_BODY()
 
+public:
+	AMetropiaEnemyCeilingSpider();
+
+	UFUNCTION(BlueprintCallable, Category="Spider")
+	void ActivateSpider(AMetropiaCharacter* Player);
+
+protected:
+	virtual void OnHit_Implementation(AActor* SourceActor, AActor* TargetActor) override;
+	virtual void Die_Implementation(AActor* SourceActor) override;
+
+private:
+	UFUNCTION()
+	void OnSpiderWebTriggered(AMetropiaCharacter* Player);
+	void CompleteSpiderActivation();
+
+	AMetropiaCharacter* ResolvePlayerAttacker(AActor* SourceActor) const;
+
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Spider|Trigger", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<AMetropiaSpiderWebTriggerActor> SpiderWebTrigger;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spider|Activation", meta=(ClampMin="0.0", AllowPrivateAccess="true"))
+	float ActivationDelay = 1.f;
+
+	TWeakObjectPtr<AMetropiaCharacter> PendingActivationPlayer;
+	bool bIsActivationPending = false;
+	bool bIsActivated = false;
 };

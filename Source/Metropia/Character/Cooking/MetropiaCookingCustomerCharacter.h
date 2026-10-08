@@ -1,8 +1,12 @@
 /*
+* [261001] 주문 위젯 Exit 완료 후 컴포넌트 숨김 콜백 추가
+* @date 2026-10-01
 * [260923] 손님 테이블 도착 시 주문 정보를 전달하는 델리게이트 추가
 * [260923] 주문·퇴장 델리게이트에 손님 식별 인자 추가
 * [260923] 인내심 타이머의 남은 비율 조회 함수 추가
 * @date 2026-09-23
+* [261001] 주문 위젯 갱신 함수 이름 변경(SetOrderWidgetImage -> RefreshOrderWidget)
+* @date 2026-10-01
 */
 
 #pragma once
@@ -16,6 +20,7 @@
 class UAnimSequenceBase;
 class UWidgetComponent;
 class UMetropiaFootstepDustComponent;
+class USkeletalMeshComponent;
 class UTexture2D;
 class AMeropiaCookingCustomerTableActor;
 class AMetropiaCookingCustomerCharacter;
@@ -36,13 +41,20 @@ class METROPIA_API AMetropiaCookingCustomerCharacter : public ACharacter, public
 public:
 	AMetropiaCookingCustomerCharacter();
 
+	UFUNCTION(BlueprintPure, Category="Character|Outline")
+	USkeletalMeshComponent* GetCharacterOutlineMeshComponent() const;
+
 protected:
+	virtual void PostInitProperties() override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 
 public:
 	virtual bool TryReceiveItem_Implementation(AActor* ItemActor) override;
+
+	UFUNCTION(BlueprintCallable, Category="Cooking|Customer")
+	bool TryServeHeldFood(AActor* Interactor);
 	
 	// 식사 애니메이션 시작/종료. 서빙 타이머를 만드는 테이블 액터에서 호출한다
 	// (AMeropiaCookingCustomerTableActor::CreateCookingTimer / CompleteServing).
@@ -98,18 +110,26 @@ public:
 	FOnCustomerLeavedTableSignature OnCustomerLeavedTableSignature;
 	
 protected:
+	UPROPERTY(EditAnywhere, Category="Character|Outline")
+	bool bEnableOccludedSilhouette = true;
+
+	UPROPERTY(EditAnywhere, Category="Character|Outline", meta=(ClampMin="0", ClampMax="255", EditCondition="bEnableOccludedSilhouette"))
+	int32 OccludedSilhouetteStencilValue = 2;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<USkeletalMeshComponent> CharacterOutline;
+
 	UFUNCTION()
 	void OnPatienceExpired();
 
-	void SetOrderWidgetImage() const;
+	// 주문 위젯(UCustomerOrderWidget)이 현재 Order로 음식·재료 표시를 다시 채우게 한다.
+	void RefreshOrderWidget() const;
 	AMetropiaItemActor* GetDefaultItemActor() const;
 
-	// 지금 상태에 맞는 애님으로 교체한다. 대상이 바뀔 때만 PlayAnimation을 호출한다 —
-	// 매 프레임 같은 애님을 다시 넣으면 0프레임부터 재생돼 제자리걸음이 된다.
+	// 속도와 식사 상태를 전용 애님 인스턴스에 전달해 자세를 부드럽게 블렌딩한다.
 	void RefreshAnimation();
 
-	// 손님은 Idle / Move / Eating 셋뿐이고 모두 루프 애님이라, ABP나 몽타주 없이
-	// 스켈레탈 메시 단일 노드 모드로 직접 재생한다. MyAlice_ 세트를 BP에서 지정한다.
+	// 전용 애님 인스턴스에서 대기·걷기·식사를 블렌딩한다. 기존 BP 애님 설정을 사용한다.
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation")
 	TObjectPtr<UAnimSequenceBase> IdleAnimation;
 
@@ -122,11 +142,22 @@ protected:
 	// Idle/Move를 가르는 속도 임계값(cm/s).
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation", meta=(ClampMin="0.0", UIMin="0.0"))
 	float MoveAnimationSpeedThreshold = 3.f;
+
+	// 이동 시작과 정지 시 대기·걷기 자세를 섞는 시간(초). 0이면 즉시 전환한다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation", meta=(ClampMin="0.0", UIMin="0.0"))
+	float MoveAnimationBlendInSeconds = 0.15f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation", meta=(ClampMin="0.0", UIMin="0.0"))
+	float MoveAnimationBlendOutSeconds = 0.3f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation", meta=(ClampMin="0.0", UIMin="0.0"))
+	float EatingAnimationBlendSeconds = 0.15f;
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "UI")
 	TObjectPtr<UWidgetComponent> OrderViewerWidget;
 
 	// OrderViewerWidget과 같은 UWorldIconWidget을 내용물로 쓴다. 머리 위 오프셋만 다르다.
+	// (261001 이후 OrderViewerWidget은 UCustomerOrderWidget을 쓰므로, 이 위젯만 UWorldIconWidget 기반 WBP를 쓴다.)
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="UI")
 	TObjectPtr<UWidgetComponent> EmoteViewerWidget;
 
@@ -160,9 +191,7 @@ protected:
 	FVector ReturnLocation = FVector(0.0f, 0.0f, 0.0f);
 
 private:
-	// 지금 재생 중인 애님. 중복 재생을 막는 비교용으로만 쓴다.
-	UPROPERTY(Transient)
-	TObjectPtr<UAnimSequenceBase> CurrentAnimation;
+	void HandleOrderWidgetHidden();
 
 	bool bIsEating = false;
 

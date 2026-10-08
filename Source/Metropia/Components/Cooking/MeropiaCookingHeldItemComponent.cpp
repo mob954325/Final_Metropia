@@ -4,6 +4,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
+#include "Metropia/Actor/Cooking/MetropiaTrashCanActor.h"
 
 UMeropiaCookingHeldItemComponent::UMeropiaCookingHeldItemComponent()
 {
@@ -26,11 +27,13 @@ bool UMeropiaCookingHeldItemComponent::TryPickUp(AActor* WorldItemActor)
 	}
 
 	AMeropiaCookingItemActor* CookingItemActor = Cast<AMeropiaCookingItemActor>(WorldItemActor);
-	if (IsFull() || !IsValid(CookingItemActor))
+	if (IsFull() || !IsValid(CookingItemActor) || CookingItemActor->GetHoldingComponent()
+		|| HeldItemActors.Contains(CookingItemActor))
 	{
 		return false;
 	}
 
+	CookingItemActor->SetHoldingComponent(this);
 	CookingItemActor->SetPhysicsEnabled(false, false);
 	HeldItemActors.Add(CookingItemActor);
 	// AttachToHand(CookingItemActor); // note 이거 제거하면 던지는 것도 안됨. 손에 안들게 하고, 던질 때 아이템 생성해서 던지는 것으로 변경해야함.
@@ -54,21 +57,11 @@ AActor* UMeropiaCookingHeldItemComponent::TryPutDown(const FTransform& TargetTra
 
 	AMeropiaCookingItemActor* PutDownActor = GetFirstHeldItem();
 	if (!PutDownActor) return nullptr;
-	HeldItemActors.Remove(PutDownActor); // 배열에서 제거	
+	RemoveHeldActor(PutDownActor); // 배열에서 제거	
 	
-	// todo 
-	// PutDownActor를 스폰한다.
-	
-	//DetachFromHand(PutDownActor);
-	//if (IsValid(PutDownActor))
-	//{
-	//	// TargetTransform은 CuttingBoard/Stove 등 받는 액터의 트랜스폼을 그대로 넘겨받는
-	//	// 경우가 많다. SetActorTransform으로 스케일까지 그대로 적용하면 아이템 BP에서
-	//	// 설정한 고유 크기가 받는 액터의 스케일로 덮어써진다. 위치/회전만 적용하고
-	//	// 스케일은 BeginPlay 때 저장해둔 아이템 원본 값으로 복원한다.
-	//	PutDownActor->SetActorLocationAndRotation(TargetTransform.GetLocation(), TargetTransform.GetRotation());
-	//	PutDownActor->SetActorScale3D(PutDownActor->GetOriginalItemScale());
-	//}
+	DetachFromHand(PutDownActor);
+	PutDownActor->SetActorLocationAndRotation(TargetTransform.GetLocation(), TargetTransform.GetRotation());
+	PutDownActor->SetActorScale3D(PutDownActor->GetOriginalItemScale());
 
 	NotifyHeldItemsChanged();
 	return PutDownActor;
@@ -90,16 +83,20 @@ bool UMeropiaCookingHeldItemComponent::TryThrow(const FVector& AvatarLocation, c
 	AMeropiaCookingItemActor* PutDownActor = GetFirstHeldItem();
 	if (!PutDownActor) return false;	
 	
-	// 아이템을 플레이어의 앞으로 이동
-	FVector spawnLocation = AvatarLocation + Direction * 5.f;
-	PutDownActor->SetActorLocation(spawnLocation);
-	
-	HeldItemActors.Remove(PutDownActor);
-	// DetachFromHand(PutDownActor);
+	RemoveHeldActor(PutDownActor);
+	DetachFromHand(PutDownActor);
+
+	// 들고 있는 동안 아이템은 손에 부착되지 않고 집은 자리(또는 스폰 자리)에 숨겨진 채 남아 있다.
+	// 물리를 켜기 직전에 플레이어 앞으로 순간이동시키되, TeleportPhysics로 물리 바디 위치까지 즉시
+	// 동기화한다. 그렇지 않으면 바디가 이전 위치에 남아 그 자리에서 던져진다.
+	const FVector SpawnLocation = AvatarLocation + Direction.GetSafeNormal() * 5.f;
+	PutDownActor->SetActorLocation(SpawnLocation, false, nullptr, ETeleportType::TeleportPhysics);
+	PutDownActor->SetActorScale3D(PutDownActor->GetOriginalItemScale());
 	if (!PutDownActor->Launch(Direction, Speed))
 	{
-		// AttachToHand(PutDownActor);
-		HeldItemActors.Add(PutDownActor);
+		PutDownActor->SetHoldingComponent(this);
+		HeldItemActors.Insert(PutDownActor, 0);
+		NotifyHeldItemsChanged();
 		return false;
 	}
 
@@ -114,17 +111,25 @@ bool UMeropiaCookingHeldItemComponent::TryThrow(const FVector& AvatarLocation, c
  */
 bool UMeropiaCookingHeldItemComponent::IsHolding() const
 {
-	return !HeldItemActors.IsEmpty();
+	return !GetHeldAllItem().IsEmpty();
 }
 
 bool UMeropiaCookingHeldItemComponent::IsFull() const
 {
-	return HeldItemActors.Num() >= MaxHeldCount;
+	return GetHeldAllItem().Num() >= MaxHeldCount;
 }
 
 void UMeropiaCookingHeldItemComponent::ClearHeldItems()
 {
-	HeldItemActors.Empty(); 
+	if (!IsValid(GetOwner()) || !GetOwner()->HasAuthority()) return;
+	// 소모한 보유 액터가 숨겨진 채 월드에 남지 않도록 정리한다.
+	const TArray<AMeropiaCookingItemActor*> Items = GetHeldAllItem();
+	for (AMeropiaCookingItemActor* Item : Items)
+	{
+		RemoveHeldActor(Item);
+		Item->Destroy();
+	}
+	HeldItemActors.Empty();
 	NotifyHeldItemsChanged();
 }
 
@@ -148,20 +153,20 @@ bool UMeropiaCookingHeldItemComponent::TryAcquireItem(TSubclassOf<AMeropiaCookin
 		return false;
 	}
 
-	FActorSpawnParameters SpawnParameters;
-	SpawnParameters.Owner = OwnerActor;
-	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-
-	AMeropiaCookingItemActor* SpawnedItem = 
-			World->SpawnActor<AMeropiaCookingItemActor>(
-			ItemActorClass,
-			OwnerActor->GetActorTransform(),
-			SpawnParameters);
+	// 지연 스폰 시작
+	const FTransform SpawnTransform = OwnerActor->GetActorTransform();
+	AMeropiaCookingItemActor* SpawnedItem = World->SpawnActorDeferred<AMeropiaCookingItemActor>(
+		ItemActorClass, SpawnTransform, OwnerActor, nullptr,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 
 	if (!IsValid(SpawnedItem))
 	{
 		return false;
 	}
+
+	SpawnedItem->PrepareForInventory();
+	SpawnedItem->FinishSpawning(SpawnTransform);
+	if (!IsValid(SpawnedItem)) return false;
 
 	if (!TryPickUp(SpawnedItem))
 	{
@@ -175,25 +180,101 @@ bool UMeropiaCookingHeldItemComponent::TryAcquireItem(TSubclassOf<AMeropiaCookin
 bool UMeropiaCookingHeldItemComponent::TryDiscardItem(AMeropiaCookingItemActor* ItemActor)
 {
 	AActor* OwnerActor = GetOwner();
-	if (!IsValid(OwnerActor) || !OwnerActor->HasAuthority() || !IsValid(ItemActor))
+	if (!IsValid(OwnerActor) || !OwnerActor->HasAuthority() || !IsValid(ItemActor)
+		|| !HeldItemActors.Contains(ItemActor))
 	{
 		return false;
 	}
 	
-	HeldItemActors.Remove(ItemActor);
+	RemoveHeldActor(ItemActor);
 	ItemActor->Destroy();	
 	NotifyHeldItemsChanged();	
 	
 	return true;
 }
 
+bool UMeropiaCookingHeldItemComponent::TryDropToTrashCan(AMetropiaTrashCanActor* TrashCan)
+{
+	const AActor* OwnerActor = GetOwner();
+	if (!IsValid(OwnerActor) || !OwnerActor->HasAuthority() || !IsValid(TrashCan))
+	{
+		return false;
+	}
+
+	AMeropiaCookingItemActor* ItemActor = GetLastHeldItem();
+	if (!IsValid(ItemActor))
+	{
+		return false;
+	}
+
+	const int32 OriginalIndex = HeldItemActors.IndexOfByKey(ItemActor);
+	RemoveHeldActor(ItemActor);
+	DetachFromHand(ItemActor);
+
+	if (!TrashCan->DropAndDiscardItem(ItemActor))
+	{
+		// 쓰레기통이 거절하면 원래 순서 그대로 손에 든 상태로 되돌린다.
+		ItemActor->SetHoldingComponent(this);
+		HeldItemActors.Insert(ItemActor, FMath::Clamp(OriginalIndex, 0, HeldItemActors.Num()));
+		NotifyHeldItemsChanged();
+		return false;
+	}
+
+	NotifyHeldItemsChanged();
+	return true;
+}
+
+bool UMeropiaCookingHeldItemComponent::TryReleaseItem(AMeropiaCookingItemActor* ItemActor)
+{
+	const AActor* OwnerActor = GetOwner();
+	if (!IsValid(OwnerActor) || !OwnerActor->HasAuthority() || !IsValid(ItemActor)
+		|| !HeldItemActors.Contains(ItemActor))
+	{
+		return false;
+	}
+
+	RemoveHeldActor(ItemActor);
+	DetachFromHand(ItemActor);
+	NotifyHeldItemsChanged();
+	return true;
+}
+
 AMeropiaCookingItemActor* UMeropiaCookingHeldItemComponent::GetHeldItem(int32 index) const
 {
-	return HeldItemActors.IsValidIndex(index) ? HeldItemActors[index] : nullptr;
+	const TArray<AMeropiaCookingItemActor*> Items = GetHeldAllItem();
+	return Items.IsValidIndex(index) ? Items[index] : nullptr;
+}
+
+TArray<AMeropiaCookingItemActor*> UMeropiaCookingHeldItemComponent::GetHeldAllItem() const
+{
+	TArray<AMeropiaCookingItemActor*> Items;
+	for (AMeropiaCookingItemActor* Item : HeldItemActors)
+	{
+		if (IsValid(Item)) Items.Add(Item);
+	}
+	return Items;
+}
+
+void UMeropiaCookingHeldItemComponent::RemoveHeldActor(AMeropiaCookingItemActor* ItemActor)
+{
+	HeldItemActors.Remove(ItemActor);
+	ItemActor->OnDestroyed.RemoveDynamic(this, &ThisClass::OnHeldActorDestroyed);
+	ItemActor->SetHoldingComponent(nullptr);
+}
+
+void UMeropiaCookingHeldItemComponent::OnHeldActorDestroyed(AActor* DestroyedActor)
+{
+	HeldItemActors.Remove(Cast<AMeropiaCookingItemActor>(DestroyedActor));
+	NotifyHeldItemsChanged();
 }
 
 void UMeropiaCookingHeldItemComponent::NotifyHeldItemsChanged()
 {
+	HeldItemActors.RemoveAll([](const TObjectPtr<AMeropiaCookingItemActor>& Item) { return !IsValid(Item); });
+	for (AMeropiaCookingItemActor* Item : HeldItemActors)
+	{
+		Item->OnDestroyed.AddUniqueDynamic(this, &ThisClass::OnHeldActorDestroyed);
+	}
 	OnHeldItemChanged();
 	OnHeldItemChangedNative.Broadcast();
 }
@@ -203,7 +284,7 @@ AMeropiaCookingItemActor* UMeropiaCookingHeldItemComponent::GetFirstHeldItem()
 	AMeropiaCookingItemActor* targetActor = nullptr;
 	for (int heldItemIndex = 0; heldItemIndex < HeldItemActors.Num(); heldItemIndex++)
 	{
-		if (!HeldItemActors[heldItemIndex]) continue;
+		if (!IsValid(HeldItemActors[heldItemIndex])) continue;
 		
 		// 찾은 아이템 제거
 		targetActor = HeldItemActors[heldItemIndex];
@@ -211,6 +292,19 @@ AMeropiaCookingItemActor* UMeropiaCookingHeldItemComponent::GetFirstHeldItem()
 	}		
 	
 	return targetActor;
+}
+
+AMeropiaCookingItemActor* UMeropiaCookingHeldItemComponent::GetLastHeldItem() const
+{
+	for (int32 heldItemIndex = HeldItemActors.Num() - 1; heldItemIndex >= 0; heldItemIndex--)
+	{
+		if (IsValid(HeldItemActors[heldItemIndex]))
+		{
+			return HeldItemActors[heldItemIndex];
+		}
+	}
+
+	return nullptr;
 }
 
 void UMeropiaCookingHeldItemComponent::OnRep_HeldItemActor()

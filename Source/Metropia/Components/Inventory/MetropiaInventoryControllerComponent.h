@@ -1,3 +1,9 @@
+/*
+* [261001] 컴포넌트 설정 태그로만 닫기 입력 검사 및 추가 닫기 입력 설정 제공
+* [260928] 인벤토리 및 루팅 창 보조 닫기 입력 태그 추가
+*/
+// @date 2026-10-01
+// @date 2026-09-28
 // 260908 : 인벤토리에 들어가있는 아이템들의 Search Fragment값 설정하는 로직 추가 (BeginPlay 추가)
 
 #pragma once
@@ -36,6 +42,16 @@ public:
 	bool InputTagReleased(FGameplayTag InputTag);
 	bool InputTagHeld(FGameplayTag InputTag);
 
+	UPROPERTY(EditDefaultsOnly, Category = "Inventory|Input", meta=(Categories="InputTag"))
+	FGameplayTag SecondaryCloseInput;
+
+	// 루팅 대상 유무와 관계없이 열린 인벤토리를 닫는 추가 입력.
+	UPROPERTY(EditDefaultsOnly, Category = "Inventory|Input", meta=(Categories="InputTag"))
+	FGameplayTag AdditionalCloseInput;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Inventory|Input", meta=(Categories="InputTag"))
+	FGameplayTag LootCloseInput;
+
 	static FName GetInventoryUISoundId(EInv_UISoundEvent SoundEvent);
 
 	// 좌상단 체력 포션 아이템을 찾는다. 없으면 nullptr. (UMetropiaHeal	thPotionAbility가 캐스팅 시작 시점에 호출)
@@ -59,8 +75,6 @@ private:
 
 	static void MarkItemSearched(UInv_InventoryItem* Item);
 
-	bool IsOpenInventoryInput(FGameplayTag InputTag) const;
-	bool IsCloseInventoryInput(FGameplayTag InputTag) const;
 	virtual bool CanTraceActorBeInteracted(AActor* Actor) const override;
 	bool IsActorInRoutingRange(AActor* Actor) const;
 };

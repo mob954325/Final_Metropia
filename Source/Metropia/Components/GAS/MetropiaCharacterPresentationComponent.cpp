@@ -1,3 +1,7 @@
+/*
+* [260929] 캐릭터 머리 위 체력바 초기화 및 탐색 코드 제거
+*/
+// @date 2026-09-29
 #include "MetropiaCharacterPresentationComponent.h"
 
 #include "Blueprint/UserWidget.h"
@@ -11,7 +15,6 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
 #include "Metropia/Player/MetropiaPlayerState.h"
-#include "Metropia/UI/Character/MetropiaCharacterHealthBar.h"
 #include "TimerManager.h"
 
 UMetropiaCharacterPresentationComponent::UMetropiaCharacterPresentationComponent()
@@ -27,7 +30,6 @@ UMetropiaCharacterPresentationComponent::UMetropiaCharacterPresentationComponent
  * @details :
  *			- 원래 머티리얼을 저장합니다
  *			- 현재 화면 기준 외형과 이름표를 갱신합니다
- *			- 머리 위 체력바가 이 캐릭터를 보도록 연결합니다
  */
 void UMetropiaCharacterPresentationComponent::InitializePresentation()
 {
@@ -35,7 +37,6 @@ void UMetropiaCharacterPresentationComponent::InitializePresentation()
 	RefreshAppearance();
 	RequestAppearanceRefresh();
 	RequestNameTagRefresh();
-	InitializeCharacterHealthBar();
 }
 
 /**
@@ -279,87 +280,6 @@ void UMetropiaCharacterPresentationComponent::RefreshNameTag()
 	}
 
 	PlayerNameTextBlock->SetText(PlayerNameText);
-}
-
-/**
- * @brief : 캐릭터 머리 위 체력바 위젯을 찾습니다
- * @details :
- *		모든 WidgetComponent를 확인해서 UMetropiaCharacterHealthBar 타입인 위젯을 캐시합니다
- *		WidgetComponent 안의 UserWidget이 UMetropiaCharacterHealthBar인지 확인합니다
- */
-UMetropiaCharacterHealthBar* UMetropiaCharacterPresentationComponent::FindCharacterHealthBarWidget()
-{
-	if (IsValid(CachedCharacterHealthBar))
-	{
-		return CachedCharacterHealthBar;
-	}
-
-	AActor* Owner = GetOwner();
-	if (!Owner)
-	{
-		return nullptr;
-	}
-
-	TArray<UWidgetComponent*> WidgetComponents;
-	Owner->GetComponents<UWidgetComponent>(WidgetComponents);
-
-	for (UWidgetComponent* WidgetComponent : WidgetComponents)
-	{
-		if (!WidgetComponent)
-		{
-			continue;
-		}
-
-		if (!WidgetComponent->GetUserWidgetObject())
-		{
-			WidgetComponent->InitWidget();
-		}
-
-		if (UMetropiaCharacterHealthBar* HealthBar = Cast<UMetropiaCharacterHealthBar>(WidgetComponent->GetUserWidgetObject()))
-		{
-			CachedCharacterHealthBar = HealthBar;
-			return CachedCharacterHealthBar;
-		}
-	}
-
-	return nullptr;
-}
-
-/**
- * @brief : 머리 위 체력바가 이 캐릭터의 체력을 읽도록 연결합니다
- * @details :
- *		각 WidgetComponent를 초기화한 뒤 HealthBar 타입이면 OwnerCharacter를 지정합니다
- *		각 캐릭터 위젯이 자기 캐릭터의 체력을 읽게 만드는 초기화함수 입니다
- */
-void UMetropiaCharacterPresentationComponent::InitializeCharacterHealthBar()
-{
-	if (IsDedicatedServer())
-	{
-		return;
-	}
-
-	AActor* Owner = GetOwner();
-	if (!Owner)
-	{
-		return;
-	}
-
-	TArray<UWidgetComponent*> WidgetComponents;
-	Owner->GetComponents<UWidgetComponent>(WidgetComponents);
-
-	for (UWidgetComponent* WidgetComponent : WidgetComponents)
-	{
-		if (!WidgetComponent)
-		{
-			continue;
-		}
-
-		WidgetComponent->InitWidget();
-		if (UMetropiaCharacterHealthBar* HealthBar = Cast<UMetropiaCharacterHealthBar>(WidgetComponent->GetUserWidgetObject()))
-		{
-			HealthBar->SetOwnerCharacter(Cast<ACharacter>(Owner));
-		}
-	}
 }
 
 /**

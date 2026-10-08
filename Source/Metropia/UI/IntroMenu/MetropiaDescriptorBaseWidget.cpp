@@ -1,4 +1,6 @@
 /*
+* [261002] 설명 문자열의 \n 표기를 실제 개행으로 변환하여 강제 줄바꿈 지원
+* @date 2026-10-02
 * [260730] bUseImage 폐지. Description 유무로 설명 박스 Collapse, 이미지 로드 실패 시 행은 유지하고 이미지만 비운다
 * [260730] 활성화 시 데이터테이블 이미지 일괄 프리로드 추가. 로그를 PrintStringWithClass로 교체
 * [260730] 설명 컨테이너를 VerticalBox_Description에서 CanvasPanel_Description으로 교체
@@ -65,7 +67,14 @@ void UMetropiaDescriptorBaseWidget::CreateDescriptionWidget(
 
 	if (IsValid(CutSceneContent->TextBlock_Description))
 	{
-		CutSceneContent->TextBlock_Description->SetText(DescriptionRow.Description);
+		FText DescriptionText = DescriptionRow.Description;
+		FString DescriptionString = DescriptionText.ToString();
+		// 데이터테이블에 입력한 문자 그대로의 \n을 실제 개행으로 변환한다.
+		if (DescriptionString.ReplaceInline(TEXT("\\n"), TEXT("\n"), ESearchCase::CaseSensitive) > 0)
+		{
+			DescriptionText = FText::FromString(DescriptionString);
+		}
+		CutSceneContent->TextBlock_Description->SetText(DescriptionText);
 	}
 
 	// 설명이 비어있으면 자리까지 차지하지 않도록 Collapse한다

@@ -1,4 +1,14 @@
 /*
+* [260927] 색상 데이터 에셋 참조 및 공용 게이지바 위젯 사용으로 변경
+* @date 2026-09-27
+*/
+
+/*
+* [260927] 체력 비율에 따른 FillColor 단계 변경 기능 추가
+* @date 2026-09-27
+*/
+
+/*
 * [260723] 신규 생성: MetropiaCharacterHealthBar 복사본. ProgressBar → Image + 머티리얼 파라미터로 체력 표시
 * @date 2026-07-23
 */
@@ -14,25 +24,13 @@
 #include "AbilitySystemComponent.h"
 #include "Animation/WidgetAnimation.h"
 #include "Components/CanvasPanelSlot.h"
-#include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "GameplayEffectTypes.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "Metropia/AbilitySystem/MetropiaAttributeSet.h"
 #include "Metropia/UI/Battle/Damage/BattleProgressBarEffect.h"
+#include "Metropia/UI/Character/Data/MetropiaHealthBarColorDataAsset.h"
+#include "Metropia/UI/Common/GuageBar/MetropiaGuageBar.h"
 #include "GameFramework/Character.h"
-
-namespace
-{
-	// 채움 머티리얼의 파라미터 이름들
-	const FName ProgressParam(TEXT("Progress"));
-	const FName AspectRatioParam(TEXT("AspectRatio"));
-	const FName FillColorParam(TEXT("FillColor"));
-	const FName BGColorParam(TEXT("BGColor"));
-	const FName OutlineColorParam(TEXT("OutlineColor"));
-	const FName SmoothParam(TEXT("Smooth"));
-	const FName OutlineThickParam(TEXT("OutlineThick"));
-}
 
 void UMetropiaCappedHealthBar::NativeConstruct()
 {
@@ -143,40 +141,11 @@ void UMetropiaCappedHealthBar::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 
-	// 이미지 브러시로부터 동적 머티리얼 인스턴스를 생성해 캐시 (에디터에서도 파라미터가 즉시 보이도록 PreConstruct에서 생성)
-	if (Health_Image)
-	{
-		HealthMID = Health_Image->GetDynamicMaterial();
-	}
-
 	SetFontSize(TextFontSize);
-	ApplyMaterialStyle();
-}
-
-/**
- *	@brief : 색상/스무스/외곽선/종횡비 스타일 파라미터를 머티리얼에 적용합니다
- *	@details :
- *				AspectRatio는 캔버스에서 이 이미지가 차지하는 슬롯 크기(X/Y) 기준으로 계산합니다.
- *				CanvasPanelSlot의 Size는 PreConstruct 시점에도 디자인값이 유효해 에디터에서 크기를 바꾸면 즉시 반영됩니다.
- */
-void UMetropiaCappedHealthBar::ApplyMaterialStyle()
-{
-	if (!HealthMID || !Health_Image)
+	if (GuageBar_Health && HealthColorDataAsset)
 	{
-		return;
+		GuageBar_Health->SetFillColor(HealthColorDataAsset->DefaultFillColor);
 	}
-
-	HealthMID->SetVectorParameterValue(FillColorParam, FillColor);
-	HealthMID->SetVectorParameterValue(BGColorParam, BGColor);
-	HealthMID->SetVectorParameterValue(OutlineColorParam, OutlineColor);
-	HealthMID->SetScalarParameterValue(SmoothParam, Smooth);
-	HealthMID->SetScalarParameterValue(OutlineThickParam, OutlineThick);
-
-	// 캔버스에서 이 이미지 슬롯의 크기로 종횡비 계산. 캔버스 밖이면 캐시된 지오메트리로 폴백
-	const UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(Health_Image->Slot);
-	const FVector2D BarSize = CanvasSlot ? CanvasSlot->GetSize() : Health_Image->GetCachedGeometry().GetLocalSize();
-	const float AspectRatio = BarSize.Y > 0.f ? BarSize.X / BarSize.Y : 1.f;
-	HealthMID->SetScalarParameterValue(AspectRatioParam, AspectRatio);
 }
 
 UAbilitySystemComponent* UMetropiaCappedHealthBar::GetOwnerAbilitySystemComponent() const
@@ -225,11 +194,35 @@ void UMetropiaCappedHealthBar::UnbindAttributeDelegates()
 	CachedAbilitySystemComponent = nullptr;
 }
 
+FLinearColor UMetropiaCappedHealthBar::ResolveFillColor(float HealthPercent) const
+{
+	if (!HealthColorDataAsset)
+	{
+		return GuageBar_Health ? GuageBar_Health->FillColor : FLinearColor::Red;
+	}
+
+	const FHealthBarColorStep* Best = nullptr;
+	for (const FHealthBarColorStep& Step : HealthColorDataAsset->FillColorSteps)
+	{
+		if (HealthPercent <= Step.Threshold && (!Best || Step.Threshold < Best->Threshold))
+		{
+			Best = &Step;
+		}
+	}
+
+	return Best ? Best->Color : HealthColorDataAsset->DefaultFillColor;
+}
+
 void UMetropiaCappedHealthBar::RefreshHealthBar()
 {
-	if (HealthMID)
+	if (GuageBar_Health)
 	{
-		HealthMID->SetScalarParameterValue(ProgressParam, GetHealthPercent());
+		const float HealthPercent = GetHealthPercent();
+		GuageBar_Health->SetValue(HealthPercent);
+		if (HealthColorDataAsset)
+		{
+			GuageBar_Health->SetFillColor(ResolveFillColor(HealthPercent));
+		}
 	}
 
 	if (TextBlock_Health)
@@ -289,11 +282,12 @@ UBattleProgressBarEffect* UMetropiaCappedHealthBar::FindFreeDamageEffect() const
  *	@brief : 감소한 체력 구간에 맞춰 데미지 화이트박스를 배치하고 풀링 재생합니다
  *	@details :
  *				이미지(Health_Image) 폭을 기준으로 감소 구간(NewHealth~OldHealth)의 좌측 X와 폭을 계산합니다.
+ *				현재는 공용 게이지바(GuageBar_Health)의 폭을 기준으로 계산합니다.
  *				X 위치/X 크기만 조정하고 Y는 디자인값을 유지하며, 재생이 끝나면 각 화이트박스가 스스로 Collapse 되어 풀로 반납됩니다.
  */
 void UMetropiaCappedHealthBar::PlayDamageSegmentEffect(float OldHealth, float NewHealth)
 {
-	if (!Health_Image)
+	if (!GuageBar_Health)
 	{
 		return;
 	}
@@ -318,7 +312,7 @@ void UMetropiaCappedHealthBar::PlayDamageSegmentEffect(float OldHealth, float Ne
 	}
 
 	// 이미지 폭을 기준으로 계산한다
-	const float BarWidth = Health_Image->GetCachedGeometry().GetLocalSize().X;
+	const float BarWidth = GuageBar_Health->GetCachedGeometry().GetLocalSize().X;
 	if (BarWidth <= 0.f)
 	{
 		return;

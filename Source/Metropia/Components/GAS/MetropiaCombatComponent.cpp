@@ -211,11 +211,22 @@ bool UMetropiaCombatComponent::AddAttackMontageEntry(const FGameplayTag& Montage
 		return false;
 	}
 
-	for (const FMontageTagContainer& Entry : AttackMontages)
+	for (FMontageTagContainer& Entry : AttackMontages)
 	{
 		if (Entry.MontageTag == MontageTag)
 		{
-			return false;
+			// 태그만 있고 몽타주가 빠진 줄은 채운다. 손으로 넣은 몽타주는 덮어쓰지 않는다. ( 261002 : KAN-865 )
+			if (IsValid(Entry.Montage))
+			{
+				return false;
+			}
+
+			Entry.Montage = Montage;
+			if (!Entry.SocketTag.IsValid())
+			{
+				Entry.SocketTag = SocketTag;
+			}
+			return true;
 		}
 	}
 

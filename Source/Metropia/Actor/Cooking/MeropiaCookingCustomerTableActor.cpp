@@ -1,7 +1,7 @@
 #include "MeropiaCookingCustomerTableActor.h"
 
 #include "Blueprint/UserWidget.h"
-#include "Components/ArrowComponent.h"
+#include "Components/BillboardComponent.h"
 #include "Components/SplineComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
@@ -25,10 +25,10 @@ AMeropiaCookingCustomerTableActor::AMeropiaCookingCustomerTableActor()
 	RootMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Root Mesh Component"));
 	RootMesh->SetupAttachment(SceneRoot);
 	
-	CustomerWaitLocationComponent = CreateDefaultSubobject<UArrowComponent>(TEXT("Customer Wait Location"));
+	CustomerWaitLocationComponent = CreateDefaultSubobject<UBillboardComponent>(TEXT("Customer Wait Location"));
 	CustomerWaitLocationComponent->SetupAttachment(RootMesh);
 
-	FoodPlacementLocationComponent = CreateDefaultSubobject<UArrowComponent>(TEXT("Food Placement Location"));
+	FoodPlacementLocationComponent = CreateDefaultSubobject<UBillboardComponent>(TEXT("Food Placement Location"));
 	FoodPlacementLocationComponent->SetupAttachment(RootMesh);
 
 	RewardPopupWidget = CreateDefaultSubobject<UWidgetComponent>(TEXT("Reward Popup Widget"));
@@ -58,32 +58,19 @@ void AMeropiaCookingCustomerTableActor::BeginPlay()
 
 bool AMeropiaCookingCustomerTableActor::TryReceiveItem_Implementation(AActor* ItemActor)
 {
-	if (!TryAcceptFoodItem(ItemActor))
+	if (!CanStartServing() || !TryAcceptFoodItem(ItemActor))
 	{
 		return false;
 	}
 
 	AMeropiaCookingItemActor* CookingItemActor = Cast<AMeropiaCookingItemActor>(ItemActor);
-	if (!IsValid(CookingItemActor))
+	if (!IsValid(CookingItemActor) || !CookingItemActor->CanAutoReceive())
 	{
 		return false;
 	}
 	
-	if (!CurrentCustomer)
-	{
-		return false; // 아직 손님이 않옴
-	}
-	
-	if (CurrentCustomer->GetState() != EMetropiaCookingCustomerState::Waiting)
-	{
-		return false; // 아직 주문을 받을 상태가 아님
-	}
-	
-	if (GetWorldTimerManager().TimerExists(ServingTimerHandle))
-	{
-		return false;
-	}
-	
+	// 물리 및 연출 처리 전에 자리를 점유한다.
+	ServingItemActor = CookingItemActor;
 	CookingItemActor->SetPhysicsEnabled(true, false);	
 	CreateCookingTimer(ItemActor);
 
@@ -113,6 +100,16 @@ FName AMeropiaCookingCustomerTableActor::GetServedFoodId(const AActor* ItemActor
 	return BridgeFragment->GetExternalItemId();
 }
 
+bool AMeropiaCookingCustomerTableActor::CanStartServing() const
+{
+	return HasAuthority()
+		&& bIsCustomerReached
+		&& IsValid(CurrentCustomer)
+		&& CurrentCustomer->GetState() == EMetropiaCookingCustomerState::Waiting
+		&& ServingItemActor == nullptr
+		&& !GetWorldTimerManager().TimerExists(ServingTimerHandle);
+}
+
 void AMeropiaCookingCustomerTableActor::CreateCookingTimer(AActor* ItemActor)
 {
 	if (AMeropiaCookingItemActor* PlacedItem = Cast<AMeropiaCookingItemActor>(ItemActor))
@@ -140,12 +137,12 @@ void AMeropiaCookingCustomerTableActor::CreateCookingTimer(AActor* ItemActor)
 		ServingTimerHandle,
 		FTimerDelegate::CreateLambda([WeakThis, WeakItemActor]()
 		{
-			if (WeakThis.IsValid() && WeakItemActor.IsValid())
+			if (WeakThis.IsValid())
 			{
 				WeakThis->CompleteServing(WeakItemActor.Get());
 			}
 		}),
-		ServingDelaySeconds,
+		FMath::Max(ServingDelaySeconds, KINDA_SMALL_NUMBER),
 		false);
 }
 
@@ -157,17 +154,33 @@ bool AMeropiaCookingCustomerTableActor::TryAcceptFoodItem(AActor* ItemActor) con
 		return false;
 	}
 
-	if (!FoodItemTag.IsValid())
-	{
-		return true;
-	}
-
-	// food인지 확인한다.
-	return CookingItemActor->GetItemComponent()->GetItemManifest().GetItemType().MatchesTag(FoodItemTag);
+	const FGameplayTag FoodRootTag = FGameplayTag::RequestGameplayTag(TEXT("GameItems.Foods"), false);
+	const FGameplayTag ItemType = CookingItemActor->GetItemComponent()->GetItemManifest().GetItemType();
+	// 설정 태그가 비어 있어도 재료를 음식으로 수락하지 않는다.
+	return FoodRootTag.IsValid() && ItemType.MatchesTag(FoodRootTag)
+		&& (!FoodItemTag.IsValid() || ItemType.MatchesTag(FoodItemTag));
 }
 
 void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 {
+	// 취소되거나 다른 음식에 대한 완료 요청은 현재 서빙을 변경하지 않는다.
+	AActor* ExpectedItem = IsValid(ServingItemActor) ? ServingItemActor.Get() : nullptr;
+	if (!ServingItemActor || ItemActor != ExpectedItem)
+	{
+		return;
+	}
+
+	GetWorldTimerManager().ClearTimer(ServingTimerHandle);
+	if (!IsValid(CurrentCustomer))
+	{
+		if (IsValid(ItemActor))
+		{
+			ItemActor->Destroy();
+		}
+		ClearCustomer();
+		return;
+	}
+
 	// 식사 애님 종료. 주문이 안 맞아 아래에서 조기 반환하는 경로에서도 멈춰야 하므로 맨 앞에서 처리한다.
 	if (IsValid(CurrentCustomer))
 	{
@@ -218,6 +231,7 @@ void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 			{
 				UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CoinGain, FVector::ZeroVector);
 			}
+			GameMode->RecordItemSale(ServedFoodId, SalePrice);
 			GameMode->SetMoney(GameMode->GetMoney() + SalePrice);
 
 			if (UCookingMoneyGainPopupWidget* RewardWidget = IsValid(RewardPopupWidget)
@@ -256,10 +270,8 @@ void AMeropiaCookingCustomerTableActor::SetCustomer(AMetropiaCookingCustomerChar
 
 void AMeropiaCookingCustomerTableActor::ClearCustomer()
 {
-	if (CurrentCustomer)
-	{
-		CurrentCustomer = nullptr;
-	}
+	OnCustomerLeave();
+	CurrentCustomer = nullptr;
 }
 
 FTransform AMeropiaCookingCustomerTableActor::GetCustomerWaitTransform() const
@@ -292,6 +304,15 @@ void AMeropiaCookingCustomerTableActor::OnCustomerLeave()
 		TimerManager.ClearTimer(ServingTimerHandle);
 	}
 	
+	if (IsValid(CurrentCustomer))
+	{
+		CurrentCustomer->StopEatingAnimation();
+	}
+	if (IsValid(ServingItemActor))
+	{
+		ServingItemActor->Destroy();
+	}
+	ServingItemActor = nullptr;
 	bIsCustomerReached = false;
 }
 
@@ -358,9 +379,14 @@ FTransform AMeropiaCookingCustomerTableActor::GetFoodPlacementTransform() const
 	return ComputeFoodPlacementTransform(nullptr, GetActorTransform());
 }
 
-bool AMeropiaCookingCustomerTableActor::TryWorldInteract_Implementation(AActor* Interactor)
+/*bool AMeropiaCookingCustomerTableActor::TryWorldInteract_Implementation(AActor* Interactor)
 {
-	if (!bIsCustomerReached)
+	return TryServeHeldFood(Interactor, CurrentCustomer);
+}*/
+
+bool AMeropiaCookingCustomerTableActor::TryServeHeldFood(AActor* Interactor, AMetropiaCookingCustomerCharacter* ExpectedCustomer)
+{
+	if (!IsValid(ExpectedCustomer) || CurrentCustomer != ExpectedCustomer || !CanStartServing())
 	{
 		return false;
 	}
@@ -376,32 +402,35 @@ bool AMeropiaCookingCustomerTableActor::TryWorldInteract_Implementation(AActor* 
 		return false;
 	}
 	
-	// GetActorTransform()을 넘기면 테이블 액터의 스케일이 음식에 그대로 적용된다(기존 버그).
-	// 또 스냅 전 한 프레임 동안 잘못된 자리에 보인다.
-	AActor* PlacedActor = HeldItemComponent->TryPutDown(GetFoodPlacementTransform());
-	AMeropiaCookingItemActor* CookingItemActor = Cast<AMeropiaCookingItemActor>(PlacedActor);
-	if (!IsValid(CookingItemActor))
+	AMeropiaCookingItemActor* HeldFood = nullptr;
+	for (AMeropiaCookingItemActor* HeldItem : HeldItemComponent->GetHeldAllItem())
+	{
+		if (TryAcceptFoodItem(HeldItem))
+		{
+			HeldFood = HeldItem;
+			break;
+		}
+	}
+	if (!IsValid(HeldFood))
 	{
 		return false;
 	}
-	
-	if (!CurrentCustomer)
+
+	// 보유 변경 알림 중 재진입해도 다른 음식이 들어오지 않도록 먼저 점유한다.
+	ServingItemActor = HeldFood;
+	if (!HeldItemComponent->TryReleaseItem(HeldFood))
 	{
-		return false; // 아직 손님이 않옴
+		ServingItemActor = nullptr;
+		return false;
 	}
-	
-	if (CurrentCustomer->GetState() != EMetropiaCookingCustomerState::Waiting)
-	{
-		return false; // 아직 주문을 받을 상태가 아님
-	}
-	
-	CookingItemActor->SetPhysicsEnabled(true, false);	
-	CreateCookingTimer(CookingItemActor);
+
+	HeldFood->SetPhysicsEnabled(true, false);
+	CreateCookingTimer(HeldFood);
 	
 	return true;
 }
 
-void AMeropiaCookingCustomerTableActor::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
+/*void AMeropiaCookingCustomerTableActor::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
 {
 	if (!FocusOverlayMeshComponent || !FocusOverlayMaterial)
 	{
@@ -416,4 +445,4 @@ void AMeropiaCookingCustomerTableActor::SetInteractionFocused_Implementation(AAc
 	{
 		FocusOverlayMeshComponent->SetOverlayMaterial(nullptr);		
 	}
-}
+}*/

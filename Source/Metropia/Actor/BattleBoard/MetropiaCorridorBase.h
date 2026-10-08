@@ -37,7 +37,31 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
-public:	
+	// Front / Back 진입 트리거. 자식 클래스가 접근할 수 있도록 protected로 둔다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor")
+	TObjectPtr<UBoxComponent> FrontCharacterTriggerVolume;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor")
+	TObjectPtr<UBoxComponent> BackCharacterTriggerVolume;
+
+	// Front / Back 트리거 오버랩 이벤트. 자식 클래스에서 재정의해 사용한다. (부모는 아무 동작도 하지 않음)
+	UFUNCTION()
+	virtual void OnFrontCharacterTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+
+	UFUNCTION()
+	virtual void OnFrontCharacterTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
+
+	UFUNCTION()
+	virtual void OnBackCharacterTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+
+	UFUNCTION()
+	virtual void OnBackCharacterTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
+
+public:
 	virtual void Tick(float DeltaTime) override;
 
 private:
@@ -52,12 +76,6 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USceneComponent> rootScene;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UBoxComponent> FrontCharacterTriggerVolume;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UBoxComponent> BackCharacterTriggerVolume;
-	
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UBoxComponent> CheckInsideTriggerVolume; //
 	

@@ -6,6 +6,25 @@
 
 #include "Metropia/AbilitySystem/Ability/MetropiaGameplayAbility.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
+#include "AbilitySystemComponent.h"
+
+UE_DEFINE_GAMEPLAY_TAG_COMMENT(TAG_State_AbilityLocked, "State.AbilityLocked", "어빌리티 발동 잠금. 계단 순간이동 연출 중에 붙는다 (KAN-904)");
+
+bool UMetropiaGameplayAbility::CanActivateAbility(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayTagContainer* SourceTags,
+	const FGameplayTagContainer* TargetTags,
+	FGameplayTagContainer* OptionalRelevantTags) const
+{
+	if (!Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
+	{
+		return false;
+	}
+
+	const UAbilitySystemComponent* AbilitySystemComponent = ActorInfo ? ActorInfo->AbilitySystemComponent.Get() : nullptr;
+	return !(AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(TAG_State_AbilityLocked));
+}
 
 UInv_InventoryComponent* UMetropiaGameplayAbility::GetOwnerInventoryComponent() const
 {

@@ -45,13 +45,40 @@ void AMetropiaCorridorBase::BeginPlay()
 
 	CheckInsideTriggerVolume->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnActorTriggerBeginOverlap);
 	CheckInsideTriggerVolume->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnActorTriggerEndOverlap);
-	
+
+	FrontCharacterTriggerVolume->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnFrontCharacterTriggerBeginOverlap);
+	FrontCharacterTriggerVolume->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnFrontCharacterTriggerEndOverlap);
+	BackCharacterTriggerVolume->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnBackCharacterTriggerBeginOverlap);
+	BackCharacterTriggerVolume->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnBackCharacterTriggerEndOverlap);
+
 	BaseMeshToAttach = Cast<UPrimitiveComponent>(WalkableCollider);
 }
 
 void AMetropiaCorridorBase::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+}
+
+void AMetropiaCorridorBase::OnFrontCharacterTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
+	const FHitResult& SweepResult)
+{
+}
+
+void AMetropiaCorridorBase::OnFrontCharacterTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+}
+
+void AMetropiaCorridorBase::OnBackCharacterTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
+	const FHitResult& SweepResult)
+{
+}
+
+void AMetropiaCorridorBase::OnBackCharacterTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
 }
 
 void AMetropiaCorridorBase::OnActorTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent,

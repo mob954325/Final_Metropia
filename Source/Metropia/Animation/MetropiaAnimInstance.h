@@ -1,3 +1,7 @@
+/*
+* [261001] 탈것 볼륨 안에서 KawaiiPhysics 이동량을 끄는 KawaiiSkelCompMoveScale 추가 (강성근)
+*/
+
 /**
  * @class : Animation Blueprint 기본 로직 클래스
  * @details :
@@ -150,4 +154,23 @@ public:
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "Combat|Aim")
 	FRotator UpperBodyAimRotation = FRotator::ZeroRotator;
+
+	/**
+	 * KawaiiPhysics 노드의 Skel Comp Move Scale 핀에 연결하는 값.
+	 *
+	 * 평소에는 (1,1,1)이다. UMetropiaKawaiiMoveIgnoreVolumeComponent 볼륨 안에서는 (0,0,0)이 되어
+	 * 열차처럼 캐릭터를 태우고 움직이는 물체의 이동량이 흔들림에 들어가지 않는다.
+	 * 노드의 Simulation Space가 Component Space 또는 Base Bone Space일 때만 효과가 있다.
+	 * World Space 노드는 이 값을 쓰지 않는다.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Physics|Kawaii", meta=(DisplayName="Kawaii Skel Comp Move Scale"))
+	FVector KawaiiSkelCompMoveScale = FVector::OneVector;
+
+	// UMetropiaKawaiiMoveIgnoreVolumeComponent가 캐릭터가 들어오고 나갈 때 호출한다.
+	// 볼륨이 겹칠 수 있으므로 요청 수를 세어 하나라도 남아 있으면 이동량을 끈다.
+	void AddKawaiiMoveIgnoreRequest();
+	void RemoveKawaiiMoveIgnoreRequest();
+
+private:
+	int32 KawaiiMoveIgnoreRequestCount = 0;
 };

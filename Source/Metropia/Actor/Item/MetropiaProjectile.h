@@ -93,6 +93,28 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FGameplayTag hitNiagaraTag;
 
+	// ---- 무기별 이펙트 ( 261001 ) ------------------------------------------
+	// 사격 어빌리티가 스폰할 때 넣는다. 여러 무기가 같은 투사체 BP를 써도 무기마다 이펙트를 다르게 하려는 것이다.
+	// 비어 있으면 BP에 들어 있는 나이아가라 / hitNiagaraTag를 그대로 쓴다.
+	// 클라이언트의 투사체 복사본도 BeginPlay에서 트레이서를 갈아 끼워야 하므로 복제한다.
+
+	// 트레이서로 쓸 나이아가라. BP의 첫 번째 나이아가라 컴포넌트를 이것으로 바꾼다.
+	UPROPERTY(Replicated, BlueprintReadWrite, Category="Projectile|Effects", meta=(ExposeOnSpawn = true))
+	TObjectPtr<UNiagaraSystem> TracerEffectOverride;
+
+	// 탄착 이펙트. 있으면 hitNiagaraTag 대신 이것을 재생한다.
+	UPROPERTY(Replicated, BlueprintReadWrite, Category="Projectile|Effects", meta=(ExposeOnSpawn = true))
+	TObjectPtr<UNiagaraSystem> HitEffectOverride;
+
+	UPROPERTY(Replicated, BlueprintReadWrite, Category="Projectile|Effects", meta=(ExposeOnSpawn = true))
+	FVector HitEffectScale = FVector(1.0f);
+
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	// 맞은 적을 공중으로 띄울지. RPG처럼 터지는 탄만 BP에서 켠다. 폭발 범위에 휘말린 적도 같이 뜬다. ( 260929 : KAN-799 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Projectile|KnockBack")
+	FMetropiaAirKnockBack AirKnockBack;
+
 	// ---- 폭발 범위 피해 ( 260922 : KAN-741 ) ------------------------------
 	// RPG처럼 "부딪치면 터지고 그 범위 안의 적이 전부 맞는" 무기를 위한 것이다.
 	// 기본값 0이면 지금까지처럼 직격한 대상 하나만 맞는다. 기존 무기는 전부 0이라 동작이 안 바뀐다.
@@ -143,6 +165,17 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Projectile|Launch")
 	bool bUseLaunchAcceleration = true;
+
+	// 트레이서(나이아가라) 재생 배속. 1보다 크면 꼬리 입자가 그만큼 빨리 사라진다. ( KAN-787 )
+	// 마우스를 쓸며 쏠 때 이전 방향으로 날아가는 탄의 꼬리가 오래 남아 "한 박자 늦게 쏜다"로 보였다.
+	// 에셋 원본은 그대로 두고 투사체별로 줄인다(미니건만 올림).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Projectile|Launch", meta=(ClampMin="0.1", ClampMax="10.0"))
+	float TrailTimeDilation = 1.0f;
+
+	// 켜면 스폰 순간(아직 총구 위치) 트레이서를 한 틱 미리 돌려 첫 점을 총구에 찍는다. ( KAN-787 )
+	// 트레이서는 생성 후 1~2프레임 아무것도 안 그려, 끄면 총구와 불꽃 줄기 사이가 비어 보인다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Projectile|Launch")
+	bool bStartTrailAtMuzzle = true;
 
 	// 발사 순간 속도 = 순항 속도 x 이 비율. 작을수록 총구 앞에서 더 또렷하게 보인다.
 	// 0.08이면 순항 9000cm/s 기준 첫 프레임에 약 13cm 이동한다(54fps).

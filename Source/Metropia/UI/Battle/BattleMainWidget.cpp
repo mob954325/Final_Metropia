@@ -1,3 +1,7 @@
+/*
+* [261002] 인벤토리 수류탄 갯수를 TextBlock_SpecialAttackCount에 표시하는 RefreshSpecialAttackCount 추가
+* @date 2026-10-02
+*/
 /**
  * @class : 위젯 블루프린트로 만들어 관리하기 위한 UBattleMainWidget 클래스입니다
  * @authors : 이창진
@@ -9,6 +13,7 @@
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Metropia/AbilitySystem/MetropiaAttributeSet.h"
+#include "Metropia/AbilitySystem/Ability/MetropiaGrenadeAbility.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Player/Inv_InventoryControllerComponent.h"
@@ -449,6 +454,7 @@ void UBattleMainWidget::InitializeSyringeCount(UInv_InventoryComponent* PlayerIn
 	}
 
 	RefreshSyringeCount();
+	RefreshSpecialAttackCount();
 }
 
 void UBattleMainWidget::UnbindSyringeCountDelegates()
@@ -494,7 +500,29 @@ void UBattleMainWidget::RefreshSyringeCount()
 	TextBlock_HealItemCount->SetText(FText::AsNumber(SyringeCount));
 }
 
+/**
+ *	@brief : 인벤토리의 수류탄(BP_Grenade) 갯수를 세어 TextBlock_SpecialAttackCount에 표시합니다
+ *	@details : Q 수류탄 어빌리티가 소모하는 TAG_GameItems_Consumables_Grenade 타입 기준이며, 스택 아이템은 스택 수를 합산합니다
+ */
+void UBattleMainWidget::RefreshSpecialAttackCount()
+{
+	if (!IsValid(TextBlock_SpecialAttackCount))
+	{
+		return;
+	}
+
+	int32 GrenadeCount = 0;
+	if (const UInv_InventoryComponent* InventoryComponent = SyringeInventoryComponent.Get())
+	{
+		GrenadeCount = InventoryComponent->CountItemsByType(TAG_GameItems_Consumables_Grenade);
+	}
+
+	TextBlock_SpecialAttackCount->SetText(FText::AsNumber(GrenadeCount));
+}
+
+// 주사기·수류탄이 같은 인벤토리 델리게이트를 공유하므로 변경 시 둘 다 갱신한다
 void UBattleMainWidget::HandleSyringeInventoryChanged(UInv_InventoryItem* Item)
 {
 	RefreshSyringeCount();
+	RefreshSpecialAttackCount();
 }

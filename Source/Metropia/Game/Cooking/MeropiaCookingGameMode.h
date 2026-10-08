@@ -1,10 +1,18 @@
+/*
+* [261006] 요리 레벨에서도 DT_InteractionData가 적용되도록 상호작용 DT 초기화 컴포넌트 추가
+* @date 2026-10-06
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "Metropia/Actor/Cooking/MetropiaCookingOrderType.h"
 #include "MeropiaCookingGameMode.generated.h"
 
 class UMeropiaCookingClockSubsystem;
+class UMetropiaInteractionDataInitializerComponent;
+class UMetropiaGameProgressSubsystem;
 class UDataTable;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCookingMoneyChanged, int32, NewMoney, int32, Delta);
@@ -24,9 +32,10 @@ class METROPIA_API AMeropiaCookingGameMode : public AGameModeBase
 	GENERATED_BODY()
 
 public:
-	//AMeropiaCookingGameMode();
+	AMeropiaCookingGameMode();
 	virtual void PostInitializeComponents() override;
 
+	virtual void StartPlay() override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -39,8 +48,22 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Cooking|Money")
 	void SetMoney(int32 NewMoney);
 
+	// 영업 시작 시 메뉴 순서대로 실적을 초기화하고 성공한 판매만 기록한다.
+	void ResetItemSales(const TArray<FMetropiaCookingOrderDef>& Orders);
+	void RecordItemSale(FName ItemId, int32 SalePrice);
+	const TArray<FMetropiaCookingItemSales>& GetItemSales() const { return ItemSales; }
+
 	UFUNCTION(BlueprintPure, Category="Cooking|Money")
-	int32 GetMoney() const { return Money; }
+	int32 GetMoney() const;
+
+	UFUNCTION(BlueprintPure, Category="Cooking|Progress")
+	UMetropiaGameProgressSubsystem* GetProgressSubsystem() const;
+
+	UFUNCTION(BlueprintPure, Category="Cooking|Progress")
+	int32 GetCompletionTargetMoney() const { return CompletionTargetMoney; }
+
+	// 결과창의 영업 종료 버튼에서 호출해 게임 완료를 확정한다.
+	bool TryCompleteGameAfterBusiness();
 
 	UFUNCTION(BlueprintPure, Category="Cooking|Money")
 	int32 FindItemPrice(FName ItemId) const;
@@ -63,6 +86,14 @@ public:
 	void StopClock();
 
 protected:
+	// DT_InteractionData의 행을 월드 액터에 적용한다. 전투 게임모드와 같은 구성이다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Interaction|Data")
+	TObjectPtr<UMetropiaInteractionDataInitializerComponent> InteractionDataInitializerComponent;
+
+	// 누적 돈이 이 금액을 초과하면 영업 종료 버튼에서 게임 완료를 처리한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|Progress", meta=(ClampMin="0"))
+	int32 CompletionTargetMoney = 10000;
+
 	// 게임 내 하루(24시간)가 흐르는 데 걸리는 현실 시간(초). 0 이하로 두면 시계를 굴리지 않는다.
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Clock", meta=(ClampMin="0.0"))
 	float RealSecondsPerGameDay = 600.f;
@@ -84,8 +115,10 @@ private:
 	UPROPERTY(VisibleAnywhere, Category="Cooking|Score")
 	int32 Score = 0;
 
-	UPROPERTY(VisibleAnywhere, Category="Cooking|Money")
-	int32 Money = 0;
+	UPROPERTY(Transient)
+	TArray<FMetropiaCookingItemSales> ItemSales;
+
+	FMetropiaCookingItemSales& FindOrAddItemSales(FName ItemId);
 
 	FTimerHandle ClockTimerHandle;
 };

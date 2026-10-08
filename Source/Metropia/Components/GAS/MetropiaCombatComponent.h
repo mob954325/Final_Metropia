@@ -50,7 +50,7 @@ public:
 #if WITH_EDITOR
 	// 공격 몽타주 목록에 한 줄 추가한다. 에디터 스크립트 전용. ( 260917 : KAN-477 )
 	// FMontageTagContainer의 필드가 전부 EditDefaultsOnly라 파이썬에서 인스턴스에 못 쓴다.
-	// 같은 태그가 이미 있으면 아무것도 하지 않고 false를 돌려준다.
+	// 같은 태그가 이미 있으면 아무것도 하지 않고 false를 돌려준다. 단, 그 줄의 몽타주가 비어 있으면 채운다.
 	bool AddAttackMontageEntry(const FGameplayTag& MontageTag, UAnimMontage* Montage, const FGameplayTag& SocketTag);
 #endif
 

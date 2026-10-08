@@ -20,6 +20,7 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "Metropia/CollisionChannels.h"
+#include "Net/UnrealNetwork.h"
 #include "Components/SphereComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Metropia/GameInstance/MetropiaNiagaraFunctionLibrary.h"
@@ -51,6 +52,16 @@ AMetropiaProjectile::AMetropiaProjectile()
 	ProjectileMovementComponent->ProjectileGravityScale = 0.f;
 }
 
+void AMetropiaProjectile::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	// 스폰 순간에만 정해지고 바뀌지 않는다. 처음 한 번만 보낸다.
+	DOREPLIFETIME_CONDITION(AMetropiaProjectile, TracerEffectOverride, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMetropiaProjectile, HitEffectOverride, COND_InitialOnly);
+	DOREPLIFETIME_CONDITION(AMetropiaProjectile, HitEffectScale, COND_InitialOnly);
+}
+
 /**
  * @brief 나이아가라를 스폰하는 함수
  * @author 이성호
@@ -59,6 +70,13 @@ AMetropiaProjectile::AMetropiaProjectile()
  */
 void AMetropiaProjectile::SpawnEffect(const FVector& Location, const FRotator& Rotation) const
 {
+	// 무기별 탄착 이펙트가 지정됐으면 그것이 우선이다. ( 261001 )
+	if (IsValid(HitEffectOverride))
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitEffectOverride, Location, Rotation, HitEffectScale);
+		return;
+	}
+
 	if (hitNiagaraTag.IsValid())
 	{
 		UMetropiaNiagaraFunctionLibrary::SpawnNiagaraAtLocation(this, hitNiagaraTag, Location, Rotation);	
@@ -75,6 +93,47 @@ void AMetropiaProjectile::BeginPlay()
 
 	LaunchLocation = GetActorLocation();
 	CacheBlockingHit();
+
+	// 무기별 트레이서. 아래 배속/총구 시작 처리가 바뀐 에셋 기준으로 돌도록 먼저 갈아 끼운다. ( 261001 )
+	if (IsValid(TracerEffectOverride))
+	{
+		if (UNiagaraComponent* TrailComponent = FindComponentByClass<UNiagaraComponent>())
+		{
+			TrailComponent->SetAsset(TracerEffectOverride);
+			if (TrailComponent->bAutoActivate)
+			{
+				TrailComponent->Activate(true);
+			}
+		}
+	}
+
+	if (!FMath::IsNearlyEqual(TrailTimeDilation, 1.0f))
+	{
+		TInlineComponentArray<UNiagaraComponent*> TrailComponents(this);
+		for (UNiagaraComponent* TrailComponent : TrailComponents)
+		{
+			TrailComponent->SetCustomTimeDilation(TrailTimeDilation);
+		}
+	}
+
+	if (bStartTrailAtMuzzle)
+	{
+		TInlineComponentArray<UNiagaraComponent*> TrailComponents(this);
+		for (UNiagaraComponent* TrailComponent : TrailComponents)
+		{
+			if (!TrailComponent->IsActive())
+			{
+				TrailComponent->Activate(true);
+			}
+			// 아직 총구에 있는 지금 한 틱 돌려 첫 점을 찍는다. 그 뒤 탄이 움직이면 꼬리가 총구에서부터 이어진다.
+			TrailComponent->AdvanceSimulation(1, 1.f / 60.f);
+			// 트레이서는 탄이 움직인 뒤에 그려야 한 프레임 전 위치에 남지 않는다.
+			if (IsValid(ProjectileMovementComponent))
+			{
+				TrailComponent->PrimaryComponentTick.AddPrerequisite(ProjectileMovementComponent, ProjectileMovementComponent->PrimaryComponentTick);
+			}
+		}
+	}
 
 	BeginLaunchAcceleration();
 }

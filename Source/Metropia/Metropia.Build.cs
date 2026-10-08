@@ -1,6 +1,8 @@
 /*
 * [260915] 발소리 Anim Modifier용 에디터 모듈 추가
 * [260915] 런타임 모듈의 Animation Modifier 의존성 분리
+* [261002] 결과창 영상 재생용 MediaAssets 의존성 추가
+* @date 2026-10-02
 */
 
 /**
@@ -52,7 +54,9 @@ public class Metropia : ModuleRules
 			"NakamaUnreal",
 			"Json",
 			"JsonUtilities",
-			"PlasticCheats"
+			"PlasticCheats",
+			"MovieSceneTracks",
+			"MediaAssets" // 결과창 경로 영상 재생 ( 261002 )
 		});
 
 		// 에디터에서만 추가 될 플러그인 - 이창진

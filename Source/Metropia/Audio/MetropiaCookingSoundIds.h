@@ -1,3 +1,7 @@
+/*
+* [261006] BGM_Main을 영업 전/미니게임 중 BGM(BGM_Before/BGM_After)으로 분리
+* @date 2026-10-06
+*/
 #pragma once
 
 #include "CoreMinimal.h"
@@ -9,7 +13,8 @@
  */
 namespace MetropiaCookingSoundIds
 {
-	extern METROPIA_API const FName BGM_Main;
+	extern METROPIA_API const FName BGM_Before;
+	extern METROPIA_API const FName BGM_After;
 	extern METROPIA_API const FName AMB_Kitchen;
 	extern METROPIA_API const FName SFX_FridgeOpen;
 	extern METROPIA_API const FName SFX_Chop;

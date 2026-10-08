@@ -1,7 +1,7 @@
 #include "MeropiaCookingThrowAbility.h"
 
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
-#include "GameFramework/Character.h"
+#include "Metropia/Character/MeropiaCookingLevelCharacter.h"
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 
@@ -15,9 +15,9 @@ void UMeropiaCookingThrowAbility::ActivateAbility(const FGameplayAbilitySpecHand
 	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo,
 	const FGameplayEventData* TriggerEventData)
 {
-	ACharacter* AvatarCharacter = Cast<ACharacter>(GetAvatarActorFromActorInfo());
-	UMeropiaCookingHeldItemComponent* HeldItemComponent = IsValid(AvatarCharacter)
-		? AvatarCharacter->FindComponentByClass<UMeropiaCookingHeldItemComponent>()
+	AMeropiaCookingLevelCharacter* AvatarCharacter = Cast<AMeropiaCookingLevelCharacter>(GetAvatarActorFromActorInfo());
+	const UMeropiaCookingHeldItemComponent* HeldItemComponent = IsValid(AvatarCharacter)
+		? AvatarCharacter->GetHeldItemComponent()
 		: nullptr;
 
 	const bool bIsHoldingItem = IsValid(HeldItemComponent) && HeldItemComponent->IsHolding();
@@ -33,13 +33,13 @@ void UMeropiaCookingThrowAbility::ActivateAbility(const FGameplayAbilitySpecHand
 		return;
 	}
 
-	const FVector ThrowDirection = AvatarCharacter->GetActorForwardVector();
-	const bool bThrown = HeldItemComponent->TryThrow(AvatarCharacter->GetActorLocation(), ThrowDirection, ThrowSpeed);
+	// 앞으로 던지지 않고, 캐릭터가 참조한 쓰레기통의 Billboard 위치에 드랍한 뒤 제거한다.
+	const bool bDiscarded = AvatarCharacter->TryDiscardHeldItemToTrashCan();
 
-	if (bThrown)
+	if (bDiscarded)
 	{
 		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_Throw, FVector::ZeroVector);
 	}
 
-	EndAbility(Handle, ActorInfo, ActivationInfo, true, !bThrown);
+	EndAbility(Handle, ActorInfo, ActivationInfo, true, !bDiscarded);
 }

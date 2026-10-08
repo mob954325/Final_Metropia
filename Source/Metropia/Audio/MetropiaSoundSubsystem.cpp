@@ -2,10 +2,12 @@
 * [260914] SFX 전용 Master Reverb 전송 및 ON/OFF 보간 구현
 * [260922] 맵 로드 후 저장된 마스터 볼륨을 사운드 믹스에 재적용
 * [260923] 음소거 중에도 BGM 재생을 유지하여 해제 시 소리가 돌아오도록 수정
+* [261003] 카테고리별 채널(동시성 그룹)을 만들어 동시 재생 수를 제한
 */
 // @date 2026-09-14
 // @date 2026-09-22
 // @date 2026-09-23
+// @date 2026-10-03
 #include "MetropiaSoundSubsystem.h"
 
 #include "AudioDevice.h"
@@ -19,6 +21,7 @@
 #include "MetropiaSoundSettings.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundClass.h"
+#include "Sound/SoundConcurrency.h"
 #include "Sound/SoundMix.h"
 #include "Sound/ReverbEffect.h"
 #include "TimerManager.h"
@@ -68,6 +71,7 @@ void UMetropiaSoundSubsystem::Deinitialize()
 	SFXReverbEffect = nullptr;
 	bSFXReverbEnabled = false;
 	SoundEntryMap.Empty();
+	ChannelMap.Empty();
 	SoundDataAsset = nullptr;
 	MasterSoundMix = nullptr;
 	MasterSoundClass = nullptr;
@@ -219,6 +223,50 @@ void UMetropiaSoundSubsystem::SetSoundDataAsset(UMetropiaSoundDataAsset* InSound
 {
 	SoundDataAsset = InSoundDataAsset;
 	RebuildSoundEntryMap();
+	RebuildChannels();
+}
+
+void UMetropiaSoundSubsystem::RebuildChannels()
+{
+	static constexpr EMetropiaSoundCategory Categories[] = {
+		EMetropiaSoundCategory::BGM,
+		EMetropiaSoundCategory::SFX,
+		EMetropiaSoundCategory::UI,
+		EMetropiaSoundCategory::AMB,
+		EMetropiaSoundCategory::System
+	};
+
+	for (const EMetropiaSoundCategory Category : Categories)
+	{
+		TObjectPtr<USoundConcurrency>& Channel = ChannelMap.FindOrAdd(Category);
+		if (!IsValid(Channel))
+		{
+			Channel = NewObject<USoundConcurrency>(this, NAME_None, RF_Transient);
+		}
+
+		const int32 ChannelCount = IsValid(SoundDataAsset)
+			? SoundDataAsset->GetChannelCount(Category)
+			: UMetropiaSoundDataAsset::GetDefaultChannelCount(Category);
+
+		FSoundConcurrencySettings& Settings = Channel->Concurrency;
+		Settings.SetMaxCount(ChannelCount);
+		// 채널이 가득 차면 가장 오래된 소리를 끊고 새 소리를 우선한다.
+		Settings.ResolutionRule = EMaxConcurrentResolutionRule::StopOldest;
+		// 끊길 때 짧게 페이드시켜 클릭 노이즈를 막는다.
+		Settings.VoiceStealReleaseTime = 0.05f;
+	}
+}
+
+USoundConcurrency* UMetropiaSoundSubsystem::FindChannel(EMetropiaSoundCategory Category) const
+{
+	const TObjectPtr<USoundConcurrency>* Channel = ChannelMap.Find(Category);
+	return Channel ? Channel->Get() : nullptr;
+}
+
+int32 UMetropiaSoundSubsystem::GetChannelCount(EMetropiaSoundCategory Category) const
+{
+	const USoundConcurrency* Channel = FindChannel(Category);
+	return IsValid(Channel) ? Channel->Concurrency.GetMaxCount() : UMetropiaSoundDataAsset::GetDefaultChannelCount(Category);
 }
 
 void UMetropiaSoundSubsystem::RebuildSoundEntryMap()
@@ -377,7 +425,7 @@ void UMetropiaSoundSubsystem::PlayManaged2D(
 		TargetVolume,
 		Entry->PitchMultiplier,
 		0.0f,
-		nullptr,
+		FindChannel(Entry->Category),
 		true,
 		false
 	);
@@ -434,7 +482,7 @@ void UMetropiaSoundSubsystem::PlayOneShot2D(
 		Entry->VolumeMultiplier * VolumeMultiplier * MasterVolume,
 		Entry->PitchMultiplier,
 		0.0f,
-		nullptr,
+		FindChannel(Entry->Category),
 		false,
 		true
 	);

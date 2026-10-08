@@ -1,3 +1,8 @@
+/*
+* [261002] 해상도·전체화면 적용 버튼(Widget_ApplyResolution)을 컨트롤러에 전달
+* @date 2026-10-02
+*/
+
 #include "MetropiaOptionWidget.h"
 
 #include "Components/Button.h"
@@ -30,7 +35,8 @@ void UMetropiaOptionWidget::NativeConstruct()
 		CheckBox_Mute.Get(),
 		Widget_Back->Button.Get(),
 		Widget_Lobby->Button.Get(),
-		Widget_Exit->Button.Get());
+		Widget_Exit->Button.Get(),
+		Widget_ApplyResolution.Get());
 }
 
 void UMetropiaOptionWidget::ResumeWidget_Implementation()

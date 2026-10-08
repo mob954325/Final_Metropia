@@ -2,16 +2,24 @@
 * [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 호출 추가
 * [260923] 새 손님을 주문 프레젠터에 등록
 * [260923] 주문 위젯 컨트롤러 조회를 공용 함수로 정리
+* [261005] 재고로 만들 수 있는 주문만 선택하고 불가능하면 무재고 주문으로 폴백
+* [261006] 영업 종료 시 OnCustomerSpawnEndSignature 호출
+* [261006] 미니게임 시작/종료 시 BGM_Cooking_After/BGM_Cooking_Before 전환
 * @date 2026-09-22
 * @date 2026-09-23
+* @date 2026-10-05
+* @date 2026-10-06
 */
 
 #include "MetropiaCookingCustomerSpawner.h"
 
 #include "MeropiaCookingCustomerTableActor.h"
 #include "Components/SphereComponent.h"
+#include "Engine/GameInstance.h"
 #include "Components/SplineComponent.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/TargetPoint.h"
+#include "Engine/BlockingVolume.h"
 #include "Kismet/GameplayStatics.h"
 #include "Metropia/Actor/Environment/MetropiaTrainTrailActor.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
@@ -21,7 +29,9 @@
 #include "Metropia/Game/Cooking/MeropiaCookingGameMode.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
+#include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
 #include "Metropia/Components/UI/Cooking/Order/CookingOrderWidgetController.h"
+#include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
 #include "Metropia/UI/Cooking/MetropiaCookingResultWidget.h"
 
 AMetropiaCookingCustomerSpawner::AMetropiaCookingCustomerSpawner()
@@ -33,11 +43,44 @@ AMetropiaCookingCustomerSpawner::AMetropiaCookingCustomerSpawner()
 	
 	TriggerSphere = CreateDefaultSubobject<USphereComponent>("TriggerSphere");
 	TriggerSphere->SetupAttachment(RootSceneComponent);
+	
+	GuideWidgetComponent = CreateDefaultSubobject<UWidgetComponent>(TEXT("GuideWidgetComponent"));
+	GuideWidgetComponent->SetupAttachment(RootSceneComponent);
 }
 
 void AMetropiaCookingCustomerSpawner::BeginPlay()
 {
+	// 블루프린트 시작 이벤트에서 영업을 시작해도 그 상태를 유지한다.
+	SetRoundBlockingEnabled(bRoundActive);
+	
+	UMetropiaGameProgressSubsystem* ProgressSubsystem = GetGameInstance()->GetSubsystem<UMetropiaGameProgressSubsystem>();
+
+	if (IsValid(ProgressSubsystem))
+	{
+		int32 visitCount = ProgressSubsystem->GetCookingLevelVisitCount();
+		if (visitCount == 1) // 최초 시작 시 조작 비활성화
+		{
+			SetActiveGuideWidget(false);
+			bIsActiveInteract = false;
+		}
+	}
+	
 	Super::BeginPlay();
+}
+
+void AMetropiaCookingCustomerSpawner::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	SetRoundBlockingEnabled(false);
+	Super::EndPlay(EndPlayReason);
+}
+
+void AMetropiaCookingCustomerSpawner::SetRoundBlockingEnabled(bool bEnabled)
+{
+	if (IsValid(RoundBlockingVolume))
+	{
+		// 볼륨의 기존 충돌 프로필은 유지하고 액터 충돌만 켜고 끈다.
+		RoundBlockingVolume->SetActorEnableCollision(bEnabled);
+	}
 }
 
 bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* Interactor)
@@ -47,31 +90,72 @@ bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* In
 		return false;
 	}
 	
-	if (bSpawningActive) // 이미 스폰 활성화가 되어있음.
+	if (bRoundActive || bSpawningActive || (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
+	{
+		return false;
+	}
+	
+	if (!bIsActiveInteract)
 	{
 		return false;
 	}
 	
 	StartSpawning();
-	GetWorldTimerManager().SetTimer(SpawnEndTimer, 
-		this, &AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd, SpawnDuration, false);
-	OnCustomerSpawnStartSignature.Broadcast(SpawnDuration);
-	
+	SetActiveGuideWidget(false); // 상호작용 위젯 비활성화
 	return true;
 }
 
-void AMetropiaCookingCustomerSpawner::StartSpawning()
+void AMetropiaCookingCustomerSpawner::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
 {
-	if (bSpawningActive)
+	if (!IsValid(Interactor))
 	{
 		return;
 	}
 	
-	bSpawningActive = true;
+	if(!bIsActiveInteract)
+	{
+		return;
+	}
 	
-	// 테이블 초기화
+	if (!bSpawningActive)
+	{
+		// 스폰이 안되는 상태에서만 상호작용을 보여준다.
+		SetActiveGuideWidget(bFocused);
+	}
+}
+
+void AMetropiaCookingCustomerSpawner::StartSpawning()
+{
+	UWorld* World = GetWorld();
+	if (!World || bRoundActive || bSpawningActive || (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
+	{
+		return;
+	}
+	
+	bRoundActive = true;
+	bSpawningActive = true;
+	SetRoundBlockingEnabled(true);
+	
+	// 테이블과 라운드 기록 초기화
 	ClearTable();
 	ClearScores();
+	LastWaitLineIndex = 0;
+	
+	const float Duration = FMath::Max(0.0f, SpawnDuration);
+	if (Duration > 0.0f)
+	{
+		World->GetTimerManager().SetTimer(SpawnEndTimer,
+			this, &ThisClass::HandleOnSpawnEnd, Duration, false);
+	}
+	OnCustomerSpawnStartSignature.Broadcast(Duration);
+	UMetropiaSoundFunctionLibrary::PlayBGM(this, MetropiaCookingSoundIds::BGM_After);
+
+	// 0초 타이머는 등록되지 않으므로 즉시 종료한다.
+	if (Duration <= 0.0f)
+	{
+		HandleOnSpawnEnd();
+		return;
+	}
 	
 	SpawnNextCustomer();
 }
@@ -156,10 +240,11 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 		return;
 	}
 	
-	if (!IsValid(DespawnSceneComponent))
+	ATargetPoint* EndPoint = GetRandomEndPoint(); // 랜덤 이탈 위치 지정하기.
+	if (!IsValid(EndPoint))
 	{
 		UE_LOG(LogTemp, Error,
-			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer DespawnSceneComponent is not set."));
+			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer has no valid EndPoints or DespawnSceneComponent."));
 		StopSpawning();
 		return;
 	}
@@ -168,7 +253,7 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 	if (!TryGetRandomOrder(SelectedOrder))
 	{
 		UE_LOG(LogTemp, Error,
-			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer has no valid weighted order."));
+			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer has no order that current stock can make, and no stock-free fallback order."));
 		StopSpawning();
 		return;
 	}
@@ -187,7 +272,7 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 		return;
 	}
 	SpawnedCustomers.Add(SpawnedActor);	
-	SpawnedActor->SetReturnPosition(DespawnSceneComponent->GetActorLocation());		// 돌아갈 지점 설정
+	SpawnedActor->SetReturnPosition(EndPoint->GetActorLocation());		// 돌아갈 지점 설정
 	SpawnedActor->SetOrder(SelectedOrder);													    // 주문 설정	
 	SpawnedActor->OnCustomerDespawnDelegate.AddDynamic(this, &ThisClass::OnCustomerDestroyed);  // 디스폰 이벤트 설정
 	if (UCookingOrderWidgetController* OrderController = UMetropiaWidgetFunctionLibrary::GetCookingOrderWidgetController(this))
@@ -227,6 +312,26 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 	ScheduleNextSpawn();
 
 	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CustomerArrive, FVector::ZeroVector);
+}
+
+ATargetPoint* AMetropiaCookingCustomerSpawner::GetRandomEndPoint() const
+{
+	TArray<ATargetPoint*> ValidEndPoints;
+	for (const TObjectPtr<ATargetPoint>& EndPoint : EndPoints)
+	{
+		if (IsValid(EndPoint.Get()))
+		{
+			ValidEndPoints.Add(EndPoint.Get());
+		}
+	}
+
+	if (!ValidEndPoints.IsEmpty())
+	{
+		return ValidEndPoints[FMath::RandHelper(ValidEndPoints.Num())];
+	}
+
+	// 기존 레벨의 단일 퇴장 지점 설정도 계속 사용할 수 있도록 한다.
+	return IsValid(DespawnSceneComponent) ? DespawnSceneComponent.Get() : nullptr;
 }
 
 void AMetropiaCookingCustomerSpawner::ScheduleNextSpawn()
@@ -300,8 +405,12 @@ void AMetropiaCookingCustomerSpawner::ShowResultWidget()
 			SuccessCount =
 				FMath::Max(0, GameMode->GetScore() - RoundStartScore);
 
-			EarnedMoney =
-				FMath::Max(0, GameMode->GetMoney() - RoundStartMoney);
+			// 소지금 증감과 별개로 이번 영업의 실제 판매 금액만 합산한다.
+			for (const FMetropiaCookingItemSales& Sales : GameMode->GetItemSales())
+			{
+				EarnedMoney += Sales.EarnedMoney;
+			}
+			ResultWidget->SetItemSales(GameMode->GetItemSales());
 		}
 	}
 
@@ -332,54 +441,165 @@ void AMetropiaCookingCustomerSpawner::ShowResultWidget()
 
 void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 {
-	// 스폰 중단 및 손님 제거
+	if (!bRoundActive)
+	{
+		return;
+	}
+
+	// 마지막 손님의 퇴장을 기다리지 않고 종료 시점에 바로 정산한다.
 	StopSpawning();
-	// DespawnAll();
-	bIsTimerEnd = true;
+	GetWorldTimerManager().ClearTimer(SpawnEndTimer);
+	SetRoundBlockingEnabled(false);
+	ShowResultWidget();
+
+	// 남은 손님을 제거할 때 스폰이 다시 예약되지 않도록 먼저 라운드를 종료한다.
+	bRoundActive = false;
+	DespawnAll();
+	ClearTable();
+	LastWaitLineIndex = 0;
+
+	OnCustomerSpawnEndSignature.Broadcast();
+	UMetropiaSoundFunctionLibrary::PlayBGM(this, MetropiaCookingSoundIds::BGM_Before);
+}
+
+namespace
+{
+	bool HasStockRequirement(const FMetropiaCookingOrderDef& Order)
+	{
+		for (const TPair<EMeropiaCookingIngredientType, int32>& Pair : Order.RequiredStock)
+		{
+			if (Pair.Value > 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 }
 
 /**
  * @brief PickRate값에 따라서 주문을 랜덤으로 정하는 함수
  * @author 이성호
+ * @details 재고로 만들 수 있는 주문만 후보로 삼는다. 후보가 하나도 없으면 필요 재고가 없는 주문(충무김밥)을
+ *			PickRate와 무관하게 동일 확률로 골라 폴백한다. 폴백할 주문도 없으면 false를 반환한다.
  */
 bool AMetropiaCookingCustomerSpawner::TryGetRandomOrder(FMetropiaCookingOrderDef& OutOrder) const
 {
+	const UGameInstance* GameInstance = GetGameInstance();
+	const UMeropiaCookingIngredientStockSubsystem* StockSubsystem = IsValid(GameInstance)
+		? GameInstance->GetSubsystem<UMeropiaCookingIngredientStockSubsystem>() : nullptr;
+	const TMap<EMeropiaCookingIngredientType, int32> OutstandingDemand = CollectOutstandingStockDemand();
+
 	float TotalWeight = 0.f;
 	for (const FMetropiaCookingOrderDef& Order : CookingOrders)
 	{
-		if (Order.ItemActor && Order.PickRate > 0.f)
+		if (Order.ItemActor && Order.PickRate > 0.f && CanFulfillOrder(Order, OutstandingDemand, StockSubsystem))
 		{
 			TotalWeight += Order.PickRate;
 		}
 	}
-	
-	if (TotalWeight <= 0.f)
+
+	if (TotalWeight > 0.f)
+	{
+		float RandomWeight = FMath::FRand() * TotalWeight;
+		const FMetropiaCookingOrderDef* LastValidOrder = nullptr;
+
+		for (const FMetropiaCookingOrderDef& Order : CookingOrders)
+		{
+			if (!Order.ItemActor || Order.PickRate <= 0.f
+				|| !CanFulfillOrder(Order, OutstandingDemand, StockSubsystem))
+			{
+				continue;
+			}
+
+			LastValidOrder = &Order;
+			if (RandomWeight < Order.PickRate)
+			{
+				OutOrder = Order;
+				return true;
+			}
+
+			RandomWeight -= Order.PickRate;
+		}
+
+		OutOrder = *LastValidOrder;
+		return true;
+	}
+
+	// 재고로 만들 수 있는 주문이 없다. 게임 중 재고가 늘지 않으므로 무재고 주문으로 폴백한다.
+	TArray<const FMetropiaCookingOrderDef*> FallbackOrders;
+	for (const FMetropiaCookingOrderDef& Order : CookingOrders)
+	{
+		if (Order.ItemActor && !HasStockRequirement(Order))
+		{
+			FallbackOrders.Add(&Order);
+		}
+	}
+
+	if (FallbackOrders.IsEmpty())
 	{
 		return false;
 	}
 
-	float RandomWeight = FMath::FRand() * TotalWeight;
-	const FMetropiaCookingOrderDef* LastValidOrder = nullptr;
+	OutOrder = *FallbackOrders[FMath::RandHelper(FallbackOrders.Num())];
+	return true;
+}
 
-	for (const FMetropiaCookingOrderDef& Order : CookingOrders)
+TMap<EMeropiaCookingIngredientType, int32> AMetropiaCookingCustomerSpawner::CollectOutstandingStockDemand() const
+{
+	TMap<EMeropiaCookingIngredientType, int32> Demand;
+	for (const AMetropiaCookingCustomerCharacter* Customer : SpawnedCustomers)
 	{
-		if (!Order.ItemActor || Order.PickRate <= 0.f)
+		if (!IsValid(Customer))
 		{
 			continue;
 		}
 
-		LastValidOrder = &Order;
-		if (RandomWeight < Order.PickRate)
+		// 서빙을 마쳤거나 떠나는 손님의 주문은 더 이상 재료를 요구하지 않는다.
+		const EMetropiaCookingCustomerState State = Customer->GetState();
+		if (State == EMetropiaCookingCustomerState::Served || State == EMetropiaCookingCustomerState::Leaving)
 		{
-			OutOrder = Order;
-			return true;
+			continue;
 		}
 
-		RandomWeight -= Order.PickRate;
+		for (const TPair<EMeropiaCookingIngredientType, int32>& Pair : Customer->GetOrder().RequiredStock)
+		{
+			if (Pair.Value > 0)
+			{
+				int32& Total = Demand.FindOrAdd(Pair.Key);
+				Total = static_cast<int32>(FMath::Min(static_cast<int64>(Total) + Pair.Value,
+					static_cast<int64>(MAX_int32)));
+			}
+		}
+	}
+	return Demand;
+}
+
+bool AMetropiaCookingCustomerSpawner::CanFulfillOrder(const FMetropiaCookingOrderDef& Order,
+	const TMap<EMeropiaCookingIngredientType, int32>& OutstandingDemand,
+	const UMeropiaCookingIngredientStockSubsystem* StockSubsystem)
+{
+	if (!HasStockRequirement(Order))
+	{
+		return true;
 	}
 
-	OutOrder = *LastValidOrder;
-	return true;
+	if (!IsValid(StockSubsystem))
+	{
+		return false;
+	}
+
+	// 이 주문이 쓰는 재료 타입만 비교한다. 다른 재료의 수요가 이 주문의 가능 여부를 막지 않게 한다.
+	TMap<EMeropiaCookingIngredientType, int32> Needed;
+	for (const TPair<EMeropiaCookingIngredientType, int32>& Pair : Order.RequiredStock)
+	{
+		if (Pair.Value > 0)
+		{
+			const int64 Total = static_cast<int64>(OutstandingDemand.FindRef(Pair.Key)) + Pair.Value;
+			Needed.Add(Pair.Key, static_cast<int32>(FMath::Min(Total, static_cast<int64>(MAX_int32))));
+		}
+	}
+	return StockSubsystem->HasStockForAll(Needed);
 }
 
 void AMetropiaCookingCustomerSpawner::ClearTable()
@@ -399,6 +619,12 @@ void AMetropiaCookingCustomerSpawner::ClearScores()
 	RoundSpawnCount = 0;
 	RoundStartScore = 0;
 	RoundStartMoney = 0;
+	if (AMeropiaCookingGameMode* GameMode = Cast<AMeropiaCookingGameMode>(GetWorld()->GetAuthGameMode()))
+	{
+		RoundStartScore = GameMode->GetScore();
+		RoundStartMoney = GameMode->GetMoney();
+		GameMode->ResetItemSales(CookingOrders);
+	}
 }
 
 /**
@@ -411,14 +637,16 @@ void AMetropiaCookingCustomerSpawner::OnCustomerDestroyed(AMetropiaCookingCustom
 	// 1. 대기줄이면 앞으로 땡긴다.
 	// 2. 테이블에 있던 캐릭터가 파괴되면 가장 앞에 있는 캐릭터를 찾아서 빈 테이블에 이동시킨다.
 	
-	ScheduleNextSpawn();
-	
 	if (!character)
 	{
 		return;
 	}
 	const int RemoveCustomerIndex = character->GetTargetWaitSplineIndex();
 	SpawnedCustomers.Remove(character);
+	if (!bRoundActive)
+	{
+		return;
+	}
 	
 	// 테이블 채우기
 	if (RemoveCustomerIndex < 0) 
@@ -433,17 +661,10 @@ void AMetropiaCookingCustomerSpawner::OnCustomerDestroyed(AMetropiaCookingCustom
 		MoveUp(RemoveCustomerIndex);			
 	}
 	
-	if (!bIsTimerEnd && IsSpawnPossible()) // 끝나지 않고 스폰이 가능하면 스폰하기
+	if (IsSpawnPossible()) // 라운드 진행 중 빈자리가 생기면 스폰을 재개한다.
 	{
-		SpawnNextCustomer();
 		bSpawningActive = true;
-	}
-	
-	// 마지막 손님이고 시간이 종료되면 결과 창보여주기
-	if (bIsTimerEnd && SpawnedCustomers.IsEmpty()) // 
-	{
-		ShowResultWidget();		
-		bIsTimerEnd = false;
+		SpawnNextCustomer();
 	}
 }
 
@@ -515,4 +736,12 @@ bool AMetropiaCookingCustomerSpawner::IsSpawnPossible() const
 	const int32 WaitLineCapacity = IsValid(WaitSplineActor) ? WaitSplineActor->GetSplinePointsCount() : 0;
 	const int32 CustomerCapacity = TableActors.Num() + WaitLineCapacity;
 	return SpawnedCustomers.Num() < CustomerCapacity;
+}
+
+void AMetropiaCookingCustomerSpawner::SetActiveGuideWidget(bool bActive)
+{
+	if (GuideWidgetComponent)
+	{
+		GuideWidgetComponent->SetVisibility(bActive);		
+	}
 }

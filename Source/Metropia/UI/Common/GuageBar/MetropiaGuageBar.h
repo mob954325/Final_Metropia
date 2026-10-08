@@ -1,4 +1,14 @@
 /*
+* [260927] 게이지 종횡비 수동 크기 입력과 자동 크기 옵션 추가
+* @date 2026-09-27
+*/
+
+/*
+* [260927] 외부 위젯에서 채움 색상을 즉시 갱신하는 함수 추가
+* @date 2026-09-27
+*/
+
+/*
 * [260918] UProgressBar를 UImage 머티리얼 기반 게이지 표현으로 전환
 * @date 2026-09-18
 */
@@ -36,6 +46,9 @@ public:
 	UFUNCTION(BlueprintPure)
 	float GetValue() const;
 
+	UFUNCTION(BlueprintCallable)
+	void SetFillColor(FLinearColor InFillColor);
+
 	// 채움 색 (머티리얼 FillColor 벡터 파라미터)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guage|Style")
 	FLinearColor FillColor = FLinearColor::Red;
@@ -55,6 +68,17 @@ public:
 	// 외곽선 두께 (머티리얼 OutlineThick 스칼라 파라미터)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guage|Style")
 	float OutlineThick = 0.03f;
+
+	// 기존 이미지 슬롯 크기로 종횡비를 계산할지 선택합니다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guage|Size")
+	bool bAutoSize = true;
+
+	// 수동 모드에서 AspectRatio 계산에 사용할 크기입니다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guage|Size", meta = (EditCondition = "!bAutoSize", ClampMin = "0.01"))
+	float Width = 100.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Guage|Size", meta = (EditCondition = "!bAutoSize", ClampMin = "0.01"))
+	float Height = 100.0f;
 
 private:
 	void StartGuageInterpolationTimer();
@@ -86,9 +110,6 @@ private:
 
 	float CurrentValue = 0.0f;
 	float TargetValue = 0.0f;
-
-	// AspectRatio 파라미터 갱신 여부 판단용 (캔버스 사이즈 변경 감지)
-	FVector2D LastGuageSize = FVector2D::ZeroVector;
 
 	FTimerHandle GuageInterpolationTimerHandle;
 };

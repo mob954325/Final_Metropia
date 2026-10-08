@@ -1,0 +1,68 @@
+/*
+* [260930] 계속하기 버튼(WBP_Button_Return) 클릭 시 ContinueLevel로 이동
+* [261001] 전리품 그리드(WBP_Grid_Loot) 바인딩 추가
+* [261002] 탐험 경로 이미지를 영상 위젯(Image_PathHistory)으로 교체, 영상 에셋 참조 추가
+* [261002] 영상 에셋 참조를 CombatSystemWidgetController(맵별)로 이관, 결과 종류를 받는 InitializeResult 추가
+* [261002] BP_Exit의 CreateWidget 경로에서 재생되지 않던 문제 수정: InitializeResult 제거, NativeConstruct에서 스스로 종류를 판별해 재생
+* @date 2026-09-30
+* @date 2026-10-01
+* @date 2026-10-02
+*/
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "CommonActivatableWidget.h"
+#include "BattleResultActivatableWidget.generated.h"
+
+class UInv_InventoryGrid;
+class UMetropiaButton;
+class UMetropiaMediaImage;
+
+/**
+ * @details
+ * @details [260930] 계속하기 버튼을 누르면 ContinueLevel로 이동하고, 지정되지 않았으면 화면에 오류를 출력한다.
+ * @details [261001] 전리품 그리드에 플레이어 인벤토리 아이템을 카테고리 구분 없이 표시한다. 장착 중인 장비는 제외되고 입력은 받지 않는다.
+ * @details [261002] 탐험 경로 영상(PathHistoryVideo)을 위젯이 생성될 때 Image_PathHistory로 한 번 재생한다. 성공/실패 WBP가 각자 영상을 지정한다.
+ * @details [261002] 영상은 위젯이 아니라 CombatSystemWidgetController가 맵별로 들고 있다. 결과창을 띄우는 쪽이 InitializeResult로 성공/실패를 넘기면
+ *			그 컨트롤러에서 현재 맵의 영상을 받아 한 번 재생한다. 위젯의 PathHistoryVideo 속성은 제거했다.
+ * @details [261002] 성공 결과창은 BP_Exit가 CreateWidget으로 직접 만들어 ShowBattleResult를 거치지 않는다. 그래서 만든 쪽이 값을 넘기는 방식을 버리고,
+ *			위젯이 화면에 구성될 때(NativeConstruct) UCombatDeathEffectController로 자신이 성공용인지 판별해 영상을 받아 재생한다.
+ * @authors 강성근
+ */
+UCLASS()
+class METROPIA_API UBattleResultActivatableWidget : public UCommonActivatableWidget
+{
+	GENERATED_BODY()
+
+protected:
+	virtual void NativeOnInitialized() override;
+	virtual void NativeConstruct() override;
+
+	// 계속하기 버튼
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	TObjectPtr<UMetropiaButton> WBP_Button_Return;
+
+	// 플레이어 인벤토리를 보여주는 전리품 그리드
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	TObjectPtr<UInv_InventoryGrid> WBP_Grid_Loot;
+
+	// 탐험 경로 영상을 재생하는 이미지
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	TObjectPtr<UMetropiaMediaImage> Image_PathHistory;
+
+	// 계속하기 버튼을 눌렀을 때 이동할 레벨 (성공: CookingLevel, 실패: DungeonTest)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Level")
+	TSoftObjectPtr<UWorld> ContinueLevel;
+
+private:
+	// 실제 결과 BP의 성공 여부 기록을 검증한다.
+	friend class FMetropiaBattleStockResultRecordingTest;
+
+	// 성공/실패에 맞는 탐험 경로 영상을 컨트롤러에서 받아 한 번 재생한다. 영상이 지정되지 않았거나 열기에 실패하면 화면에 오류를 출력한다.
+	void PlayPathHistoryVideo();
+	void RecordBattleOutcome();
+
+	UFUNCTION()
+	void HandleContinueButtonClicked();
+};

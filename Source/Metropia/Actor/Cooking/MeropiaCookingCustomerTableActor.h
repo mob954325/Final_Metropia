@@ -12,6 +12,7 @@ class AMetropiaCookingCustomerCharacter;
 class UWidgetComponent;
 class UCookingMoneyGainPopupWidget;
 class USplineComponent;
+class UBillboardComponent;
 
 /**
  * @brief 요리 레벨의 손님 테이블. 던져서 도착한 완성 음식을 받아 서빙 처리한다.
@@ -32,7 +33,7 @@ class USplineComponent;
  *          인터렉션 가능하단 하이라이트 추가
  */
 UCLASS()
-class METROPIA_API AMeropiaCookingCustomerTableActor : public AActor, public IMetropiaWorldInteractableInterface, public IMeropiaCookingItemReceiverInterface
+class METROPIA_API AMeropiaCookingCustomerTableActor : public AActor, public IMeropiaCookingItemReceiverInterface/*, public IMetropiaWorldInteractableInterface*/
 {
 	GENERATED_BODY()
 
@@ -48,6 +49,13 @@ public:
 	void CompleteServing(AActor* ItemActor);
 	
 	bool IsEmpty() const;
+
+	UFUNCTION(BlueprintPure, Category="Cooking|CustomerTable")
+	AMetropiaCookingCustomerCharacter* GetCustomer() const { return CurrentCustomer; }
+
+	// 클릭한 손님이 현재 테이블의 손님인지 확인한 뒤 첫 번째 음식을 서빙한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|CustomerTable")
+	bool TryServeHeldFood(AActor* Interactor, AMetropiaCookingCustomerCharacter* ExpectedCustomer);
 	
 	UFUNCTION()
 	void SetCustomer(AMetropiaCookingCustomerCharacter* NewCustomer);
@@ -80,11 +88,12 @@ public:
 	
 protected:
 	virtual void BeginPlay() override;
-	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
-	virtual void SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused) override;
+	/*virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+	virtual void SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused) override;*/
 	virtual bool TryReceiveItem_Implementation(AActor* ItemActor) override;
 	FName GetServedFoodId(const AActor* ItemActor);
 	
+	bool CanStartServing() const;
 	void CreateCookingTimer(AActor* ItemActor);
 
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CustomerTable", meta=(Categories="GameItems"))
@@ -112,11 +121,11 @@ protected:
 	TObjectPtr<UStaticMeshComponent> RootMesh;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CustomerTable")
-	TObjectPtr<UArrowComponent> CustomerWaitLocationComponent;
+	TObjectPtr<UBillboardComponent> CustomerWaitLocationComponent;
 
 	// 음식이 놓일 상판 위 지점. CustomerWaitLocationComponent와 같은 앵커 패턴이다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CustomerTable")
-	TObjectPtr<UArrowComponent> FoodPlacementLocationComponent;	
+	TObjectPtr<UBillboardComponent> FoodPlacementLocationComponent;	
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CustomerTable")
 	TObjectPtr<UStaticMeshComponent> FocusOverlayMeshComponent;
@@ -131,6 +140,10 @@ private:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner", meta=(AllowPrivateAccess=true))
 	TObjectPtr<USplineComponent> CustomerWaitSplineComponent; // 손님이 대기할 줄에 사용할 컴포넌트
 	
+	// 서빙 중인 음식을 추적하여 중복 수락과 취소 시 잔류를 방지한다.
+	UPROPERTY()
+	TObjectPtr<AActor> ServingItemActor;
+
 	UPROPERTY()
 	FTimerHandle ServingTimerHandle;	// 서빙 시간 딜레이 타이머
 	

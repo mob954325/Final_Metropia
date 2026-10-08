@@ -68,6 +68,7 @@ FDamageEffectParams UMetropiaDamageGameplayAbility::MakeDamageEffectParamsFromCl
 	DamageEffectParams.AbilityLevel = GetAbilityLevel();
 	DamageEffectParams.DamageType = DamageTag;
 	DamageEffectParams.BaseDamage = GetResolvedDamage();
+	DamageEffectParams.KnockBackPower = GetResolvedKnockBackPower();
 
 	if (IsValid(TargetActor))
 	{
@@ -96,6 +97,10 @@ FDamageEffectParams UMetropiaDamageGameplayAbility::MakeDamageEffectParamsFromCl
 float UMetropiaDamageGameplayAbility::GetResolvedDamage() const
 {
 	const float DefaultDamage = Damage.GetValueAtLevel(GetAbilityLevel());
+	if (!bUseEquippedWeaponAttackPower)
+	{
+		return DefaultDamage;
+	}
 
 	const UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponent();
 	if (!IsValid(InventoryComponent))
@@ -108,4 +113,23 @@ float UMetropiaDamageGameplayAbility::GetResolvedDamage() const
 	return ItemCatalogRow && ItemCatalogRow->AttackPower > 0.0f
 		? ItemCatalogRow->AttackPower
 		: DefaultDamage;
+}
+
+float UMetropiaDamageGameplayAbility::GetResolvedKnockBackPower() const
+{
+	// 스킬처럼 무기와 상관없는 어빌리티는 무기 넉백 대신 자기 값을 쓴다.
+	if (!bUseEquippedWeaponAttackPower)
+	{
+		return SkillKnockBackPower;
+	}
+
+	const UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponent();
+	if (!IsValid(InventoryComponent))
+	{
+		return 0.f;
+	}
+
+	const FInv_ItemCatalogRow* ItemCatalogRow = InventoryComponent->GetEquippedWeaponCatalogRow();
+
+	return ItemCatalogRow ? FMath::Max(0.f, ItemCatalogRow->KnockBackPower) : 0.f;
 }

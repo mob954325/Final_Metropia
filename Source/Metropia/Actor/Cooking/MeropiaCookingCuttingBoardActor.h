@@ -10,6 +10,8 @@
 
 class UMeropiaCookingHeldItemComponent;
 class USphereComponent;
+class UCameraShakeBase;
+class UMaterialInterface;
 class UMeropiaCookingProgressWidgetComponent;
 class UWidgetComponent;
 class AMeropiaCookingItemActor;
@@ -55,10 +57,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Cooking|CuttingBoard")
 	bool RefreshGuideIcon();
 
+	UFUNCTION(BlueprintPure, Category="Cooking|CuttingBoard")
+	bool CanCook(AActor* Interactor) const;
+
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+	virtual void SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused) override;
 	virtual bool TryReceiveItem_Implementation(AActor* ItemActor) override;
 
 	virtual float GetCookingProgressRatio_Implementation() const override;
@@ -72,7 +79,11 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard", meta=(Categories="GameItems"))
 	TSubclassOf<AMeropiaCookingItemActor> VegitableMeatKimbap; // 채소 + 고기 + 김밥
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard", meta=(Categories="GameItems"))
-	TSubclassOf<AMeropiaCookingItemActor> NormalKimbap; // 김밥만 있을 때
+	TSubclassOf<AMeropiaCookingItemActor> NormalKimbap; // 김밥만 있을 때 (충무김밥)
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard", meta=(Categories="GameItems"))
+	TSubclassOf<AMeropiaCookingItemActor> EctoplasmKimbap; // 엑토플라즘 + 김밥 (치즈김밥)
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard", meta=(Categories="GameItems"))
+	TSubclassOf<AMeropiaCookingItemActor> MeatEctoplasmKimbap; // 고기 + 엑토플라즘 + 김밥 (고단백 김밥)
 
 	
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard")
@@ -90,6 +101,9 @@ protected:
 	
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard", meta=(Categories="GameItems"))
 	FGameplayTag MeatIngredientTag;
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard", meta=(Categories="GameItems"))
+	FGameplayTag EctoplasmIngredientTag;
 	
 	// GuideIconWidget에 표시할 아이콘의 출처. RawIngredientTag와 매칭되는 원재료 중
 	// 대표 클래스 하나를 지정한다(수락 판정 자체는 여전히 RawIngredientTag로 한다).
@@ -125,15 +139,29 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category="Cooking|CuttingBoard")
 	TObjectPtr<USceneComponent> SceneRoot;
 
+	// 플레이어가 이 도마를 포커스했고 그 플레이어가 조합 가능(CanCook)할 때만 TableMesh/CuttingBoardMesh에 덮어씌우는 머티리얼.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CuttingBoard")
+	TObjectPtr<UMaterialInterface> FocusOverlayMaterial;
+
 private:
+	// 포커스 중인 플레이어의 CanCook 결과에 맞춰 오버레이를 켜고 끈다.
+	// 플레이어가 든 아이템이 바뀌거나 도마 상태가 바뀔 때마다 호출된다.
+	UFUNCTION()
+	void RefreshFocusHighlight();
+	void UnbindFocusedHeldComponent();
+
+	// 현재 이 도마를 포커스 중인 플레이어의 HeldComponent.
+	TWeakObjectPtr<UMeropiaCookingHeldItemComponent> FocusedHeldComponent;
+	bool bIsFocused = false;
+
 	void PutActorOnItemPositionOffset(AMeropiaCookingItemActor* ItemACtor);
 	bool TryAcceptRawIngredient(AActor* ItemActor);
-	void AdvanceChopProgress();
+	void AdvanceChopProgress(AActor* Interactor);
 	bool TryReplaceWithChoppedItem();
 	void ShakeCamera(AActor* Interactor);
 	
 	AMeropiaCookingItemActor* CheckIngredient(UMeropiaCookingHeldItemComponent* heldComp); // 조합 확인
-	AMeropiaCookingItemActor* GetCookingItem(int kimbapCount, int meatCount, int vegitableCount); // 아이템 반환
+	TSubclassOf<AMeropiaCookingItemActor> ResolveCookingItemClass(const UMeropiaCookingHeldItemComponent* HeldComponent) const;
 
 	// 상태 전환을 한 곳으로 모은다. 가이드 아이콘 표시/숨김이 여기에만 존재하도록 하기 위해서다.
 	void SetState(EMeropiaCookingCuttingBoardState NewState);

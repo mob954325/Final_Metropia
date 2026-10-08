@@ -23,7 +23,7 @@ enum EScreenDoorState
  * @author 이성호
  */
 UCLASS()
-class METROPIA_API AMeropiaScreenDoorActor : public AActor, public IMetropiaWorldInteractableInterface
+class METROPIA_API AMeropiaScreenDoorActor : public AActor/*, public IMetropiaWorldInteractableInterface*/
 {
 	GENERATED_BODY()
 	
@@ -36,5 +36,25 @@ protected:
 public:	
 	virtual void Tick(float DeltaTime) override;
 	
-	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+	// virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+
+	void UpdateHighlightFade();
+	
+	UFUNCTION(BlueprintCallable, Category = "Highlight")
+	void StartHighlightFade(UMaterialInstanceDynamic* TargetMID,bool bFadeIn);
+	
+protected:	
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> CurrentHighlightMID;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Highlight")
+	TObjectPtr<UCurveFloat> HighlightCurve;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Highlight")
+	FName HighlightParameterName = TEXT("AlphaAmount");
+
+	FTimerHandle HighlightTimerHandle;
+
+	float HighlightStartTime = 0.0f;
+	bool bHighlightFadeIn = true;
 };

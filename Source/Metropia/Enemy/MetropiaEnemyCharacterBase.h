@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
@@ -8,6 +8,7 @@
 #include "GameFramework/Character.h"
 #include "MetropiaEnemyDatas.h"
 #include "MetropiaEnemyStatsDataAsset.h"
+#include "Metropia/MetropiaAbilityTypes.h"
 #include "MetropiaEnemyCharacterBase.generated.h"
 
 class USphereComponent;
@@ -24,6 +25,7 @@ class UMetropiaAbilitySystemComponent;
 class UMetropiaCombatComponent;
 class UMetropiaAbilitySetupComponent;
 class UMetropiaHitStopComponent;
+class UMaterialInterface;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnEnemyDead);
 
@@ -59,7 +61,7 @@ public:
 	EEnemyState GetState() const;
 
 	UFUNCTION(BlueprintCallable)
-	void SetState(EEnemyState newState);
+	virtual void SetState(EEnemyState newState);
 
 	UFUNCTION(BlueprintCallable)
 	bool TryAttack(AActor* targetActor, const FGameplayTag& attackTag);
@@ -84,7 +86,20 @@ public:
 	void SetInvulnerable(bool bNewInvulnerable);
 
 	FOnEnemyDead OnDead; // 사망 시 호출되는 델리게이트
-	
+
+	// 아이템 드랍(주머니 생성) 없이 사망시킨다. 그 외 사망 연출과 OnDead 브로드캐스트는 일반 사망(Die)과 같다.
+	// 열차 출발 트리거 박스 처치처럼 보상이 없어야 하는 사망에 사용한다. (서버 전용)
+	void DieWithoutDrop(AActor* SourceActor);
+
+	// true인 동안 Chase 상태로 들어가지 못한다. (SetState와 AI 컨트롤러의 플레이어 재탐색이 모두 막힌다.)
+	// 필드에 배치된 미믹/거미처럼 깨어나기 전에는 Idle로 대기해야 하는 개체에 켜 둔다.
+	// 깨어나는 시점(Wake, 거미 활성화)이나 스포너 소환 시점에 SetChaseBlocked(false)로 풀어 준다.
+	UFUNCTION(BlueprintCallable, Category="AI")
+	void SetChaseBlocked(bool bBlocked);
+
+	UFUNCTION(BlueprintPure, Category="AI")
+	bool IsChaseBlocked() const { return bBlockChase; }
+
 protected:
 	// 서버를 제외한 모든 클라이언트한테 몽타주 실행 요청
 	UFUNCTION(NetMulticast, Reliable)
@@ -109,6 +124,14 @@ protected:
 	// 임시로 추가한 사망 시 인벤토리 내용 제거 함수
 	void SetRandomDropOnDead();
 
+	// 활성화되어 있으면 바로 추격(Chase)하지 못하게 막는다. 기본값은 false(기존 동작 유지).
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="AI")
+	bool bBlockChase = false;
+
+	// true인 동안 Die_Implementation에서 SetRandomDropOnDead를 건너뛴다.
+	// DieWithoutDrop이 사망 호출 동안만 켰다가 되돌리므로, 일반 사망에는 영향을 주지 않는다.
+	bool bSkipDropOnDead = false;
+
 	// 공격 시 추가 실행할 함수
 	virtual void OnTryAttack();
 	
@@ -125,8 +148,43 @@ protected:
 
 	FTimerHandle CapsuleLocationSyncTimerHandle;
 
+	// 사망 래그돌 넉백 세기. 처치한 무기에 KnockBackPower가 없을 때(0)만 쓰는 기본값이다. ( 260929 : KAN-799 )
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Combat")
 	float KnockBackPower = 3850.f;
+
+	// 방금 맞은 공격의 넉백 설정. OnHit/Die 직전에 AttributeSet이 넣어준다.
+	// 무기 넉백이 0이면 KnockBackPower를 쓴다. 공중 넉백은 RPG/수류탄만 켜져 있다.
+	float IncomingWeaponKnockBackPower = 0.f;
+	FMetropiaAirKnockBack IncomingAirKnockBack;
+
+	// 공중 넉백으로 떠 있는 중인지. 떠 있는 동안 AI를 멈추고, 착지하면 원래 상태로 돌린다. ( 260929 : KAN-799 )
+	bool bInAirKnockBack = false;
+	EEnemyState StateBeforeAirKnockBack = EEnemyState::Idle;
+	FTimerHandle AirKnockBackTimeoutHandle;
+
+	// 착지 판정이 안 오는 경우(낭떠러지 등)를 대비한 공중 넉백 최대 유지 시간.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Combat", meta=(ClampMin="0.1"))
+	float AirKnockBackTimeout = 2.f;
+
+	// 살아있는 적을 공중으로 띄운다. 땅 위에 있지 않은 적(비행형 등)은 띄우지 않고 false를 돌려준다.
+	bool TryLaunchAirKnockBack(AActor* Attacker);
+	void EndAirKnockBack();
+
+	virtual void Landed(const FHitResult& Hit) override;
+
+public:
+	void SetIncomingKnockBack(float InWeaponKnockBackPower, const FMetropiaAirKnockBack& InAirKnockBack);
+
+	// 무기 넉백이 있으면 무기 값, 없으면 몬스터 기본값. 월드 없이 테스트하기 위해 분리했다.
+	static float ResolveDeathKnockBackPower(float WeaponKnockBackPower, float DefaultKnockBackPower);
+
+	// 공중 넉백 발사 속도. 공격자 반대(= 발사 방향) 수평 속도 + 위쪽 속도. 위치가 겹치면 위로만 뜬다.
+	static FVector CalculateAirLaunchVelocity(const FVector& SelfLocation, const FVector& AttackerLocation, const FMetropiaAirKnockBack& AirKnockBack);
+
+	// 사망 래그돌 임펄스. 공중 넉백이 켜져 있으면 위쪽 성분이 더해진다.
+	static FVector CalculateDeathImpulse(const FVector& SelfLocation, const FVector& AttackerLocation, float Power, const FMetropiaAirKnockBack& AirKnockBack);
+
+protected:
 
 	// 살아있는 상태로 피격당했을 때 공격자 반대 방향으로 밀려나는 함수.
 	// 살아있는 적은 래그돌이 아니라 CharacterMovement로 움직이므로 임펄스가 아니라 LaunchCharacter를 쓴다. ( 260908 : KAN-590 )
@@ -142,6 +200,24 @@ protected:
 	// 생존 피격 넉백 세기. 사망 래그돌용 KnockBackPower와 단위도 목적도 달라서 따로 둔다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Combat", meta=(ClampMin="0.0"))
 	float HitKnockBackPower = 260.f;
+
+	// Skeletal mesh overlay used for a brief hit flash. Assign in enemy Blueprint defaults.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Hit Reaction")
+	TObjectPtr<UMaterialInterface> HitOverlayMaterial;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Hit Reaction", meta=(ClampMin="0.01"))
+	float HitOverlayDuration = 0.15f;
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPlayHitOverlay();
+
+	void RestoreHitOverlay();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> PreviousHitOverlayMaterial;
+
+	FTimerHandle HitOverlayTimerHandle;
+	bool bHitOverlayActive = false;
 
 	// GAS 초기화와 시작 Ability / Attribute 적용
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")

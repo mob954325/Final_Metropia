@@ -1,4 +1,11 @@
 /*
+* [261006] BeginPlay에서 ViewSphere 오버랩을 갱신·조회해 초기화 시 범위 안에 있던 로컬 플레이어 반영
+*          단독 컴파일 시 누락되던 SkeletalMeshComponent include 추가
+* [261006] 아이콘 위젯 로컬 오프셋 설정(SetIconLocalOffset) 추가
+* [261006] 로컬 오프셋을 기준점 오프셋(SetAnchorOffset)으로 변경하고 기준점 월드 위치 조회(GetAnchorWorldLocation) 추가
+* @date 2026-10-06
+* [261002] 범위 오버랩 활성화를 제거하고 실제 대상 선택 상태로 Activate 제어
+* @date 2026-10-02
 * [260730] UMetropiaEnemyInteractionIconComponent에서 적 의존부(사망 판정)를 제외한
 *          아이콘 생성/표시 로직만 분리해 범용 베이스 클래스로 신규 작성.
 * @date 2026-07-30
@@ -6,11 +13,11 @@
 
 #include "MetropiaInteractionIconComponent.h"
 
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/WidgetComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
-#include "Metropia/Components/Character/MetropiaRoutingRangeComponent.h"
 #include "Metropia/UI/Common/Interaction/MetropiaInteractionIcon.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -43,7 +50,7 @@ void UMetropiaInteractionIconComponent::OnRegister()
 {
 	Super::OnRegister();
 
-	CreateSpheres();
+	CreateViewSphere();
 	CreateIconWidget();
 }
 
@@ -76,24 +83,16 @@ void UMetropiaInteractionIconComponent::BeginPlay()
 		ViewSphere->OnComponentEndOverlap.AddDynamic(this, &UMetropiaInteractionIconComponent::OnSphereEndOverlap);
 	}
 
-	if (IsValid(InteractSphere))
-	{
-		InteractSphere->OnComponentBeginOverlap.AddDynamic(this, &UMetropiaInteractionIconComponent::OnSphereBeginOverlap);
-		InteractSphere->OnComponentEndOverlap.AddDynamic(this, &UMetropiaInteractionIconComponent::OnSphereEndOverlap);
-	}
-
+	SyncLocalPlayerInView();
 	RefreshIcon();
 }
 
 void UMetropiaInteractionIconComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	for (USphereComponent* Sphere : { ViewSphere.Get(), InteractSphere.Get() })
+	if (IsValid(ViewSphere))
 	{
-		if (IsValid(Sphere))
-		{
-			Sphere->OnComponentBeginOverlap.RemoveDynamic(this, &UMetropiaInteractionIconComponent::OnSphereBeginOverlap);
-			Sphere->OnComponentEndOverlap.RemoveDynamic(this, &UMetropiaInteractionIconComponent::OnSphereEndOverlap);
-		}
+		ViewSphere->OnComponentBeginOverlap.RemoveDynamic(this, &UMetropiaInteractionIconComponent::OnSphereBeginOverlap);
+		ViewSphere->OnComponentEndOverlap.RemoveDynamic(this, &UMetropiaInteractionIconComponent::OnSphereEndOverlap);
 	}
 
 	IconWidget = nullptr;
@@ -112,6 +111,17 @@ void UMetropiaInteractionIconComponent::SetInteractionAvailable(bool bInAvailabl
 	RefreshIcon();
 }
 
+void UMetropiaInteractionIconComponent::SetInteractionFocused(bool bInFocused)
+{
+	if (bInteractionFocused == bInFocused)
+	{
+		return;
+	}
+
+	bInteractionFocused = bInFocused;
+	RefreshIcon();
+}
+
 void UMetropiaInteractionIconComponent::SetLooted(bool bInLooted)
 {
 	if (bLooted == bInLooted)
@@ -126,27 +136,42 @@ void UMetropiaInteractionIconComponent::SetLooted(bool bInLooted)
 	}
 }
 
+void UMetropiaInteractionIconComponent::SetAnchorOffset(const FVector& InOffset)
+{
+	AnchorOffset = InOffset;
+	if (IsValid(IconWidgetComponent))
+	{
+		IconWidgetComponent->SetRelativeLocation(AnchorOffset);
+	}
+}
+
+FVector UMetropiaInteractionIconComponent::GetAnchorWorldLocation() const
+{
+	const USceneComponent* AttachTarget = ResolveAttachTarget();
+	if (IsValid(AttachTarget))
+	{
+		return AttachTarget->GetComponentTransform().TransformPosition(AnchorOffset);
+	}
+
+	const AActor* Owner = GetOwner();
+	return IsValid(Owner) ? Owner->GetActorLocation() : FVector::ZeroVector;
+}
+
 bool UMetropiaInteractionIconComponent::ShouldShowIcon(bool bInLocalPlayerInView, bool bInInteractionAvailable)
 {
 	return bInLocalPlayerInView && bInInteractionAvailable;
 }
 
-bool UMetropiaInteractionIconComponent::ShouldActivateIcon(bool bInShouldShow, bool bInLocalPlayerInInteractRadius)
+bool UMetropiaInteractionIconComponent::ShouldActivateIcon(bool bInShouldShow, bool bInInteractionFocused)
 {
-	return bInShouldShow && bInLocalPlayerInInteractRadius;
+	return bInShouldShow && bInInteractionFocused;
 }
 
-void UMetropiaInteractionIconComponent::CreateSpheres()
+void UMetropiaInteractionIconComponent::CreateViewSphere()
 {
 	if (!IsValid(ViewSphere))
 	{
 		ViewSphere = CreateSphere(TEXT("InteractionIconViewSphere"), ViewRadius);
-	}
-
-	if (!IsValid(InteractSphere))
-	{
-		// 크기는 로컬 플레이어를 처음 만날 때 그 플레이어의 RoutingRange로 정한다. 그때까지는 아무것도 겹치지 않는다.
-		InteractSphere = CreateSphere(TEXT("InteractionIconInteractSphere"), 0.f);
 	}
 }
 
@@ -192,7 +217,8 @@ void UMetropiaInteractionIconComponent::CreateIconWidget()
 
 	// 화면상 높이는 WBP Canvas 슬롯이 담당하므로 3D 오프셋은 주지 않는다.
 	// 오프셋을 주면 부모(메시) 회전에 곱해져서 래그돌이 누울 때 옆으로 밀린다.
-	IconWidgetComponent->SetRelativeLocation(FVector::ZeroVector);
+	// [261006] 위치는 DT 등에서 SetAnchorOffset으로 지정한 기준점 오프셋을 쓴다. 기본값은 0이다.
+	IconWidgetComponent->SetRelativeLocation(AnchorOffset);
 	IconWidgetComponent->RegisterComponent();
 
 	// 위젯컴포넌트 가시성은 계속 켜둔다. 컴포넌트를 숨기면 Slate가 위젯을 tick하지 않아 애니메이션이 진행되지 않는다.
@@ -250,69 +276,41 @@ void UMetropiaInteractionIconComponent::OnSphereEndOverlap(
 void UMetropiaInteractionIconComponent::HandleSphereOverlap(
 	const UPrimitiveComponent* Sphere, const AActor* OtherActor, bool bEntered)
 {
-	if (!IsLocalPlayerPawn(OtherActor))
+	if (Sphere != ViewSphere || !IsLocalPlayerPawn(OtherActor) || bLocalPlayerInView == bEntered)
 	{
 		return;
 	}
 
-	if (Sphere == ViewSphere)
-	{
-		if (bLocalPlayerInView == bEntered)
-		{
-			return;
-		}
-
-		if (bEntered)
-		{
-			// 이 플레이어의 실제 F키 도달 범위를 InteractSphere 크기로 옮긴다.
-			// SetSphereRadius가 오버랩을 재계산하므로, 이미 그 안에 서 있으면 곧바로 BeginOverlap이 발생한다.
-			ResizeInteractSphereFor(OtherActor);
-		}
-
-		bLocalPlayerInView = bEntered;
-	}
-	else if (Sphere == InteractSphere)
-	{
-		if (bLocalPlayerInInteractRadius == bEntered)
-		{
-			return;
-		}
-
-		bLocalPlayerInInteractRadius = bEntered;
-	}
-	else
-	{
-		return;
-	}
-
+	bLocalPlayerInView = bEntered;
 	RefreshIcon();
 }
 
-void UMetropiaInteractionIconComponent::ResizeInteractSphereFor(const AActor* PlayerActor)
+void UMetropiaInteractionIconComponent::SyncLocalPlayerInView()
 {
-	if (!IsValid(InteractSphere) || !IsValid(PlayerActor))
+	if (!IsValid(ViewSphere))
 	{
 		return;
 	}
 
-	const UMetropiaRoutingRangeComponent* RoutingRangeComponent =
-		PlayerActor->FindComponentByClass<UMetropiaRoutingRangeComponent>();
-	if (!RoutingRangeComponent)
+	// 레벨 시작 중(World BeginPlay 전)의 오버랩은 BeginOverlap 이벤트 없이 기록만 되고,
+	// 액터 BeginPlay 순서에 따라 플레이어 쪽 오버랩 갱신이 아직 안 됐을 수도 있다.
+	// 그래서 직접 오버랩을 갱신한 뒤 현재 목록으로 상태를 맞춘다.
+	ViewSphere->UpdateOverlaps();
+
+	TArray<AActor*> OverlappingPawns;
+	ViewSphere->GetOverlappingActors(OverlappingPawns, APawn::StaticClass());
+
+	bool bFound = false;
+	for (const AActor* OverlappingPawn : OverlappingPawns)
 	{
-		UE_LOG(LogTemp, Error,
-			TEXT("UMetropiaInteractionIconComponent: 플레이어에 UMetropiaRoutingRangeComponent가 없어 활성 범위를 알 수 없다."));
-		return;
+		if (IsLocalPlayerPawn(OverlappingPawn))
+		{
+			bFound = true;
+			break;
+		}
 	}
 
-	const float RoutingRange = RoutingRangeComponent->GetRoutingRange();
-	if (RoutingRange > ViewRadius)
-	{
-		UE_LOG(LogTemp, Warning,
-			TEXT("UMetropiaInteractionIconComponent: ViewRadius(%.0f)가 플레이어 RoutingRange(%.0f)보다 작다. ViewRadius를 더 크게 잡을 것."),
-			ViewRadius, RoutingRange);
-	}
-
-	InteractSphere->SetSphereRadius(FMath::Min(RoutingRange, ViewRadius));
+	bLocalPlayerInView = bFound;
 }
 
 UMetropiaInteractionIcon* UMetropiaInteractionIconComponent::ResolveIconWidget()
@@ -354,12 +352,12 @@ void UMetropiaInteractionIconComponent::RefreshIcon()
 	}
 
 	const bool bShouldShow = ShouldShowIcon(bLocalPlayerInView, bInteractionAvailable);
-	const bool bShouldActivate = ShouldActivateIcon(bShouldShow, bLocalPlayerInInteractRadius);
+	const bool bShouldActivate = ShouldActivateIcon(bShouldShow, bInteractionFocused);
 
 	UE_LOG(LogMetropiaInteractionIcon, Verbose,
-		TEXT("[%s] InView=%d Available=%d InInteract=%d -> Show=%d Activate=%d"),
+		TEXT("[%s] InView=%d Available=%d Focused=%d -> Show=%d Activate=%d"),
 		*GetNameSafe(GetOwner()),
-		bLocalPlayerInView, bInteractionAvailable, bLocalPlayerInInteractRadius, bShouldShow, bShouldActivate);
+		bLocalPlayerInView, bInteractionAvailable, bInteractionFocused, bShouldShow, bShouldActivate);
 
 	// 표시를 먼저 반영해야 Slate가 위젯을 tick해서 Activate 재생이 진행된다. 순서를 바꾸면 안 된다.
 	IconWidget->SetVisibility(bShouldShow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);

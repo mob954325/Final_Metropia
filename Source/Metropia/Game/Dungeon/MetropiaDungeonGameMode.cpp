@@ -1,3 +1,7 @@
+/*
+* [261006] BeginPlay에서 상호작용 DT 적용 및 종료 시 컴포넌트 정리 연결
+* @date 2026-10-06
+*/
 /**
  * @class : 블루프린트로 만들어 관리하기 위한 게임모드 클래스
  * @authors : 이창진
@@ -14,6 +18,13 @@
 #include "NakamaSubsystem.h"
 #include "Metropia/Audio/MetropiaSoundSubsystem.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/Components/Interaction/MetropiaInteractionDataInitializerComponent.h"
+
+AMetropiaDungeonGameMode::AMetropiaDungeonGameMode()
+{
+	InteractionDataInitializerComponent = CreateDefaultSubobject<UMetropiaInteractionDataInitializerComponent>(
+		TEXT("InteractionDataInitializerComponent"));
+}
 
 /**
  * @note TAG : BattleBoardManager 생성 + 탈출구 개수만큼 확정.
@@ -28,6 +39,11 @@ void AMetropiaDungeonGameMode::InitGameState()
 void AMetropiaDungeonGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (IsValid(InteractionDataInitializerComponent))
+	{
+		InteractionDataInitializerComponent->InitializeInteractions();
+	}
 
 	SetBoardTimer(); // note -> 시간이 증가하는 타이머 생성
 	
@@ -45,6 +61,7 @@ void AMetropiaDungeonGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	
 	// BGM 종료
 	UMetropiaSoundFunctionLibrary::StopBGM(GetWorld());
+	Super::EndPlay(EndPlayReason);
 }
 
 /**

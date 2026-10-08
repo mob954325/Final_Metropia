@@ -14,6 +14,7 @@ class UAudioComponent;
 class UMetropiaSoundDataAsset;
 class USoundBase;
 class USoundClass;
+class USoundConcurrency;
 class USoundMix;
 class UReverbEffect;
 
@@ -80,7 +81,13 @@ public:
 	UFUNCTION(BlueprintPure, Category="Metropia|Sound")
 	float GetMasterVolume() const;
 
+	// 카테고리에 적용된 채널(동시 재생) 수. 사운드 매니저 창에서 설정한 값이다.
+	UFUNCTION(BlueprintPure, Category="Metropia|Sound|Channel")
+	int32 GetChannelCount(EMetropiaSoundCategory Category) const;
+
 private:
+	void RebuildChannels();
+	USoundConcurrency* FindChannel(EMetropiaSoundCategory Category) const;
 	void InitializeReverbRouting();
 	void ConfigureReverbRouting(UAudioComponent* AudioComponent, EMetropiaSoundCategory Category);
 	void ApplySFXReverb(float FadeTime);
@@ -103,6 +110,10 @@ private:
 	// SoundID를 키로 매핑한 사운드 엔트리
 	UPROPERTY(Transient)
 	TMap<FName, FMetropiaSoundEntry> SoundEntryMap;
+
+	// 카테고리별 채널. 같은 카테고리의 소리가 하나의 동시성 그룹을 공유한다.
+	UPROPERTY(Transient)
+	TMap<EMetropiaSoundCategory, TObjectPtr<USoundConcurrency>> ChannelMap;
 
 	// 현재 BGM
 	UPROPERTY(Transient)

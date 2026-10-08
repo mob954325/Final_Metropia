@@ -3,7 +3,9 @@
 * [260922] 타이틀 설정 버튼이 옵션 위젯을 메뉴 스택에 표시하도록 구현
 * [260922] 옵션 위젯 표시를 UMetropiaOptionWidgetController::ShowOptionWidget으로 위임
 * [260921] 타이틀 버튼 입력과 시퀀스 재생을 담당하는 인트로 전용 컨트롤러 구현
+* [261002] 타이틀 옵션 위젯의 로비·종료 버튼을 Collapsed 대신 Hidden으로 숨겨 레이아웃 공간 유지
 * @date 2026-09-22
+* @date 2026-10-02
 */
 
 #include "MetropiaIntroButtonController.h"
@@ -215,10 +217,11 @@ void UMetropiaIntroButtonController::HandleSettingButtonClicked()
 	}
 
 	// 타이틀 화면에서는 로비·종료 버튼을 쓸 일이 없으므로 숨긴다.
+	// Collapsed는 레이아웃 공간까지 없애므로, 자리를 유지하는 Hidden을 쓴다.
 	if (UMetropiaOptionWidget* OptionWidgetInstance = OptionWidgetController->ShowOptionWidget())
 	{
-		OptionWidgetInstance->SetLobbyButtonVisibility(ESlateVisibility::Collapsed);
-		OptionWidgetInstance->SetExitButtonVisibility(ESlateVisibility::Collapsed);
+		OptionWidgetInstance->SetLobbyButtonVisibility(ESlateVisibility::Hidden);
+		OptionWidgetInstance->SetExitButtonVisibility(ESlateVisibility::Hidden);
 	}
 }
 

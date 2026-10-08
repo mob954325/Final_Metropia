@@ -1,6 +1,9 @@
 #include "MetropiaEnemyAIControllerBase.h"
 
 #include "BrainComponent.h"
+#include "BehaviorTree/BehaviorTree.h"
+#include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 #include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
 #include "BehaviorTree/BlackboardComponent.h"
 #include "Metropia/Character/MetropiaCharacter.h"
@@ -19,20 +22,30 @@ void AMetropiaEnemyAIControllerBase::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
 	SetGenericTeamId(FGenericTeamId(2));
-	InitializeSence(InPawn);
-	
-	if (RunBTAsset && bShouldRunBehaviorTreeOnPossess)
-	{
-		RunBehaviorTree(RunBTAsset);
-	}
+	// 시야 감지 대신 블랙보드 초기화 시 플레이어를 직접 추격 대상으로 지정한다.
+	// InitializeSence(InPawn);
+	// InitializePerceptionDelegate();
 
-	SetState(EEnemyState::Idle);
-	InitializePerceptionDelegate();
+	if (RunBTAsset && ShouldRunBehaviorTreeOnPossess())
+	{
+		UBlackboardComponent* BlackboardComponent = nullptr;
+		if (UseBlackboard(RunBTAsset->BlackboardAsset, BlackboardComponent))
+		{
+			SetState(EEnemyState::Idle);
+			ReevaluateSight();
+			RunBehaviorTree(RunBTAsset);
+		}
+	}
 }
 
 void AMetropiaEnemyAIControllerBase::OnUnPossess()
 {
+	GetWorldTimerManager().ClearTimer(PlayerSearchTimer);
 	Super::OnUnPossess();
+}
+bool AMetropiaEnemyAIControllerBase::ShouldRunBehaviorTreeOnPossess() const
+{
+	return bShouldRunBehaviorTreeOnPossess;
 }
 
 /**
@@ -43,6 +56,8 @@ void AMetropiaEnemyAIControllerBase::OnUnPossess()
  */
 void AMetropiaEnemyAIControllerBase::ProcessTargetUpdated(AActor* Actor, FAIStimulus Stimulus)
 {
+	// 시야 감지 결과가 추격 대상 및 상태를 변경하지 않도록 기존 판정을 비활성화한다.
+	/*
 	if(!Blackboard)
 	{
 		return;
@@ -73,6 +88,7 @@ void AMetropiaEnemyAIControllerBase::ProcessTargetUpdated(AActor* Actor, FAIStim
 			Blackboard->SetValueAsObject(playerKeyName, nullptr);
 		}
 	}
+	*/
 }
 
 void AMetropiaEnemyAIControllerBase::ProcessTargetForgotten(AActor* Actor)
@@ -114,11 +130,21 @@ bool AMetropiaEnemyAIControllerBase::RunBehaviorTreeAsset()
 }
 
 /**
- * @brief AiPerecption의 Sight를 재평가합니다.
+ * @brief 시야 판정 없이 플레이어를 찾아 추격 대상으로 지정합니다.
  * @author 이성호
  */
 void AMetropiaEnemyAIControllerBase::ReevaluateSight()
 {
+	if (!Blackboard || !IsValid(GetPawn())) return;
+
+	AMetropiaEnemyCharacterBase* Enemy = Cast<AMetropiaEnemyCharacterBase>(GetPawn());
+	if (!Enemy || Enemy->GetState() == EEnemyState::Dead) return;
+
+	// Chase 차단 중에는 플레이어를 추격 대상으로 지정하지 않는다. (블랙보드에 플레이어를 넣으면 BT가 따라갈 수 있다.)
+	if (Enemy->IsChaseBlocked()) return;
+
+	// 기존 시야 재평가를 보존하되 감지 목록 대신 월드의 플레이어를 참조한다.
+	/*
 	if (!Blackboard) return;  
 
 	TArray<AActor*> PerceivedActors;
@@ -133,6 +159,32 @@ void AMetropiaEnemyAIControllerBase::ReevaluateSight()
 			SetState(EEnemyState::Chase);
 			break;
 		}
+	}
+	*/
+	AMetropiaCharacter* Player = Cast<AMetropiaCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
+	if (!IsValid(Player))
+	{
+		// 플레이어 컨트롤러가 아직 빙의하지 않은 스폰 초기에도 캐릭터를 찾는다.
+		for (TActorIterator<AMetropiaCharacter> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It))
+			{
+				Player = *It;
+				break;
+			}
+		}
+	}
+
+	if (IsValid(Player))
+	{
+		GetWorldTimerManager().ClearTimer(PlayerSearchTimer);
+		SetBlackBoardValue(Player);
+		SetState(EEnemyState::Chase);
+	}
+	else
+	{
+		// 적이 플레이어보다 먼저 생성된 경우에도 시야 감지 없이 초기 추격을 시작한다.
+		GetWorldTimerManager().SetTimer(PlayerSearchTimer, this, &AMetropiaEnemyAIControllerBase::ReevaluateSight, 0.2f, false);
 	}
 }
 
@@ -155,7 +207,7 @@ void AMetropiaEnemyAIControllerBase::SetState(EEnemyState NewState)
 		UE_LOG(LogTemp, Warning, TEXT("AEnemyAIControllerBase::ProcessTargetForgotten : BlackBoard is empty"));
 		return;
 	}
-	bb->SetValueAsEnum(stateStateKeyName, (uint8)NewState);
+	bb->SetValueAsEnum(stateStateKeyName, (uint8)Enemy->GetState());
 }
 
 void AMetropiaEnemyAIControllerBase::InitializeSence(APawn* InPawn)

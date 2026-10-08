@@ -1,5 +1,7 @@
 #include "MetropiaLootableActor.h"
 
+#include <Metropia/Components/Interaction/MetropiaInteractionDataComponent.h>
+
 #include "Components/BoxComponent.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Items/Fragments/Inv_FragmentTags.h"
@@ -42,7 +44,7 @@ AMetropiaLootableActor::AMetropiaLootableActor()
 	PickupTrigger->SetGenerateOverlapEvents(true);
 	
 	InventoryComponent = CreateDefaultSubobject<UInv_InventoryComponent>("InventoryComponent");
-	InteractionIconComponent = CreateDefaultSubobject<UMetropiaInteractionIconComponent>("InteractionIconComponent"); 
+	InteractionIconComponent = CreateDefaultSubobject<UMetropiaInteractionIconComponent>("InteractionIconComponent");
 }
 
 void AMetropiaLootableActor::BeginPlay()
@@ -149,6 +151,11 @@ void AMetropiaLootableActor::BeginAutoPickupAfterDelay()
 
 void AMetropiaLootableActor::TryAutoPickup()
 {
+	if (bCanInteraction)
+	{
+		return; // KAN-840 : 픽업이 가능하면 자동 루팅 기능을 사용하지 않는다.
+	}
+	
 	if (!bPickupDelayElapsed || !IsValid(PickupTrigger) || !IsValid(InventoryComponent))
 	{
 		return;
@@ -272,6 +279,12 @@ void AMetropiaLootableActor::DestroyIfEmpty()
 
 bool AMetropiaLootableActor::TryWorldInteract_Implementation(AActor* Interactor)
 {
+	// 상호작용 무시하기.
+	if (!bCanInteraction)
+	{
+		return false;
+	}
+	
 	if(InteractionIconComponent && !bIsLooted)
 	{
 		bIsLooted = true;		

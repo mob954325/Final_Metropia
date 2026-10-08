@@ -1,3 +1,8 @@
+/**
+ * [261006] 단순 트리거로 사용할 수 있게 수정
+ *          스폰할 몬스터의 개수가 0이면 자동 활성화 
+ */
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -12,7 +17,7 @@ class USceneComponent;
 class UPrimitiveComponent;
 
 UENUM(BlueprintType)
-enum class EMetropiaSpawnClassSelection : uint8 { Single, Random };
+enum class EMetropiaSpawnClassSelection : uint8 { Single, Random, All };
 
 UENUM(BlueprintType)
 enum class EMetropiaSpawnerTrigger : uint8 { Event, PlayerOverlap, PreviousWave };
@@ -43,39 +48,43 @@ class METROPIA_API AMetropiaEnemySpawnerActor : public AActor
 public:
 	AMetropiaEnemySpawnerActor();
 
+	// 현재 추적 중인 적을 제거하고 스포너를 영구 중지한다.
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Spawner")
+	void KillAll();
+	
 	// Kept for existing callers such as MetropiaTrainArea.
-	UFUNCTION(BlueprintCallable, Category="Spawn")
+	UFUNCTION(BlueprintCallable, Category="Spawner")
 	void SpawnEnemy();
 
-	UFUNCTION(BlueprintCallable, Category="Spawn")
+	UFUNCTION(BlueprintCallable, Category="Spawner")
 	void ActivateSpawner(AMetropiaCharacter* InTargetPlayer = nullptr);
 
-	UFUNCTION(BlueprintPure, Category="Spawn")
+	UFUNCTION(BlueprintPure, Category="Spawner")
 	EMetropiaSpawnerState GetSpawnerState() const { return State; }
 
-	UFUNCTION(BlueprintPure, Category="Spawn")
+	UFUNCTION(BlueprintPure, Category="Spawner")
 	int32 GetSpawnedCount() const { return SpawnedCount; }
 
-	UFUNCTION(BlueprintPure, Category="Spawn")
+	UFUNCTION(BlueprintPure, Category="Spawner")
 	int32 GetAliveCount() const { return AliveCount; }
 
 	// Legacy event: fires only when all planned enemies have spawned and died.
-	UPROPERTY(BlueprintAssignable, Category="Spawn|Events")
+	UPROPERTY(BlueprintAssignable, Category="Spawner|Events")
 	FOnAllSpawnedEnemyDead OnAllSpawnedEnemyDead;
 
-	UPROPERTY(BlueprintAssignable, Category="Spawn|Events")
+	UPROPERTY(BlueprintAssignable, Category="Spawner|Events")
 	FOnSpawnerBurstScheduled OnBurstScheduled;
 
-	UPROPERTY(BlueprintAssignable, Category="Spawn|Events")
+	UPROPERTY(BlueprintAssignable, Category="Spawner|Events")
 	FOnSpawnerEnemySpawned OnEnemySpawned;
 
-	UPROPERTY(BlueprintAssignable, Category="Spawn|Events")
+	UPROPERTY(BlueprintAssignable, Category="Spawner|Events")
 	FOnSpawnerEvent OnWaveCleared;
 
-	UPROPERTY(BlueprintAssignable, Category="Spawn|Events")
+	UPROPERTY(BlueprintAssignable, Category="Spawner|Events")
 	FOnSpawnerEvent OnEncounterCleared;
 
-	UPROPERTY(BlueprintAssignable, Category="Spawn|Events")
+	UPROPERTY(BlueprintAssignable, Category="Spawner|Events")
 	FOnSpawnerFailed OnSpawnFailed;
 
 protected:
@@ -92,77 +101,105 @@ protected:
 	UFUNCTION()
 	void OnEnemyDestroyed(AActor* DestroyedActor);
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Spawn|Components")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Spawner|Components")
 	TObjectPtr<USceneComponent> SceneRoot;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Spawn|Components")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Spawner|Components")
 	TObjectPtr<UBoxComponent> SpawnVolume;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Spawn|Components")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Spawner|Components")
 	TObjectPtr<UBoxComponent> TriggerBox;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Enemies")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Enemies")
 	TArray<TSubclassOf<AMetropiaEnemyCharacterBase>> EnemyClasses;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Enemies")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Enemies")
 	EMetropiaSpawnClassSelection ClassSelection = EMetropiaSpawnClassSelection::Single;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Enemies", meta=(EditCondition="ClassSelection == EMetropiaSpawnClassSelection::Single", ClampMin="0"))
+	// EnemyClasses의 같은 인덱스에 적용할 소환 개수이며, 0이면 해당 항목을 소환하지 않는다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Enemies", meta=(EditCondition="ClassSelection == EMetropiaSpawnClassSelection::All", ClampMin="0"))
+	TArray<int32> EnemySpawnCounts;
+
+	// 개별 소환 개수를 지정하지 않은 인덱스에 적용할 기본 개수이다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Enemies", meta=(EditCondition="ClassSelection == EMetropiaSpawnClassSelection::All", ClampMin="1"))
+	int32 SpawnCountPerClass = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Enemies", meta=(EditCondition="ClassSelection == EMetropiaSpawnClassSelection::Single", ClampMin="0"))
 	int32 SingleClassIndex = 0;
 
 	// Old BP_EnemySpawner instances keep their assigned class until EnemyClasses is populated.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Legacy", meta=(AdvancedDisplay))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Legacy", meta=(AdvancedDisplay))
 	TSubclassOf<AMetropiaEnemyCharacterBase> EnemyClass;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Location")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Location")
 	TArray<TObjectPtr<ATargetPoint>> SpawnPoints;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Location")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Location")
 	EMetropiaSpawnArea SpawnArea = EMetropiaSpawnArea::Points;
 
 	// Zero preserves the old behavior of spawning once per assigned point.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Pacing", meta=(ClampMin="0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Pacing", meta=(EditCondition="ClassSelection != EMetropiaSpawnClassSelection::All", ClampMin="0"))
 	int32 TotalSpawnCount = 0;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Pacing", meta=(ClampMin="1"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Pacing", meta=(ClampMin="1"))
 	int32 SpawnPerBurst = 1;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Pacing", meta=(ClampMin="0.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Pacing", meta=(ClampMin="0.0"))
 	float SpawnInterval = 1.f;
 
 	// Zero means unlimited.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Pacing", meta=(ClampMin="0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Pacing", meta=(ClampMin="0"))
 	int32 MaxAliveCount = 0;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Pacing", meta=(ClampMin="0.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Pacing", meta=(ClampMin="0.0"))
 	float FirstBurstDelay = 0.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Flow")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Flow")
 	EMetropiaSpawnerTrigger Trigger = EMetropiaSpawnerTrigger::Event;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Flow", meta=(ClampMin="0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Flow", meta=(ClampMin="0"))
 	int32 ClearThreshold = 0;
 
-	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category="Spawn|Flow")
+	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category="Spawner|Flow")
 	TObjectPtr<AMetropiaEnemySpawnerActor> NextSpawner;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawn|Flow", meta=(ClampMin="0.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Flow", meta=(ClampMin="0.0"))
 	float NextWaveDelay = 0.f;
 
 	// Optional for event activation; overlap activation supplies its player automatically.
-	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category="Spawn|Flow")
+	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category="Spawner|Flow")
 	TObjectPtr<AMetropiaCharacter> TargetPlayer;
 
+	// 다음 적 스포너의 트리거로서만 활용할지 설정하는 값 (true = 스폰 안함, false = 적 스폰함 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spawner|Flow")
+	bool bIsOnlyTrigger = false;
+	
 private:
+	// 자동화 테스트에서 실제 소환 흐름과 내부 집계를 검증한다.
+	friend struct FMetropiaEnemySpawnerTestWorld;
+	friend class FEnemySpawnerAllClassesTest;
+	friend class FEnemySpawnerAllLegacyTest;
+	friend class FEnemySpawnerInvalidAllSettingsTest;
+	friend class FEnemySpawnerExistingModesTest;
+	friend class FEnemySpawnerPerIndexCountsTest;
+	friend class FEnemySpawnerMimicImmediateWakeTest;
+
 	void ScheduleBurst(float Delay);
 	void SpawnBurst();
 	void ActivateNextSpawner();
 	void ReconcileEnemies();
 	void CheckCompletion();
 	void Fail(FName Reason);
-	TSubclassOf<AMetropiaEnemyCharacterBase> SelectEnemyClass() const;
+	TSubclassOf<AMetropiaEnemyCharacterBase> SelectEnemyClass();
 	bool SelectSpawnLocation(FVector& OutLocation);
 	int32 GetCapacity() const;
+
+	// 활성화 시 소환 목록을 고정하여 진행 중 등록 목록 변경의 영향을 받지 않는다.
+	UPROPERTY(Transient)
+	TArray<TSubclassOf<AMetropiaEnemyCharacterBase>> AllEnemyClasses;
+
+	TArray<int32> AllEnemyRemainingCounts;
+	int32 NextEnemyClassIndex = 0;
 
 	EMetropiaSpawnerState State = EMetropiaSpawnerState::Inactive;
 	int32 SpawnedCount = 0;
@@ -176,4 +213,7 @@ private:
 	FTimerHandle BurstTimer;
 	FTimerHandle NextWaveTimer;
 	TSet<TWeakObjectPtr<AMetropiaEnemyCharacterBase>> LiveEnemies;
+	
+	UPROPERTY(Transient)
+	bool bSpawnerDisabled = false;
 };

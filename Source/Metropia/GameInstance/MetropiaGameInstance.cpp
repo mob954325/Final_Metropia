@@ -1,3 +1,8 @@
+/*
+* [261006] 게임 시작 시 해상도를 1920x1080 전체화면으로 강제 적용 (에디터·데디케이티드 서버 제외)
+* @date 2026-10-06
+*/
+
 /**
  * @brief : 유저 정보를 미리 가져오는 기능을 위한 클래스
  * @details :
@@ -9,6 +14,8 @@
 #include "Interfaces/IHttpResponse.h"
 #include "Json.h"
 #include "MoviePlayer.h"
+#include "Engine/Engine.h"
+#include "GameFramework/GameUserSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
@@ -31,7 +38,20 @@ void UMetropiaGameInstance::Init()
 	{
 		MatchingServerBaseUrl = CommandLineBaseUrl;
 	}
-	
+
+	// 해상도는 1920x1080 전체화면으로 고정한다. 저장된 유저 설정·커맨드라인 값보다 우선한다.
+	// PIE에서는 에디터 창에 영향을 주지 않도록 건너뛴다.
+	if (!GIsEditor && !IsRunningDedicatedServer())
+	{
+		if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+		{
+			Settings->SetScreenResolution(FIntPoint(1920, 1080));
+			Settings->SetFullscreenMode(EWindowMode::Fullscreen);
+			Settings->ApplyResolutionSettings(false);
+			Settings->SaveSettings();
+		}
+	}
+
 	// 1. 맵 로딩 시작(PreLoadMap) 이벤트에 내 함수 연결
 	FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &UMetropiaGameInstance::BeginLoadingScreen);
 }

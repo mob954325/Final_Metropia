@@ -1,3 +1,7 @@
+/*
+* [261006] CombatGameMode에 상호작용 DT 초기화 기본 컴포넌트 추가
+* @date 2026-10-06
+*/
 // [260914] 사운드서브시스템 리버브 이펙트 실행
 
 /**
@@ -12,6 +16,7 @@
 #include "MetropiaDungeonGameMode.generated.h"
 
 class AMetropiaBattleBoardMapManagerActor;
+class UMetropiaInteractionDataInitializerComponent;
 
 UCLASS()
 class METROPIA_API AMetropiaDungeonGameMode : public AGameModeBase
@@ -19,6 +24,8 @@ class METROPIA_API AMetropiaDungeonGameMode : public AGameModeBase
 	GENERATED_BODY()
 
 public:
+	AMetropiaDungeonGameMode();
+
 	virtual void InitGameState() override;
 	virtual void BeginPlay() override;	
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -47,6 +54,9 @@ public:
 	void FinishMatch(); // 테스트 함수, 전투가 끝났음을 알리는 함수 ( 이성호 : 260622 )
 	
 protected:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Interaction|Data")
+	TObjectPtr<UMetropiaInteractionDataInitializerComponent> InteractionDataInitializerComponent;
+
 	AActor* GetBattleBoardSpawnPointActor();
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "NodeMap")

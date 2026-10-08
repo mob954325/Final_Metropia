@@ -1,3 +1,7 @@
+/*
+* [260929] 사용하지 않는 플레이어 최소 체력 설정 제거
+* @date 2026-09-29
+*/
 /**
  * @class : GAS에서 숫자관련 속성들을 관리하는 UMetropiaAttributeSet 클래스
  * @authors : 이창진
@@ -9,6 +13,7 @@
 #include "AbilitySystemComponent.h"
 #include "AttributeSet.h"
 #include "GameplayEffectTypes.h"
+#include "Metropia/MetropiaAbilityTypes.h"
 #include "MetropiaAttributeSet.generated.h"
 
 /**
@@ -126,8 +131,7 @@ public:
 	METROPIA_PROPERTY(UMetropiaAttributeSet, IncomingDamage);
 
 	// 플레이어 캐릭터는 데미지를 받아도 이 값 밑으로 체력이 내려가지 않습니다. 적/AI에는 적용되지 않습니다.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Vital Attributes", meta = (ClampMin = "0.0", UIMin = "0.0"))
-	float PlayerMinHealth = 5.f;
+	// [260929] 위 제한과 PlayerMinHealth 설정을 제거했다. 플레이어도 체력 0에서 사망한다.
 
 	UFUNCTION()
 	void OnRep_Health(const FGameplayAttributeData& OldHealth) const;
@@ -152,5 +156,9 @@ public:
 
 protected:
 	static FName GetEnemyAttackedSoundIdForSourceObject(const UObject* SourceObject);
+	static void ResolveKnockBackForEffect(
+		const FGameplayEffectContextHandle& EffectContextHandle,
+		float& OutKnockBackPower,
+		FMetropiaAirKnockBack& OutAirKnockBack);
 	static FName GetPlayerHitSoundId();
 };

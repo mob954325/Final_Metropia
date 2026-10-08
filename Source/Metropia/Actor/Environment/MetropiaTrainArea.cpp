@@ -1,7 +1,8 @@
 #include "MetropiaTrainArea.h"
 
 #include "MetropiaEnemySpawnerActor.h"
-#include "MetropiaTrainTrailActor.h"
+#include "Engine/TargetPoint.h"
+#include "Engine/TriggerBox.h"
 #include "Components/ArrowComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/SplineComponent.h"
@@ -13,6 +14,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Metropia/Audio/MetropiaSoundTypes.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
+#include "Metropia/Interface/MetropiaCombatInterface.h"
 
 namespace
 {
@@ -20,6 +23,31 @@ namespace
 	const FName TrainMeshBTag(TEXT("TrainMeshB"));
 	const FName TrainShowOnTriggerTag(TEXT("TrainShowOnTrigger"));
 	constexpr float DefaultLightMoveSpeed = 200.0f;
+
+	// 플레이어 Pawn만 감지하는 트리거 박스 설정
+	void SetupPlayerTriggerBox(UBoxComponent* TriggerBox, USceneComponent* Parent)
+	{
+		TriggerBox->SetupAttachment(Parent);
+		TriggerBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		TriggerBox->SetCollisionResponseToAllChannels(ECR_Ignore);
+		TriggerBox->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+		TriggerBox->SetGenerateOverlapEvents(true);
+	}
+
+	// 트리거 볼륨의 Pawn 응답을 Block(플레이어를 막는 콜리전) / Overlap(일반 트리거)으로 전환한다.
+	void SetTriggerVolumeBlockPawn(UBoxComponent* TriggerVolume, bool bBlock)
+	{
+		if (IsValid(TriggerVolume))
+		{
+			TriggerVolume->SetCollisionResponseToChannel(ECC_Pawn, bBlock ? ECR_Block : ECR_Overlap);
+		}
+	}
+
+	bool IsPlayerActor(const AActor* Actor)
+	{
+		const APawn* Pawn = Cast<APawn>(Actor);
+		return IsValid(Pawn) && Pawn->IsPlayerControlled();
+	}
 }
 
 AMetropiaTrainArea::AMetropiaTrainArea()
@@ -45,8 +73,14 @@ AMetropiaTrainArea::AMetropiaTrainArea()
 	moveSplineTriggerBox->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
 	moveSplineTriggerBox->SetGenerateOverlapEvents(true);
 	
+	// Entry 볼륨은 부모의 Back/FrontCharacterTriggerVolume을 사용하므로 Exit 볼륨만 생성한다.
+	BackExitTriggerVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("BackExitTriggerVolume"));
+	SetupPlayerTriggerBox(BackExitTriggerVolume, RootComponent);
+	FrontExitTriggerVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("FrontExitTriggerVolume"));
+	SetupPlayerTriggerBox(FrontExitTriggerVolume, RootComponent);
+
 	MoveTimelineComponent = CreateDefaultSubobject<UTimelineComponent>(TEXT("MoveTimelineComponent"));
-	
+
 	AnchorMovePointComponent = CreateDefaultSubobject<UArrowComponent>(TEXT("AnchorMovePointComponent"));
 	AnchorMovePointComponent->SetupAttachment(RootComponent);
 }
@@ -55,14 +89,18 @@ void AMetropiaTrainArea::BeginPlay()
 {
 	Super::BeginPlay();
 
-		moveSplineTriggerBox->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnMoveSplineTriggerBeginOverlap);
+	// 열차 출발(MoveToEnemySpawnPoint 이후 연출)은 이제 moveSplineTriggerBox 오버랩이 아니라
+	// OnBackEntryDelayCompleted 호출 후 DepartureDelayAfterBackDoorClose초 뒤에 StartDepartureToEnemySpawn()으로 실행된다.
 
-	TArray<AActor*> OverlappingCharacters;
-	moveSplineTriggerBox->GetOverlappingActors(OverlappingCharacters, ACharacter::StaticClass());
-	for (AActor* Character : OverlappingCharacters)
-	{
-		OnMoveSplineTriggerBeginOverlap(moveSplineTriggerBox, Character, nullptr, 0, false, FHitResult());
-	}
+	// Entry 볼륨 이벤트는 부모 BeginPlay에서 바인딩되며 아래 override 함수로 들어온다.
+	BackExitTriggerVolume->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnBackExitTriggerBeginOverlap);
+	BackExitTriggerVolume->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnBackExitTriggerEndOverlap);
+	FrontExitTriggerVolume->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnFrontExitTriggerBeginOverlap);
+	FrontExitTriggerVolume->OnComponentEndOverlap.AddDynamic(this, &ThisClass::OnFrontExitTriggerEndOverlap);
+	InitTriggerOverlapState();
+
+	// 출발 시 적 처치 트리거는 평소에 꺼 둔다. (KillEnemiesInDepartureTrigger 실행 순간에만 켜진다.)
+	SetDepartureKillTriggerEnabled(false);
 
 	UpdateShowOnTriggerMeshVisibility(false);
 
@@ -90,7 +128,7 @@ void AMetropiaTrainArea::BeginPlay()
 	// 스포너 이벤트 추가
 	if(EnemySpawner)
 	{
-		EnemySpawner->OnAllSpawnedEnemyDead.AddUniqueDynamic(this, &AMetropiaTrainArea::OnWaitMoveToPointTimerEnd);
+		EnemySpawner->OnAllSpawnedEnemyDead.AddUniqueDynamic(this, &AMetropiaTrainArea::OnAllEnemyDead);
 	}
 	
 	// 타임라인 끝날 때 이벤트 등록
@@ -106,6 +144,15 @@ void AMetropiaTrainArea::BeginPlay()
 void AMetropiaTrainArea::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	StopTrainRideCameraShake();
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(BackEntryTimer);
+		World->GetTimerManager().ClearTimer(FrontEntryTimer);
+		World->GetTimerManager().ClearTimer(EnemyClearMoveTimer);
+		World->GetTimerManager().ClearTimer(DepartureTimer);
+	}
+
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -117,30 +164,30 @@ void AMetropiaTrainArea::Tick(float DeltaTime)
 
 void AMetropiaTrainArea::MoveToStartPoint()
 {
-	if (!TargetTrail) return;
-	
-	MoveTo(TargetTrail->GetSplinePointLocationByIndex(0));	
+	if (!StartTargetPoint) return;
+
+	MoveTo(StartTargetPoint->GetActorLocation());
 	TrainPositionState = ETrainPositionState::None;
 	bIsCallEndEvent = false;
 }
 
 void AMetropiaTrainArea::MoveToButtonPoint()
 {	
-	if (!TargetTrail) return;
-	
-	MoveTo(TargetTrail->GetSplinePointLocationByIndex(1));
+	if (!ButtonTargetPoint) return;
+
+	MoveTo(ButtonTargetPoint->GetActorLocation());
 	TrainPositionState = ETrainPositionState::Start;
 	bIsCallEndEvent = false;
 }
 
 void AMetropiaTrainArea::MoveToEnemySpawnPoint()
 {
-	if (!TargetTrail) return;
-	
-	PlayEntryDoorOpen(true); // 문 닫기
+	if (!EnemySpawnTargetPoint) return;
+
+	// PlayEntryDoorOpen(true); // 문 닫기
 	PlayTrainSound(TrainDepartureSoundID);
 	PlayCameraShake(TrainDepartureCameraShakeClass);
-	MoveTo(TargetTrail->GetSplinePointLocationByIndex(2));
+	MoveTo(EnemySpawnTargetPoint->GetActorLocation());
 	TrainPositionState = ETrainPositionState::EnemySpawn;
 	bIsCallEndEvent = false;
 	bIsMoveToEnemySpawnArea = true;
@@ -149,36 +196,23 @@ void AMetropiaTrainArea::MoveToEnemySpawnPoint()
 
 void AMetropiaTrainArea::MoveToEndPoint()
 {
-	if (!TargetTrail) return;
-	
-	MoveTo(TargetTrail->GetSplinePointLocationByIndex(3));
+	if (!EndTargetPoint) return;
+
+	MoveTo(EndTargetPoint->GetActorLocation());
+	PlayTrainSound(TrainArrivedSoundID);
 	TrainPositionState = ETrainPositionState::End;
 	bIsCallEndEvent = false;
 	ResetLightElapsedValue();
 }
 
-void AMetropiaTrainArea::PlaySound()
+void AMetropiaTrainArea::PlayAMBSound()
 {
-	switch (SoundType)
-	{
-		case EMetropiaSoundCategory::AMB:
-			UMetropiaSoundFunctionLibrary::PlayAMB(this, SoundID);
-			break;
-		default:
-			break;	
-	}
+	UMetropiaSoundFunctionLibrary::PlayAMB(this, TrainRideAMBSoundID, TrainRideAMBFadeInTime);
 }
 
-void AMetropiaTrainArea::StopSound()
-{
-	switch (SoundType)
-	{
-		case EMetropiaSoundCategory::AMB:
-			UMetropiaSoundFunctionLibrary::StopAMB(this);
-			break;
-		default:
-			break;	
-	}
+void AMetropiaTrainArea::StopAMBSound()
+{	
+	UMetropiaSoundFunctionLibrary::StopAMB(this, TrainRideAMBFadeOutTime);
 }
 
 void AMetropiaTrainArea::PlayTrainSound(FName SoundId)
@@ -320,15 +354,20 @@ void AMetropiaTrainArea::MoveLightAlongSpline(
 		ETeleportType::TeleportPhysics);
 }
 
-void AMetropiaTrainArea::OnMoveSplineTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent,
-	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
-	const FHitResult& SweepResult)
+/**
+ * @brief 적 스폰 지점으로 열차 출발 (기존 OnMoveSplineTriggerBeginOverlap 내용)
+ * @details OnBackEntryDelayCompleted 호출 후 DepartureDelayAfterBackDoorClose초 뒤에 실행된다.
+ */
+void AMetropiaTrainArea::StartDepartureToEnemySpawn()
 {
 	if (bIsMoveToEnemySpawnArea)
 	{
 		return;
 	}
-	
+
+	// 열차가 출발하는 순간, 트리거 박스에 감지된 적을 모두 사망시킨다.
+	KillEnemiesInDepartureTrigger();
+
 	// 스폰 무시할 건지 확인하기
 	if (bIsIgnoreSpawnerArea)
 	{
@@ -348,6 +387,79 @@ void AMetropiaTrainArea::OnMoveSplineTriggerBeginOverlap(UPrimitiveComponent* Ov
 	}
 
 	StartTrainRideCameraShake();
+}
+
+/**
+ * @brief DepartureKillTriggerBox의 충돌(Pawn Overlap)을 켜거나 끈다.
+ */
+void AMetropiaTrainArea::SetDepartureKillTriggerEnabled(bool bEnabled)
+{
+	if (!IsValid(DepartureKillTriggerBox))
+	{
+		return;
+	}
+
+	UPrimitiveComponent* TriggerComponent = DepartureKillTriggerBox->GetCollisionComponent();
+	if (!IsValid(TriggerComponent))
+	{
+		return;
+	}
+
+	if (!bEnabled)
+	{
+		TriggerComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		return;
+	}
+
+	TriggerComponent->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	TriggerComponent->SetCollisionResponseToAllChannels(ECR_Ignore);
+	TriggerComponent->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	TriggerComponent->SetGenerateOverlapEvents(true);
+}
+
+/**
+ * @brief DepartureKillTriggerBox를 켜서 안에 감지된 모든 적을 사망시킨 뒤 다시 끈다.
+ * @details 열차 출발(StartDepartureToEnemySpawn) 시 호출된다. 서버에서만 동작한다.
+ *          사망 처리는 DieWithoutDrop(내부적으로 IMetropiaCombatInterface::Die 사용)을 쓰므로
+ *          아이템 드랍만 생략되고 래그돌 / 디졸브 / OnDead 브로드캐스트(스포너 집계 포함)는 일반 처치와 동일하게 실행된다.
+ * @return 사망 처리한 적의 수
+ */
+int32 AMetropiaTrainArea::KillEnemiesInDepartureTrigger()
+{
+	if (!HasAuthority() || !IsValid(DepartureKillTriggerBox))
+	{
+		return 0;
+	}
+
+	UPrimitiveComponent* TriggerComponent = DepartureKillTriggerBox->GetCollisionComponent();
+	if (!IsValid(TriggerComponent))
+	{
+		return 0;
+	}
+
+	SetDepartureKillTriggerEnabled(true);
+	TriggerComponent->UpdateOverlaps(); // 방금 켠 충돌의 오버랩 정보를 즉시 갱신한다.
+
+	TArray<AActor*> OverlappingEnemies;
+	TriggerComponent->GetOverlappingActors(OverlappingEnemies, AMetropiaEnemyCharacterBase::StaticClass());
+
+	int32 KilledCount = 0;
+	for (AActor* Actor : OverlappingEnemies)
+	{
+		AMetropiaEnemyCharacterBase* Enemy = Cast<AMetropiaEnemyCharacterBase>(Actor);
+		if (!IsValid(Enemy) || IMetropiaCombatInterface::Execute_IsDead(Enemy))
+		{
+			continue;
+		}
+
+		// 공격자가 없는 사망이므로 SourceActor는 nullptr (넉백 임펄스 없이 쓰러진다.)
+		// 처치 보상이 아니므로 아이템 드랍은 하지 않는다.
+		Enemy->DieWithoutDrop(nullptr);
+		++KilledCount;
+	}
+
+	SetDepartureKillTriggerEnabled(false);
+	return KilledCount;
 }
 
 void AMetropiaTrainArea::OnMoveTimelineUpdate(float Alpha)
@@ -408,6 +520,32 @@ void AMetropiaTrainArea::ResetLightElapsedValue()
 	lightMoveElapsedTime = 0.f;
 }
 
+/**
+ * @brief 스폰된 적이 모두 처치되면 MoveToEndPointAfterClearDelay 뒤에 EndPoint로 이동한다.
+ */
+void AMetropiaTrainArea::OnAllEnemyDead()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	FTimerManager& TimerManager = World->GetTimerManager();
+	if (TimerManager.IsTimerActive(EnemyClearMoveTimer))
+	{
+		return; // 이미 이동 대기 중
+	}
+
+	if (MoveToEndPointAfterClearDelay <= 0.f)
+	{
+		OnWaitMoveToPointTimerEnd();
+		return;
+	}
+
+	TimerManager.SetTimer(EnemyClearMoveTimer, this, &ThisClass::OnWaitMoveToPointTimerEnd, MoveToEndPointAfterClearDelay, false);
+}
+
 void AMetropiaTrainArea::OnWaitMoveToPointTimerEnd()
 {
 	StopTrainRideCameraShake();
@@ -440,18 +578,315 @@ void AMetropiaTrainArea::UpdateEffectOnMove(float DeltaTime)
 		// 빛 이동
 		MoveLightAlongSpline(lightActorA, lightSplineA, lightMoveEndSpeed, lightMoveElapsedTime, currentLightDistanceA, DeltaTime);
 		MoveLightAlongSpline(lightActorB, lightSplineB, lightMoveEndSpeed, lightMoveElapsedTime, currentLightDistanceB, DeltaTime);
-		StopSound();
+		StopAMBSound();
 	}
 	
 	// 2. 연출 업데이트
 	if (!bIsPlaySound)
 	{
-		PlaySound();
+		PlayAMBSound();
 		bIsPlaySound = true;
 	}
 	
 
 	lightMoveElapsedTime += DeltaTime;
+}
+
+/**
+ * @brief Back(입장 문) 쪽 타이머 상태 갱신
+ * @details Entry(BackCharacterTriggerVolume) 안에 있고 Exit 안에 없으면 타이머 동작, 그 외에는 취소한다.
+ *          이미 동작 중이면 유지한다.
+ */
+void AMetropiaTrainArea::UpdateBackEntryTimer()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	FTimerManager& TimerManager = World->GetTimerManager();
+	if (!bInBackEntry || bInBackExit)
+	{
+		TimerManager.ClearTimer(BackEntryTimer);
+		return;
+	}
+
+	if (TimerManager.IsTimerActive(BackEntryTimer))
+	{
+		return;
+	}
+
+	if (BackEntryDelay <= 0.f)
+	{
+		OnBackEntryTimerEnd();
+		return;
+	}
+
+	TimerManager.SetTimer(BackEntryTimer, this, &ThisClass::OnBackEntryTimerEnd, BackEntryDelay, false);
+}
+
+/**
+ * @brief Front(출구 문) 쪽 타이머 상태 갱신
+ * @details Entry(FrontCharacterTriggerVolume) 안에 있고 Exit 안에 없으면 타이머 동작, 그 외에는 취소한다.
+ *          이미 동작 중이면 유지한다.
+ */
+void AMetropiaTrainArea::UpdateFrontEntryTimer()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	FTimerManager& TimerManager = World->GetTimerManager();
+	if (!bInFrontEntry || bInFrontExit)
+	{
+		TimerManager.ClearTimer(FrontEntryTimer);
+		return;
+	}
+
+	if (TimerManager.IsTimerActive(FrontEntryTimer))
+	{
+		return;
+	}
+
+	if (FrontEntryDelay <= 0.f)
+	{
+		OnFrontEntryTimerEnd();
+		return;
+	}
+
+	TimerManager.SetTimer(FrontEntryTimer, this, &ThisClass::OnFrontEntryTimerEnd, FrontEntryDelay, false);
+}
+
+void AMetropiaTrainArea::OnBackCharacterTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
+	const FHitResult& SweepResult)
+{
+	Super::OnBackCharacterTriggerBeginOverlap(OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex, bFromSweep, SweepResult);
+
+	if (IsPlayerActor(OtherActor))
+	{
+		// BackCharacterTriggerVolume : 정방향 Entry 역할 / 역방향 Exit 역할
+		(bReverseDirection ? bInBackExit : bInBackEntry) = true;
+		UpdateBackEntryTimer();
+	}
+}
+
+void AMetropiaTrainArea::OnBackCharacterTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	Super::OnBackCharacterTriggerEndOverlap(OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex);
+
+	if (IsPlayerActor(OtherActor))
+	{
+		(bReverseDirection ? bInBackExit : bInBackEntry) = false;
+		UpdateBackEntryTimer();
+	}
+}
+
+void AMetropiaTrainArea::OnBackExitTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
+	const FHitResult& SweepResult)
+{
+	if (IsPlayerActor(OtherActor))
+	{
+		// BackExitTriggerVolume : 정방향 Exit 역할 / 역방향 Entry 역할
+		(bReverseDirection ? bInBackEntry : bInBackExit) = true;
+		UpdateBackEntryTimer();
+	}
+}
+
+void AMetropiaTrainArea::OnBackExitTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	if (IsPlayerActor(OtherActor))
+	{
+		(bReverseDirection ? bInBackEntry : bInBackExit) = false;
+		UpdateBackEntryTimer();
+	}
+}
+
+void AMetropiaTrainArea::OnFrontCharacterTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
+	const FHitResult& SweepResult)
+{
+	Super::OnFrontCharacterTriggerBeginOverlap(OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex, bFromSweep, SweepResult);
+
+	if (IsPlayerActor(OtherActor))
+	{
+		// FrontCharacterTriggerVolume : 정방향 Entry 역할 / 역방향 Exit 역할
+		(bReverseDirection ? bInFrontExit : bInFrontEntry) = true;
+		UpdateFrontEntryTimer();
+	}
+}
+
+void AMetropiaTrainArea::OnFrontCharacterTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	Super::OnFrontCharacterTriggerEndOverlap(OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex);
+
+	if (IsPlayerActor(OtherActor))
+	{
+		(bReverseDirection ? bInFrontExit : bInFrontEntry) = false;
+		UpdateFrontEntryTimer();
+	}
+}
+
+void AMetropiaTrainArea::OnFrontExitTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
+	const FHitResult& SweepResult)
+{
+	if (IsPlayerActor(OtherActor))
+	{
+		// FrontExitTriggerVolume : 정방향 Exit 역할 / 역방향 Entry 역할
+		(bReverseDirection ? bInFrontEntry : bInFrontExit) = true;
+		UpdateFrontEntryTimer();
+	}
+}
+
+void AMetropiaTrainArea::OnFrontExitTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
+	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
+{
+	if (IsPlayerActor(OtherActor))
+	{
+		(bReverseDirection ? bInFrontEntry : bInFrontExit) = false;
+		UpdateFrontEntryTimer();
+	}
+}
+
+void AMetropiaTrainArea::OnBackEntryTimerEnd()
+{
+	// 문이 닫히기 시작하면 이후에는 Exit로 빠져나가지 못하도록 먼저 막는다.
+	SetBackDoorBlockEnabled(true);
+
+	// 운행 중에는 앞문(출구)도 막는다. 원래는 앞문 앞에 서 있을 때만 막혀서, 뒷문으로 타면 운행 내내
+	// 앞문 쪽이 열려 있었고 수류탄 백스텝(루트 모션)으로 그 틈을 빠져나갈 수 있었다. ( 261002 : KAN-878 )
+	// 도착(End)해서 출구 문이 열릴 때 OnMoveTimelineFinished가 다시 연다.
+	SetFrontDoorBlockEnabled(true);
+	OnBackEntryDelayCompleted();
+
+	// 정방향에서는 Back 문이 승차 문이므로 이 문이 닫히기 시작하면 출발을 예약한다.
+	// 역방향에서는 Back 문이 하차 문이므로 하차 완료를 알린다.
+	if (!bReverseDirection)
+	{
+		ScheduleDeparture();
+	}
+	else
+	{
+		NotifyPlayerAlighted();
+	}
+}
+
+void AMetropiaTrainArea::OnFrontEntryTimerEnd()
+{
+	SetFrontDoorBlockEnabled(true);
+	OnFrontEntryDelayCompleted();
+
+	// 역방향에서는 Front 문이 승차 문이다.
+	// 정방향에서는 Front 문이 하차 문이므로 하차 완료를 알린다.
+	if (bReverseDirection)
+	{
+		ScheduleDeparture();
+	}
+	else
+	{
+		NotifyPlayerAlighted();
+	}
+}
+
+void AMetropiaTrainArea::NotifyPlayerAlighted()
+{
+	if (!bWaitingForAlighting)
+	{
+		return; // 종점 도착 전이거나 이미 알림
+	}
+
+	bWaitingForAlighting = false;
+	OnAlightingDelayCompleted();
+}
+
+/**
+ * @brief 승차 문 닫기 시작 후 DepartureDelayAfterBackDoorClose초 뒤에 열차를 출발시킨다.
+ */
+void AMetropiaTrainArea::ScheduleDeparture()
+{
+	UWorld* World = GetWorld();
+	if (!World || bIsMoveToEnemySpawnArea)
+	{
+		return;
+	}
+
+	FTimerManager& TimerManager = World->GetTimerManager();
+	if (TimerManager.IsTimerActive(DepartureTimer))
+	{
+		return; // 이미 출발 대기 중
+	}
+
+	if (DepartureDelayAfterBackDoorClose <= 0.f)
+	{
+		StartDepartureToEnemySpawn();
+		return;
+	}
+
+	TimerManager.SetTimer(DepartureTimer, this, &ThisClass::StartDepartureToEnemySpawn, DepartureDelayAfterBackDoorClose, false);
+}
+
+UBoxComponent* AMetropiaTrainArea::GetBackEntryRoleVolume() const
+{
+	return bReverseDirection ? BackExitTriggerVolume.Get() : BackCharacterTriggerVolume.Get();
+}
+
+UBoxComponent* AMetropiaTrainArea::GetBackExitRoleVolume() const
+{
+	return bReverseDirection ? BackCharacterTriggerVolume.Get() : BackExitTriggerVolume.Get();
+}
+
+UBoxComponent* AMetropiaTrainArea::GetFrontEntryRoleVolume() const
+{
+	return bReverseDirection ? FrontExitTriggerVolume.Get() : FrontCharacterTriggerVolume.Get();
+}
+
+UBoxComponent* AMetropiaTrainArea::GetFrontExitRoleVolume() const
+{
+	return bReverseDirection ? FrontCharacterTriggerVolume.Get() : FrontExitTriggerVolume.Get();
+}
+
+void AMetropiaTrainArea::SetBackDoorBlockEnabled(bool bEnabled)
+{
+	SetTriggerVolumeBlockPawn(GetBackExitRoleVolume(), bEnabled);
+}
+
+void AMetropiaTrainArea::SetFrontDoorBlockEnabled(bool bEnabled)
+{
+	SetTriggerVolumeBlockPawn(GetFrontExitRoleVolume(), bEnabled);
+}
+
+/**
+ * @brief BeginPlay 시점에 이미 볼륨 안에 있는 플레이어를 반영해 상태와 타이머를 초기화한다.
+ */
+void AMetropiaTrainArea::InitTriggerOverlapState()
+{
+	auto IsPlayerOverlapping = [](const UBoxComponent* TriggerBox)
+	{
+		if (!IsValid(TriggerBox))
+		{
+			return false;
+		}
+
+		TArray<AActor*> OverlappingPawns;
+		TriggerBox->GetOverlappingActors(OverlappingPawns, APawn::StaticClass());
+		return OverlappingPawns.ContainsByPredicate([](const AActor* Actor) { return IsPlayerActor(Actor); });
+	};
+
+	bInBackEntry = IsPlayerOverlapping(GetBackEntryRoleVolume());
+	bInBackExit = IsPlayerOverlapping(GetBackExitRoleVolume());
+	bInFrontEntry = IsPlayerOverlapping(GetFrontEntryRoleVolume());
+	bInFrontExit = IsPlayerOverlapping(GetFrontExitRoleVolume());
+
+	UpdateBackEntryTimer();
+	UpdateFrontEntryTimer();
 }
 
 void AMetropiaTrainArea::OnMoveTimelineFinished()
@@ -460,13 +895,35 @@ void AMetropiaTrainArea::OnMoveTimelineFinished()
 	{
 	case ETrainPositionState::Start:
 		{
-			PlayEntryDoorOpen(false);
-			PlayCameraShake(TrainEnterCameraShakeClass);	
-		}		
+			// 승차 문 열기 (정방향 = Back 문, 역방향 = Front 문). 문이 열리므로 차단도 해제한다.
+			if (bReverseDirection)
+			{
+				SetFrontDoorBlockEnabled(false);
+				PlayExitDoorOpen(false);
+			}
+			else
+			{
+				SetBackDoorBlockEnabled(false);
+				PlayEntryDoorOpen(false);
+			}
+			PlayCameraShake(TrainEnterCameraShakeClass);
+		}
 		break;
 	case ETrainPositionState::End:
 		{
-			PlayExitDoorOpen(false);
+			// 하차 문 열기 (정방향 = Front 문, 역방향 = Back 문)
+			if (bReverseDirection)
+			{
+				SetBackDoorBlockEnabled(false);
+				PlayEntryDoorOpen(false);
+			}
+			else
+			{
+				SetFrontDoorBlockEnabled(false);
+				PlayExitDoorOpen(false);
+			}
+			bWaitingForAlighting = true; // 이후 하차 문 타이머가 만료되면 OnAlightingDelayCompleted 호출
+			TrainPositionState = ETrainPositionState::None;
 		}
 		break;
 	case ETrainPositionState::EnemySpawn:

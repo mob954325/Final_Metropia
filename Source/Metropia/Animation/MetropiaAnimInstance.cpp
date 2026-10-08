@@ -1,9 +1,14 @@
+/*
+* [261001] 탈것 볼륨 안에서 KawaiiPhysics 이동량을 끄는 요청 함수 추가
+*/
+
 /**
 * @class : Animation Blueprint 기본 로직 클래스
  * @details :
  * 		만든 이유? 새로운 Skeletal Mesh의 애니메이션 애셋을 생성할 때
  * 		중복되는 기능을 사용할 수 있게 하기 위함입니다
  * @authors : 이창진
+ * @date 2026-10-01
  */
 
 #include "MetropiaAnimInstance.h"
@@ -50,6 +55,22 @@ float UMetropiaAnimInstance::ResolveMovementAnimationPlayRate(
 {
 	const float SelectedPlayRate = bIsReloading ? ReloadPlayRate : DefaultPlayRate;
 	return FMath::Max(0.f, SelectedPlayRate);
+}
+
+void UMetropiaAnimInstance::AddKawaiiMoveIgnoreRequest()
+{
+	++KawaiiMoveIgnoreRequestCount;
+	KawaiiSkelCompMoveScale = FVector::ZeroVector;
+}
+
+void UMetropiaAnimInstance::RemoveKawaiiMoveIgnoreRequest()
+{
+	// 요청 도중 AnimInstance가 새로 만들어지면 카운트가 0부터 다시 시작하므로 음수로 내려가지 않게 막는다.
+	KawaiiMoveIgnoreRequestCount = FMath::Max(0, KawaiiMoveIgnoreRequestCount - 1);
+	if (KawaiiMoveIgnoreRequestCount == 0)
+	{
+		KawaiiSkelCompMoveScale = FVector::OneVector;
+	}
 }
 
 void UMetropiaAnimInstance::NativeInitializeAnimation()

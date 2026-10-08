@@ -1,10 +1,14 @@
 /*
+* [261001] 주문 표시·숨김을 위젯 애니메이션에 연결하고 Exit 완료 후 컴포넌트 숨김
+* @date 2026-10-01
 * [260923] 손님 테이블 도착 시 주문 정보를 델리게이트로 전달
 * [260923] 착석 완료 델리게이트를 TODO 위치에서 실행
 * [260923] 손님 종료 시 착석 완료 델리게이트 정리
 * [260923] 주문·퇴장 이벤트에 손님 참조 전달
 * [260923] 인내심 타이머의 남은 비율 계산
 * @date 2026-09-23
+* [261001] 주문 위젯 아이콘 직접 설정을 주문 엔트리 위젯 갱신 요청(RefreshOrderWidget)으로 변경
+* @date 2026-10-01
 */
 
 #include "MetropiaCookingCustomerCharacter.h"
@@ -12,6 +16,7 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/WidgetComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
@@ -24,9 +29,11 @@
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/AI/MetropiaCustomerAIController.h"
+#include "Metropia/Animation/MetropiaCookingCustomerAnimInstance.h"
 #include "Metropia/Components/Character/MetropiaFootstepDustComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/UI/Cooking/WorldIconWidget.h"
+#include "Metropia/UI/Cooking/CustomerOrderWidget.h"
 
 namespace MetropiaCookingCustomerAnimation
 {
@@ -39,6 +46,13 @@ namespace MetropiaCookingCustomerAnimation
 AMetropiaCookingCustomerCharacter::AMetropiaCookingCustomerCharacter()
 {
 	PrimaryActorTick.bCanEverTick = true;
+
+	CharacterOutline = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Character_Outline"));
+	CharacterOutline->SetupAttachment(GetMesh());
+	CharacterOutline->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CharacterOutline->SetGenerateOverlapEvents(false);
+	CharacterOutline->SetLeaderPoseComponent(GetMesh());
+	CharacterOutline->bUseBoundsFromLeaderPoseComponent = true;
 
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned; // 스폰된 폰도 빙의하게 한다
 
@@ -75,12 +89,71 @@ AMetropiaCookingCustomerCharacter::AMetropiaCookingCustomerCharacter()
 	}
 }
 
+USkeletalMeshComponent* AMetropiaCookingCustomerCharacter::GetCharacterOutlineMeshComponent() const
+{
+	return CharacterOutline;
+}
+
+void AMetropiaCookingCustomerCharacter::PostInitProperties()
+{
+	Super::PostInitProperties();
+
+	if (bEnableOccludedSilhouette)
+	{
+		GetMesh()->SetRenderCustomDepth(true);
+		GetMesh()->SetCustomDepthStencilValue(OccludedSilhouetteStencilValue);
+
+		CharacterOutline->SetRenderCustomDepth(true);
+		CharacterOutline->SetCustomDepthStencilValue(OccludedSilhouetteStencilValue);
+	}
+}
+
 void AMetropiaCookingCustomerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (CharacterOutline)
+	{
+		CharacterOutline->SetSkeletalMesh(GetMesh()->GetSkeletalMeshAsset());
+		CharacterOutline->SetLeaderPoseComponent(GetMesh(), true);
+	}
 	
+	// 블루프린트에 등록된 모자를 머리 소켓에 붙이고 하위 아웃라인은 모자를 따라가게 한다.
+	const FName HatSocketName(TEXT("hat_Socket"));
+	const FName CapMeshName(TEXT("Crowd_Cap"));
+	TArray<USkeletalMeshComponent*> MeshComponents;
+	GetComponents<USkeletalMeshComponent>(MeshComponents);
+	for (USkeletalMeshComponent* MeshComponent : MeshComponents)
+	{
+		USkeletalMesh* CapMesh = MeshComponent->GetSkeletalMeshAsset();
+		if (!CapMesh || CapMesh->GetFName() != CapMeshName)
+		{
+			continue;
+		}
+
+		const USkeletalMeshComponent* ParentMesh = Cast<USkeletalMeshComponent>(MeshComponent->GetAttachParent());
+		if (ParentMesh && ParentMesh->GetSkeletalMeshAsset() == CapMesh)
+		{
+			continue;
+		}
+
+		if (!GetMesh()->DoesSocketExist(HatSocketName))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Crowd_Cap attachment failed: hat_Socket not found. Actor=%s"), *GetNameSafe(this));
+			break;
+		}
+
+		MeshComponent->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, HatSocketName);
+	}
+
 	if (OrderViewerWidget)
 	{
+		OrderViewerWidget->InitWidget();
+		if (UCustomerOrderWidget* OrderWidget = Cast<UCustomerOrderWidget>(OrderViewerWidget->GetUserWidgetObject()))
+		{
+			OrderWidget->SetCustomer(this);
+			OrderWidget->OnOrderHidden.AddUObject(this, &ThisClass::HandleOrderWidgetHidden);
+		}
 		OrderViewerWidget->SetVisibility(false);
 	}
 
@@ -89,11 +162,10 @@ void AMetropiaCookingCustomerCharacter::BeginPlay()
 		EmoteViewerWidget->SetVisibility(false);
 	}
 
-	// 애님 블루프린트를 두지 않고 시퀀스를 직접 재생한다. BP에 저장된 애니메이션 모드를
-	// 덮어써야 하므로 생성자가 아니라 BeginPlay에서 설정한다.
+	// BP에 저장된 단일 노드 모드를 덮어쓰고 기존 시퀀스를 전용 블렌드 그래프에서 재생한다.
 	if (USkeletalMeshComponent* MeshComponent = GetMesh())
 	{
-		MeshComponent->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+		MeshComponent->SetAnimInstanceClass(UMetropiaCookingCustomerAnimInstance::StaticClass());
 	}
 
 	RefreshAnimation();
@@ -103,23 +175,27 @@ void AMetropiaCookingCustomerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	// AI 이동은 시작/정지를 알려주지 않으므로 매 프레임 속도로 판정한다.
-	// 실제 교체는 대상이 바뀔 때만 일어난다.
+	// AI 이동은 매 프레임 속도로 판정하고, 자세 전환은 애님 그래프에서 블렌딩한다.
 	RefreshAnimation();
 }
 
 bool AMetropiaCookingCustomerCharacter::TryReceiveItem_Implementation(AActor* ItemActor)
 {
-	if (!ItemActor)
+	AMeropiaCookingCustomerTableActor* Table = GetAssignedTable();
+	if (!HasAuthority() || !IsValid(ItemActor) || State != EMetropiaCookingCustomerState::Waiting
+		|| !IsValid(Table) || Table->GetCustomer() != this)
 	{
 		return false;
 	}
-	
-	AMeropiaCookingItemActor* RecivedItem = Cast<AMeropiaCookingItemActor>(ItemActor);
-	
-	// UE_LOG(LogTemp, Warning, TEXT("%s !!!!!"), *ItemActor->GetActorLabel());
-	
-	return true;
+
+	return IMeropiaCookingItemReceiverInterface::Execute_TryReceiveItem(Table, ItemActor);
+}
+
+bool AMetropiaCookingCustomerCharacter::TryServeHeldFood(AActor* Interactor)
+{
+	AMeropiaCookingCustomerTableActor* Table = GetAssignedTable();
+	return HasAuthority() && State == EMetropiaCookingCustomerState::Waiting
+		&& IsValid(Table) && Table->TryServeHeldFood(Interactor, this);
 }
 
 void AMetropiaCookingCustomerCharacter::StartEatingAnimation()
@@ -142,38 +218,24 @@ void AMetropiaCookingCustomerCharacter::RefreshAnimation()
 		return;
 	}
 
-	UAnimSequenceBase* DesiredAnimation = nullptr;
-	if (bIsEating && IsValid(EatingAnimation))
-	{
-		// 식사는 이동/대기보다 우선한다. 애님이 비어 있으면 아래 기본 판정으로 떨어뜨려
-		// 손님이 무동작으로 굳지 않게 한다.
-		DesiredAnimation = EatingAnimation;
-	}
-	else
+	if (auto* AnimInstance = Cast<UMetropiaCookingCustomerAnimInstance>(MeshComponent->GetAnimInstance()))
 	{
 		const bool bIsMoving = GetVelocity().SizeSquared2D() > FMath::Square(MoveAnimationSpeedThreshold);
-		DesiredAnimation = bIsMoving ? MoveAnimation : IdleAnimation;
-	}
-
-	if (DesiredAnimation == CurrentAnimation)
-	{
-		return;
-	}
-
-	CurrentAnimation = DesiredAnimation;
-
-	if (IsValid(DesiredAnimation))
-	{
-		MeshComponent->PlayAnimation(DesiredAnimation, /*bLooping=*/true);
-	}
-	else
-	{
-		MeshComponent->Stop();
+		AnimInstance->SetAnimationState(IdleAnimation, MoveAnimation, EatingAnimation, bIsMoving, bIsEating,
+			MoveAnimationBlendInSeconds, MoveAnimationBlendOutSeconds, EatingAnimationBlendSeconds);
 	}
 }
 
 void AMetropiaCookingCustomerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (IsValid(OrderViewerWidget))
+	{
+		if (UCustomerOrderWidget* OrderWidget = Cast<UCustomerOrderWidget>(OrderViewerWidget->GetUserWidgetObject()))
+		{
+			OrderWidget->SetCustomer(nullptr);
+		}
+	}
+
 	OnCustomerDespawnDelegate.Broadcast(this);
 	OnCustomerDespawnDelegate.Clear();
 	OnCustomerReachedTableSignature.Clear();
@@ -221,7 +283,7 @@ void AMetropiaCookingCustomerCharacter::SetOrder(const FMetropiaCookingOrderDef&
 {
 	Order = NewOrder;
 	
-	SetOrderWidgetImage();
+	RefreshOrderWidget();
 }
 
 bool AMetropiaCookingCustomerCharacter::CheckOrder(FName ItemID) const
@@ -291,7 +353,14 @@ void AMetropiaCookingCustomerCharacter::LeaveTable()
 	
 	if (OrderViewerWidget)
 	{
-		OrderViewerWidget->SetVisibility(false);		
+		if (UCustomerOrderWidget* OrderWidget = Cast<UCustomerOrderWidget>(OrderViewerWidget->GetUserWidgetObject()))
+		{
+			OrderWidget->HideOrder();
+		}
+		else
+		{
+			OrderViewerWidget->SetVisibility(false);
+		}
 	}
 	OnCustomerLeavedTableSignature.Broadcast(this, Order);
 	
@@ -325,6 +394,10 @@ void AMetropiaCookingCustomerCharacter::OnReachedTable()
 	if (OrderViewerWidget)
 	{
 		OrderViewerWidget->SetVisibility(true); // 손님 머리위에 뜨는 위젯
+		if (UCustomerOrderWidget* OrderWidget = Cast<UCustomerOrderWidget>(OrderViewerWidget->GetUserWidgetObject()))
+		{
+			OrderWidget->ShowOrder();
+		}
 	}
 	OnCustomerReachedTableSignature.Broadcast(this, Order);
 	
@@ -365,31 +438,25 @@ void AMetropiaCookingCustomerCharacter::OnPatienceExpired()
 	}
 }
 
-void AMetropiaCookingCustomerCharacter::SetOrderWidgetImage() const
+void AMetropiaCookingCustomerCharacter::RefreshOrderWidget() const
 {
 	if (!OrderViewerWidget)
 	{
 		return;
 	}
-	
-	AMetropiaItemActor* DefaultItemActor = GetDefaultItemActor();
-	if (!IsValid(DefaultItemActor) || !IsValid(DefaultItemActor->GetItemComponent()))
-	{
-		return;
-	}
 
-	const FInv_ItemManifest Manifest = DefaultItemActor->GetItemComponent()->GetItemManifest();
-
-	const FInv_ImageFragment* ImageFragment = UMetropiaBlueprintFunctionLibrary::FindIconFragmentOrNull(Manifest);
-	if (!ImageFragment)
+	// 음식·재료 아이콘 조회는 주문 위젯이 손님의 주문 정의에서 직접 한다.
+	if (UCustomerOrderWidget* OrderWidget = Cast<UCustomerOrderWidget>(OrderViewerWidget->GetUserWidgetObject()))
 	{
-		UE_LOG(LogTemp, Error, TEXT("ImageFragment is nullptr"));
-		return;
+		OrderWidget->RefreshOrder();
 	}
-	
-	if (UWorldIconWidget* IconWidget = Cast<UWorldIconWidget>(OrderViewerWidget->GetUserWidgetObject()))
+}
+
+void AMetropiaCookingCustomerCharacter::HandleOrderWidgetHidden()
+{
+	if (IsValid(OrderViewerWidget))
 	{
-		IconWidget->SetIcon(ImageFragment->GetIcon());
+		OrderViewerWidget->SetVisibility(false);
 	}
 }
 

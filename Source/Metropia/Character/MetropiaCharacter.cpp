@@ -1,3 +1,10 @@
+/*
+* [260929] 사망 연출 컨트롤러 타입을 CombatDeathEffectController로 변경
+* @date 2026-09-29
+* [260929] 사망 흑백 연출 컴포넌트 생성 및 접근 함수 추가
+* [260929] 서버 사망 확정 후 플레이어 컨트롤러의 사망 연출 시작
+* @date 2026-09-29
+*/
 /**
  * @class : 캐릭터 시스템을 구현하기 위한 클래스
  * @authors : 이창진
@@ -8,6 +15,10 @@
 
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/BoxComponent.h"
+#include "Components/BrushComponent.h"
+#include "Engine/BlockingVolume.h"
+#include "EngineUtils.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -22,6 +33,7 @@
 #include "Metropia/Components/GAS/MetropiaCombatComponent.h"
 #include "Metropia/Components/GAS/MetropiaInteractionComponent.h"
 #include "Metropia/Components/GAS/MetropiaLifeStateComponent.h"
+#include "Metropia/Components/Combat/CombatDeathEffectController.h"
 #include "Metropia/Components/Character/MetropiaWorldMinimapComponent.h"
 #include "Metropia/Components/BattleBoard/MetropiaBattleBoardMapComponent.h"
 #include "Metropia/Components/Character/MetropiaCombatMouseChasing.h"
@@ -30,6 +42,7 @@
 #include "Metropia/Components/Character/MetropiaRoutingRangeComponent.h"
 #include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
 #include "Metropia/Vision/MetropiaVisionVignetteComponent.h"
+#include "Metropia/Vision/MetropiaDeathGrayscaleComponent.h"
 #include "Metropia/Vision/MetropiaHitVignetteComponent.h"
 #include "Metropia/Components/Character/MetropiaHitBlurComponent.h"
 #include "Metropia/Vision/MetropiaHitDofComponent.h"
@@ -95,9 +108,19 @@ AMetropiaCharacter::AMetropiaCharacter()
 	MouseBeamComponent = CreateDefaultSubobject<UMetropiaMouseBeam>("MouseBeamComponent");
 	MouseBeamComponent->SetWeaponComponent(Weapon);
 	CombatMouseChasingComponent = CreateDefaultSubobject<UMetropiaCombatMouseChasing>("CombatMouseChasingComponent");
+
+	// 캐릭터 발밑을 따라다니는 조준판. MouseAim만 막고 나머지 채널은 전부 무시한다. ( KAN-795 )
+	MouseAimPlaneComponent = CreateDefaultSubobject<UBoxComponent>(TEXT("MouseAimPlaneComponent"));
+	MouseAimPlaneComponent->SetupAttachment(GetCapsuleComponent());
+	MouseAimPlaneComponent->SetCollisionProfileName(TEXT("MouseAimOnly"));
+	MouseAimPlaneComponent->SetGenerateOverlapEvents(false);
+	MouseAimPlaneComponent->SetCanEverAffectNavigation(false);
+	MouseAimPlaneComponent->SetHiddenInGame(true);
+	MouseAimPlaneComponent->SetUsingAbsoluteRotation(true);
 	CameraDeadZoneComponent = CreateDefaultSubobject<UMetropiaCameraDeadZoneComponent>("CameraDeadZoneComponent"); // ( 260918 : KAN-723 )
 	RoutingRangeComponent = CreateDefaultSubobject<UMetropiaRoutingRangeComponent>("RoutingRangeComponent");
 	VisionVignetteComponent = CreateDefaultSubobject<UMetropiaVisionVignetteComponent>("VisionVignetteComponent");
+	DeathGrayscaleComponent = CreateDefaultSubobject<UMetropiaDeathGrayscaleComponent>("DeathGrayscaleComponent");
 	HitVignetteComponent = CreateDefaultSubobject<UMetropiaHitVignetteComponent>("HitVignetteComponent");
 	HitBlurComponent = CreateDefaultSubobject<UMetropiaHitBlurComponent>("HitBlurComponent");
 	HitDofComponent = CreateDefaultSubobject<UMetropiaHitDofComponent>("HitDofComponent");
@@ -148,6 +171,25 @@ void AMetropiaCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 void AMetropiaCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (MouseAimPlaneComponent)
+	{
+		// 크기와 높이는 BP에서 캡슐·수치를 바꿀 수 있으니 여기서 맞춘다.
+		const float CapsuleHalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() : 0.f;
+		MouseAimPlaneComponent->SetBoxExtent(FVector(MouseAimPlaneHalfExtent, MouseAimPlaneHalfExtent, 1.f));
+		MouseAimPlaneComponent->SetRelativeLocation(FVector(0.f, 0.f, -(CapsuleHalfHeight + MouseAimPlaneDepthBelowFeet)));
+
+		// 레벨에 남아 있는 고정 높이 조준판(Floor_BlockVolume 등)은 끈다. 켜 두면 지하에서
+		// 커서가 캐릭터 위쪽의 그 판에 먼저 맞아 캐릭터 조준판까지 내려오지 못한다. ( KAN-795 )
+		for (TActorIterator<ABlockingVolume> It(GetWorld()); It; ++It)
+		{
+			UPrimitiveComponent* VolumeCollision = It->GetBrushComponent();
+			if (VolumeCollision && VolumeCollision->GetCollisionProfileName() == FName(TEXT("MouseAimOnly")))
+			{
+				VolumeCollision->SetCollisionResponseToChannel(ECC_MouseAim, ECR_Ignore);
+			}
+		}
+	}
 
 	if (CombatComponent)
 	{
@@ -343,6 +385,11 @@ USkeletalMeshComponent* AMetropiaCharacter::GetCharacterOutlineMeshComponent() c
 UMetropiaVisionVignetteComponent* AMetropiaCharacter::GetVisionVignetteComponent() const
 {
 	return VisionVignetteComponent;
+}
+
+UMetropiaDeathGrayscaleComponent* AMetropiaCharacter::GetDeathGrayscaleComponent() const
+{
+	return DeathGrayscaleComponent;
 }
 
 UMetropiaHitVignetteComponent* AMetropiaCharacter::GetHitVignetteComponent() const
@@ -702,6 +749,28 @@ void AMetropiaCharacter::UpdateMouseBeamEnabled()
 	}
 }
 
+void AMetropiaCharacter::NotifyWeaponFired()
+{
+	if (FiringMoveSlowDuration <= 0.f || FiringMoveSpeedMultiplier >= 1.f)
+	{
+		return;
+	}
+
+	const bool bWasSlowed = bIsFiringMoveSlowed;
+	bIsFiringMoveSlowed = true;
+	if (!bWasSlowed)
+	{
+		RefreshCombatMoveSpeed();
+	}
+
+	// 연사 중에는 발사마다 해제 시점을 뒤로 민다. 마지막 발 이후 FiringMoveSlowDuration이 지나면 원래 속도로 돌아온다.
+	GetWorldTimerManager().SetTimer(FiringMoveSlowTimerHandle, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		bIsFiringMoveSlowed = false;
+		RefreshCombatMoveSpeed();
+	}), FiringMoveSlowDuration, false);
+}
+
 void AMetropiaCharacter::RefreshCombatMoveSpeed()
 {
 	UCharacterMovementComponent* MovementComponent = GetCharacterMovement();
@@ -735,6 +804,11 @@ void AMetropiaCharacter::RefreshCombatMoveSpeed()
 			RunMoveSpeedMultiplier,
 			WalkMoveSpeedMultiplier);
 
+	// 사격 직후에는 더 느린 쪽을 쓴다. 조준/재장전이 이미 더 느리면 그대로 둔다. ( KAN-794 )
+	const float EffectiveCombatMoveSpeedMultiplier = bIsFiringMoveSlowed
+		? FMath::Min(CombatMoveSpeedMultiplier, FiringMoveSpeedMultiplier)
+		: CombatMoveSpeedMultiplier;
+
 	// GAS에서 관리하는 버프 / 디버프 배율
 	const float GASMoveSpeedMultiplier =
 		AttributeSet
@@ -745,7 +819,7 @@ void AMetropiaCharacter::RefreshCombatMoveSpeed()
 		FMath::Max(
 			0.0f,
 			BaseRunSpeed
-			* FMath::Max(0.0f, CombatMoveSpeedMultiplier)
+			* FMath::Max(0.0f, EffectiveCombatMoveSpeedMultiplier)
 			* FMath::Max(0.0f, GASMoveSpeedMultiplier));
 
 	UE_LOG(
@@ -1059,9 +1133,9 @@ float AMetropiaCharacter::ClampAimYawToVisual(float DesiredAimYaw) const
 	return ActorYaw + ComputeAimYawOffset(ActorYaw, DesiredAimYaw, MaxAimYawOffsetDegrees);
 }
 
-bool AMetropiaCharacter::GetRangedAimWorldDirection(FVector& OutDirection) const
+bool AMetropiaCharacter::GetMouseAimTargetLocation(FVector& OutTargetLocation, float AimHeightOffset) const
 {
-	OutDirection = FVector::ZeroVector;
+	OutTargetLocation = FVector::ZeroVector;
 
 	if (!IsLocallyControlled())
 	{
@@ -1081,7 +1155,7 @@ bool AMetropiaCharacter::GetRangedAimWorldDirection(FVector& OutDirection) const
 	{
 		// 몸통 회전(UMetropiaCombatMouseChasing)·탄·레이저와 똑같은 조준점을 써야 한다.
 		// 생 ImpactPoint를 쓰면 같은 커서인데도 상체만 다른 곳을 겨눠 총이 빗나가 보인다. ( 260917 )
-		TargetLocation = UMetropiaMathLibrary::CalculateHybridAimPosition(CursorHit, GetActorLocation().Z);
+		TargetLocation = UMetropiaMathLibrary::CalculateHybridAimPosition(CursorHit, GetActorLocation().Z, AimHeightOffset);
 	}
 	else
 	{
@@ -1098,6 +1172,22 @@ bool AMetropiaCharacter::GetRangedAimWorldDirection(FVector& OutDirection) const
 			}
 		}
 	}
+
+	if (!bHasTargetLocation)
+	{
+		return false;
+	}
+
+	OutTargetLocation = TargetLocation;
+	return true;
+}
+
+bool AMetropiaCharacter::GetRangedAimWorldDirection(FVector& OutDirection) const
+{
+	OutDirection = FVector::ZeroVector;
+
+	FVector TargetLocation = FVector::ZeroVector;
+	const bool bHasTargetLocation = GetMouseAimTargetLocation(TargetLocation);
 
 	if (!bHasTargetLocation)
 	{
@@ -1226,9 +1316,21 @@ bool AMetropiaCharacter::IsDead_Implementation() const
 
 void AMetropiaCharacter::Die_Implementation(AActor* SourceActor)
 {
-	if (LifeStateComponent)
+	if (!HasAuthority() || !LifeStateComponent || LifeStateComponent->IsDead())
 	{
-		LifeStateComponent->Die();
+		return;
+	}
+
+	LifeStateComponent->Die();
+	if (LifeStateComponent->IsDead())
+	{
+		if (APlayerController* PlayerController = Cast<APlayerController>(GetController()))
+		{
+			if (UCombatDeathEffectController* DeathController = PlayerController->FindComponentByClass<UCombatDeathEffectController>())
+			{
+				DeathController->StartDeathSlowdown();
+			}
+		}
 	}
 }
 

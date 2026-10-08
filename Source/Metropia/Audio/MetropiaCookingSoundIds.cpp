@@ -1,8 +1,13 @@
+/*
+* [261006] BGM_Main을 영업 전/미니게임 중 BGM(BGM_Before/BGM_After)으로 분리
+* @date 2026-10-06
+*/
 #include "MetropiaCookingSoundIds.h"
 
 namespace MetropiaCookingSoundIds
 {
-	const FName BGM_Main(TEXT("BGM_Cooking_Main"));
+	const FName BGM_Before(TEXT("BGM_Cooking_Before"));
+	const FName BGM_After(TEXT("BGM_Cooking_After"));
 	const FName AMB_Kitchen(TEXT("AMB_Cooking_Kitchen"));
 	const FName SFX_FridgeOpen(TEXT("SFX_Cook_FridgeOpen"));
 	const FName SFX_Chop(TEXT("SFX_Cook_Chop"));

@@ -25,6 +25,7 @@ class UAnimInstance;
 class UAnimMontage;
 class UAbilityTask_PlayMontageAndWait;
 class UInv_InventoryComponent;
+class UNiagaraSystem;
 
 UCLASS()
 class METROPIA_API UMetropiaRangedAttack : public UMetropiaDamageGameplayAbility
@@ -84,6 +85,33 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TSubclassOf<AMetropiaProjectile> ProjectileClass;
 
+	// ---- 무기별 이펙트 ( 261001 ) ------------------------------------------
+	// 사격 몽타주와 투사체 BP는 여러 무기가 같이 쓴다. 그래서 거기서 이펙트를 바꾸면 다른 무기까지 바뀐다.
+	// 무기마다 사격 어빌리티는 따로 있으므로, 여기에 넣으면 이 무기에만 적용된다.
+	// 비워 두면 지금까지처럼 몽타주 노티파이 / 투사체 BP에 들어 있는 이펙트를 쓴다.
+
+	// 쏠 때 총구에서 나오는 이펙트. 몽타주의 PlaySocketEffect 노티파이 대신 이것을 재생한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects")
+	TObjectPtr<UNiagaraSystem> MuzzleFlashEffect;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects", meta=(EditCondition="MuzzleFlashEffect != nullptr"))
+	FVector MuzzleFlashScale = FVector(1.0f);
+
+	// 날아가는 총알의 꼬리(트레이서). 투사체 BP에 붙은 나이아가라를 이것으로 갈아 끼운다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects")
+	TObjectPtr<UNiagaraSystem> TracerEffect;
+
+	// 총알이 맞은 자리에서 나오는 이펙트. 투사체 BP의 Hit Niagara Tag 대신 이것을 재생한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects")
+	TObjectPtr<UNiagaraSystem> HitEffect;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects", meta=(EditCondition="HitEffect != nullptr"))
+	FVector HitEffectScale = FVector(1.0f);
+
+	// 지금 사격 중인 원거리 공격 어빌리티를 찾는다. 몽타주 노티파이가 무기별 총구 이펙트를 고를 때 쓴다.
+	// 사격 중이 아니거나 어빌리티 인스턴스가 없는 곳(다른 클라이언트, 에디터 미리보기)에서는 nullptr.
+	static const UMetropiaRangedAttack* FindActiveOnActor(const AActor* Actor);
+
 	UPROPERTY(EditDefaultsOnly, Category="Ranged")
 	FGameplayTag AttackMontageTag;
 
@@ -135,6 +163,9 @@ protected:
 
 	// 파생 클래스가 발사 직전 최종 회전을 보정할 수 있는 훅. 기본은 무보정. (예: SpreadRangedAttack의 탄 분산)
 	virtual FRotator AdjustProjectileSpawnRotation(const FRotator& InRotation);
+
+	// 파생 클래스가 발사 위치(총구)를 보정할 수 있는 훅. 기본은 소켓 위치 그대로. (예: 미니건의 좌/우 총구) ( KAN-782 )
+	virtual FVector AdjustProjectileSpawnLocation(const FVector& InSocketLocation, const FRotator& InRotation) { return InSocketLocation; }
 
 	// 장착 무기의 카탈로그 AttackSpeed를 공격 몽타주 재생률로 쓴다. 값이 없으면 DefaultAttackMontagePlayRate로 폴백한다.
 	// [260908] KAN-590: Spread 전용이던 구현을 베이스로 올려 샷건/버스트도 무기별 공격속도를 따르게 했다.

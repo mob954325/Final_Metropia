@@ -3,6 +3,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Metropia/AbilitySystem/Ability/MetropiaRangedAttack.h"
 #include "Metropia/Audio/MetropiaSoundDataAsset.h"
 #include "Metropia/Audio/MetropiaSoundSettings.h"
 #include "Metropia/Character/MetropiaCharacter.h"
@@ -163,6 +164,29 @@ void UMetropiaAnimNotify_PlaySocketEffect::Notify(USkeletalMeshComponent* MeshCo
 			*SocketName.ToString(),
 			*EffectMesh->GetName());
 		return;
+	}
+
+	// 사격 몽타주는 여러 무기가 같이 쓴다. 지금 쏘고 있는 무기의 어빌리티에 총구 이펙트가 있으면 그것을 쓴다. ( 261001 )
+	if (const UMetropiaRangedAttack* RangedAttack = UMetropiaRangedAttack::FindActiveOnActor(MeshComp->GetOwner()))
+	{
+		if (IsValid(RangedAttack->MuzzleFlashEffect))
+		{
+			if (CanPlayNotifyEffect(EffectMesh))
+			{
+				UNiagaraFunctionLibrary::SpawnSystemAttached(
+					RangedAttack->MuzzleFlashEffect,
+					EffectMesh,
+					SocketName,
+					LocationOffset,
+					RotationOffset,
+					RangedAttack->MuzzleFlashScale * ScaleMuliplier,
+					EAttachLocation::KeepRelativeOffset,
+					true,
+					ENCPoolMethod::None,
+					true);
+			}
+			return;
+		}
 	}
 
 	PlayNotifyNiagara(EffectMesh, NiagaraTag, ScaleMuliplier);

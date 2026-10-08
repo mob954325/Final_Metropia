@@ -1,3 +1,11 @@
+/*
+* [261001] 하드코딩 태그 대체 제거 및 설정 기반 추가 닫기 입력 처리
+* [261001] 토글 잠금을 유지하며 공통 닫기 경로 사용
+* [260928] 닫기 입력 태그가 비어 있을 때 인벤토리 기본 태그 사용
+* [260928] 열린 인벤토리와 루팅 창의 보조 닫기 입력 처리
+*/
+// @date 2026-10-01
+// @date 2026-09-28
 #include "MetropiaInventoryControllerComponent.h"
 
 #include "AbilitySystemBlueprintLibrary.h"
@@ -13,7 +21,6 @@
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/Items/Fragments/MetropiaItemSearchFragment.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
-#include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "TimerManager.h"
 #include "Widgets/Inventory/InventoryBase/Inv_InventoryBase.h"
 #include "Widgets/Inventory/Spatial/Inv_SpatialInventory.h"
@@ -126,24 +133,20 @@ void UMetropiaInventoryControllerComponent::OpenLootMenu(UInv_InventoryComponent
 
 bool UMetropiaInventoryControllerComponent::CloseInventoryWidget(FGameplayTag InputTag, bool& bValue)
 {
-	if (InputTag.MatchesTagExact(ToggleInventoryInputTag))
+	if (ToggleInventoryInputTag.IsValid() && InputTag.MatchesTagExact(ToggleInventoryInputTag))
 	{
-		if (AMetropiaPlayerController* MetropiaPlayerController = UMetropiaBlueprintFunctionLibrary::GetMetropiaPlayerController(this))
+		AMetropiaPlayerController* MetropiaPlayerController = UMetropiaBlueprintFunctionLibrary::GetMetropiaPlayerController(this);
+		if (MetropiaPlayerController && MetropiaPlayerController->GetInventoryToggleLocked())
 		{
-			if (MetropiaPlayerController->GetInventoryToggleLocked())
-			{
-				bValue = false;
-				return true;
-			}
-			MetropiaPlayerController->SetInventoryToggleLocked(true);
-			if (UInv_InventoryControllerComponent* InventoryControllerComponent = MetropiaPlayerController->GetInventoryControllerComponent())
-			{
-				InventoryControllerComponent->ToggleInventory();
-			}
-			MetropiaPlayerController->ChangePlayerControllerIMC(EMetropiaPlayerControllerState::ECombat);
-			MetropiaPlayerController->ChangePlayerControllerState(EMetropiaPlayerControllerState::ECombat);
+			bValue = false;
+			return true;
 		}
-		bValue = true;
+
+		bValue = CloseInventoryIfOpen();
+		if (MetropiaPlayerController && bValue)
+		{
+			MetropiaPlayerController->SetInventoryToggleLocked(true);
+		}
 		return true;
 	}
 	return false;
@@ -172,8 +175,21 @@ bool UMetropiaInventoryControllerComponent::InputTagPressed(FGameplayTag InputTa
 {
 	// 인벤토리 토글 (2026 06 05 : 이창진)
 	// 인벤토리 -> 전투
-	bool bValue;
+	bool bValue = false;
 	if (CloseInventoryWidget(InputTag, bValue)) return bValue;
+
+	if (UInv_InventoryComponent* Inventory = GetInventoryComponent();
+		IsValid(Inventory) && Inventory->IsMenuOpen())
+	{
+		const bool bSecondaryClose = SecondaryCloseInput.IsValid() && InputTag.MatchesTagExact(SecondaryCloseInput);
+		const bool bAdditionalClose = AdditionalCloseInput.IsValid() && InputTag.MatchesTagExact(AdditionalCloseInput);
+		const bool bLootClose = CurrentLootInventoryComponent.IsValid() &&
+			LootCloseInput.IsValid() && InputTag.MatchesTagExact(LootCloseInput);
+		if (bSecondaryClose || bAdditionalClose || bLootClose)
+		{
+			return CloseInventoryIfOpen();
+		}
+	}
 
 	return Super::InputTagPressed(InputTag);
 }
@@ -314,12 +330,3 @@ bool UMetropiaInventoryControllerComponent::IsActorInRoutingRange(AActor* Actor)
 	return !IsValid(RoutingRange) || RoutingRange->IsActorInRoutingRange(Actor);
 }
 
-bool UMetropiaInventoryControllerComponent::IsOpenInventoryInput(FGameplayTag InputTag) const
-{
-	return InputTag.MatchesTagExact(FMetropiaGameplayTags::Get().InputTag_I);
-}
-
-bool UMetropiaInventoryControllerComponent::IsCloseInventoryInput(FGameplayTag InputTag) const
-{
-	return InputTag.MatchesTagExact(FMetropiaGameplayTags::Get().InputTag_Inventory_I);
-}

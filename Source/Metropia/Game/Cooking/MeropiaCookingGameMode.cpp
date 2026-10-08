@@ -1,3 +1,9 @@
+/*
+* [261006] 요리 레벨 시작 BGM을 BGM_Cooking_Before로 변경
+* [261006] 요리 레벨에서도 DT_InteractionData가 적용되도록 상호작용 DT 초기화 컴포넌트 추가
+* @date 2026-10-06
+*/
+
 #include "MeropiaCookingGameMode.h"
 
 #include "Engine/DataTable.h"
@@ -6,15 +12,26 @@
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Upgrade/Inv_ItemCatalogTypes.h"
+#include "Items/Components/Inv_ItemComponent.h"
+#include "ItemSubsystem/Inv_ItemSubsystemTypes.h"
+#include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
+#include "Metropia/Components/Interaction/MetropiaInteractionDataInitializerComponent.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingClockSubsystem.h"
+#include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
 
 namespace MeropiaCookingGameMode_Private
 {
 	// 하루를 아주 짧게 설정해도 타이머가 프레임당 수십 번 도는 일이 없도록 하한을 둔다.
 	constexpr float MinClockTimerRate = 0.01f;
+}
+
+AMeropiaCookingGameMode::AMeropiaCookingGameMode()
+{
+	InteractionDataInitializerComponent = CreateDefaultSubobject<UMetropiaInteractionDataInitializerComponent>(
+		TEXT("InteractionDataInitializerComponent"));
 }
 
 void AMeropiaCookingGameMode::PostInitializeComponents()
@@ -74,9 +91,28 @@ int32 AMeropiaCookingGameMode::FindItemPrice(FName ItemId) const
 	return FMath::Max(0, ItemRow->Price);
 }
 
+void AMeropiaCookingGameMode::StartPlay()
+{
+	// 모든 액터의 시작 이벤트보다 먼저 방문을 기록하고 중복 시작은 무시한다.
+	if (!GetWorld()->GetBegunPlay())
+	{
+		if (UMetropiaGameProgressSubsystem* Progress = GetProgressSubsystem())
+		{
+			Progress->RegisterCookingLevelVisit();
+		}
+	}
+
+	Super::StartPlay();
+}
+
 void AMeropiaCookingGameMode::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (IsValid(InteractionDataInitializerComponent))
+	{
+		InteractionDataInitializerComponent->InitializeInteractions();
+	}
 
 	if (UMeropiaCookingClockSubsystem* Clock = GetClockSubsystem())
 	{
@@ -90,7 +126,7 @@ void AMeropiaCookingGameMode::BeginPlay()
 
 	StartClock();
 
-	UMetropiaSoundFunctionLibrary::PlayBGM(this, MetropiaCookingSoundIds::BGM_Main);
+	UMetropiaSoundFunctionLibrary::PlayBGM(this, MetropiaCookingSoundIds::BGM_Before);
 	UMetropiaSoundFunctionLibrary::PlayAMB(this, MetropiaCookingSoundIds::AMB_Kitchen);
 }
 
@@ -114,16 +150,96 @@ void AMeropiaCookingGameMode::AddScore(int32 Amount)
 	OnScoreChanged.Broadcast(Score, Amount);
 }
 
+FMetropiaCookingItemSales& AMeropiaCookingGameMode::FindOrAddItemSales(FName ItemId)
+{
+	if (FMetropiaCookingItemSales* Existing = ItemSales.FindByPredicate(
+		[ItemId](const FMetropiaCookingItemSales& Sales) { return Sales.ItemId == ItemId; }))
+	{
+		return *Existing;
+	}
+
+	FMetropiaCookingItemSales& Sales = ItemSales.AddDefaulted_GetRef();
+	Sales.ItemId = ItemId;
+	const FInv_ItemCatalogRow* Row = IsValid(ItemCatalogDataTable)
+		? ItemCatalogDataTable->FindRow<FInv_ItemCatalogRow>(ItemId, TEXT("CookingResult"), false) : nullptr;
+	Sales.DisplayName = Row && !Row->DisplayName.IsEmpty() ? Row->DisplayName : FText::FromName(ItemId);
+	return Sales;
+}
+
+void AMeropiaCookingGameMode::ResetItemSales(const TArray<FMetropiaCookingOrderDef>& Orders)
+{
+	ItemSales.Reset();
+	for (const FMetropiaCookingOrderDef& Order : Orders)
+	{
+		const AMetropiaItemActor* DefaultItem = Order.ItemActor.GetDefaultObject();
+		if (!IsValid(DefaultItem) || !IsValid(DefaultItem->GetItemComponent()))
+		{
+			continue;
+		}
+		const FInv_ItemManifest Manifest = DefaultItem->GetItemComponent()->GetItemManifest();
+		const FInv_ItemBridgeFragment* Bridge = Manifest.GetFragmentOfType<FInv_ItemBridgeFragment>();
+		if (Bridge && !Bridge->GetExternalItemId().IsNone())
+		{
+			FindOrAddItemSales(Bridge->GetExternalItemId());
+		}
+	}
+}
+
+void AMeropiaCookingGameMode::RecordItemSale(FName ItemId, int32 SalePrice)
+{
+	if (ItemId.IsNone())
+	{
+		return;
+	}
+	FMetropiaCookingItemSales& Sales = FindOrAddItemSales(ItemId);
+	++Sales.SoldCount;
+	// 종료 시점의 단가가 아닌 실제 판매 시점의 금액을 누적한다.
+	Sales.EarnedMoney += FMath::Max(0, SalePrice);
+}
+
 void AMeropiaCookingGameMode::SetMoney(int32 NewMoney)
 {
-	if (Money == NewMoney)
+	UMetropiaGameProgressSubsystem* Progress = GetProgressSubsystem();
+	if (!IsValid(Progress))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Cooking SetMoney: GameProgressSubsystem is unavailable."));
+		return;
+	}
+
+	const int32 PreviousMoney = Progress->GetMoney();
+	if (PreviousMoney == NewMoney)
 	{
 		return;
 	}
 
-	const int32 Delta = NewMoney - Money;
-	Money = NewMoney;
-	OnMoneyChanged.Broadcast(Money, Delta);
+	Progress->SetMoney(NewMoney);
+	OnMoneyChanged.Broadcast(NewMoney, NewMoney - PreviousMoney);
+}
+
+int32 AMeropiaCookingGameMode::GetMoney() const
+{
+	const UMetropiaGameProgressSubsystem* Progress = GetProgressSubsystem();
+	return IsValid(Progress) ? Progress->GetMoney() : 0;
+}
+
+UMetropiaGameProgressSubsystem* AMeropiaCookingGameMode::GetProgressSubsystem() const
+{
+	UGameInstance* OwningGameInstance = GetGameInstance();
+	return IsValid(OwningGameInstance)
+		? OwningGameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>() : nullptr;
+}
+
+bool AMeropiaCookingGameMode::TryCompleteGameAfterBusiness()
+{
+	UMetropiaGameProgressSubsystem* Progress = GetProgressSubsystem();
+	if (!IsValid(Progress) || !Progress->TryCompleteGame(CompletionTargetMoney))
+	{
+		return false;
+	}
+
+	StopClock();
+	Progress->ResetProgress();
+	return true;
 }
 
 UMeropiaCookingClockSubsystem* AMeropiaCookingGameMode::GetClockSubsystem() const

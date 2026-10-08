@@ -1,8 +1,9 @@
-#include "MetropiaEnemyCharacterBase.h"
+﻿#include "MetropiaEnemyCharacterBase.h"
 
 #include "Metropia/Vision/MetropiaVisibilityGatedComponent.h"
 #include "Metropia/AI/MetropiaEnemyAIControllerBase.h"
 #include "BehaviorTree/BlackboardComponent.h"
+#include "BrainComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -206,6 +207,12 @@ void AMetropiaEnemyCharacterBase::SetState(EEnemyState newState)
 	}
 
 	if (currentState == newState)
+	{
+		return;
+	}
+
+	// Chase 차단이 켜져 있으면 추격 상태로 진입시키지 않는다.
+	if (bBlockChase && newState == EEnemyState::Chase)
 	{
 		return;
 	}
@@ -602,7 +609,10 @@ void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 		LifeStateComponent->Die();
 		if (!bWasDead)
 		{
-			SetRandomDropOnDead();
+			if (!bSkipDropOnDead)
+			{
+				SetRandomDropOnDead();
+			}
 			GetWorldTimerManager().SetTimer(
 				CapsuleLocationSyncTimerHandle,
 				this,
@@ -621,6 +631,7 @@ void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 		{
 			HitStopComponent->CancelHitStop();
 		}
+		RestoreHitOverlay();
 
 		SetMeshCollisionOnDead();
 		KnockBackToAttacker(SourceActor);
@@ -633,12 +644,32 @@ void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 	}
 }
 
+void AMetropiaEnemyCharacterBase::SetChaseBlocked(bool bBlocked)
+{
+	bBlockChase = bBlocked;
+}
+
+/**
+ * @brief 아이템 드랍 없이 사망시킨다.
+ * @details bSkipDropOnDead를 Die 호출 동안만 켠다. 하위 클래스의 Die_Implementation이 일찍 반환해도
+ *          플래그가 남지 않도록 호출 직후 항상 되돌린다.
+ */
+void AMetropiaEnemyCharacterBase::DieWithoutDrop(AActor* SourceActor)
+{
+	bSkipDropOnDead = true;
+	IMetropiaCombatInterface::Execute_Die(this, SourceActor);
+	bSkipDropOnDead = false;
+}
+
 void AMetropiaEnemyCharacterBase::OnHit_Implementation(AActor* SourceActor, AActor* TargetActor)
 {
 	if (!HasAuthority() || !IsValid(SourceActor))
 	{
 		return;
 	}
+
+	// Hurt로 바꾸기 전 상태를 기억해 둔다. 공중 넉백이 끝나면 이 상태로 돌아간다. ( 260929 : KAN-799 )
+	const EEnemyState StateBeforeHit = GetState();
 
 	if (AMetropiaEnemyAIControllerBase* aiController = Cast<AMetropiaEnemyAIControllerBase>(GetController()))
 	{
@@ -656,7 +687,60 @@ void AMetropiaEnemyCharacterBase::OnHit_Implementation(AActor* SourceActor, AAct
 		HitStopComponent->TriggerHitStop();
 	}
 
-	LaunchKnockBackFromAttacker(SourceActor);
+	// RPG/수류탄은 제자리에서 밀리는 대신 공중으로 떠서 날아간다. 이미 떠 있는 중이면 처음 상태를 유지한다.
+	if (!bInAirKnockBack)
+	{
+		StateBeforeAirKnockBack = StateBeforeHit;
+	}
+	if (!TryLaunchAirKnockBack(SourceActor))
+	{
+		LaunchKnockBackFromAttacker(SourceActor);
+	}
+	MulticastPlayHitOverlay();
+}
+
+void AMetropiaEnemyCharacterBase::MulticastPlayHitOverlay_Implementation()
+{
+	if (GetNetMode() == NM_DedicatedServer || !IsValid(HitOverlayMaterial) || !GetWorld())
+	{
+		return;
+	}
+
+	USkeletalMeshComponent* MeshComponent = GetMesh();
+	if (!MeshComponent)
+	{
+		return;
+	}
+
+	if (!bHitOverlayActive)
+	{
+		PreviousHitOverlayMaterial = MeshComponent->GetOverlayMaterial();
+		bHitOverlayActive = true;
+	}
+
+	MeshComponent->SetOverlayMaterial(HitOverlayMaterial.Get());
+	GetWorldTimerManager().SetTimer(HitOverlayTimerHandle, this,
+		&ThisClass::RestoreHitOverlay, FMath::Max(0.01f, HitOverlayDuration), false);
+}
+
+void AMetropiaEnemyCharacterBase::RestoreHitOverlay()
+{
+	GetWorldTimerManager().ClearTimer(HitOverlayTimerHandle);
+	if (!bHitOverlayActive)
+	{
+		return;
+	}
+
+	if (USkeletalMeshComponent* MeshComponent = GetMesh())
+	{
+		if (MeshComponent->GetOverlayMaterial() == HitOverlayMaterial.Get())
+		{
+			MeshComponent->SetOverlayMaterial(PreviousHitOverlayMaterial.Get());
+		}
+	}
+
+	PreviousHitOverlayMaterial = nullptr;
+	bHitOverlayActive = false;
 }
 
 bool AMetropiaEnemyCharacterBase::IsInvulnerable_Implementation() const
@@ -703,65 +787,71 @@ void AMetropiaEnemyCharacterBase::SetRandomDropOnDead()
 		return;
 	}
 	
-	//  아이템 옮기기
-	TArray<UInv_InventoryItem*> DropSuccessed;
+	// 1) 드롭 확률 판정: 아이템별로 실제로 떨어뜨릴 개수를 정한다.
+	TArray<TPair<UInv_InventoryItem*, int32>> DropItems;
 	for (UInv_InventoryItem* Item : InventoryComponent->GetAllItems())
 	{
-		if (const FInv_ItemDropRateFragment* DropFragment = GetFragment<FInv_ItemDropRateFragment>(Item, FragmentTags::ItemDropRateFragment))
+		const FInv_ItemDropRateFragment* DropFragment = GetFragment<FInv_ItemDropRateFragment>(Item, FragmentTags::ItemDropRateFragment);
+		if (!IsValid(Item) || !DropFragment)
 		{
-			if (!DropFragment)
+			continue;
+		}
+
+		const float RandValue = FMath::RandRange(0.0f, 100.f);
+		float RateSum = 0.f; // 최대 확률로 사용할 합
+		int32 TargetItemCount = 0;
+		for (const FDropItemTable& TableElement : DropFragment->GetItemTable())
+		{
+			if (TableElement.ItemDropRate <= 0.f)
 			{
 				continue;
 			}
-			
-			float RandValue = FMath::RandRange(0.0f, 100.f);
-			TArray<FDropItemTable> Table = DropFragment->GetItemTable();
-			
-			float RateSum = 0.f; // 최대 확률로 사용할 합
-			int32 TargetItemCount = 0;
-			
-			for (FDropItemTable& TableElement : Table)
-			{
-				if (TableElement.ItemDropRate <= 0.f)
-				{
-					continue;
-				}
 
-				RateSum += TableElement.ItemDropRate;
-
-				if (RandValue < RateSum)
-				{
-					TargetItemCount = TableElement.ItemCount;
-					break;
-				}
-			}
-			
-			if (TargetItemCount > 0 && Item)
+			RateSum += TableElement.ItemDropRate;
+			if (RandValue < RateSum)
 			{
-				// 아이템 주머니에 아이템 추가하기
-				AMetropiaLootableActor* CreatedPouch = CreateLootableActor();
-				if (!CreatedPouch)
-				{
-					return;
-				}
-				
-				UInv_InventoryComponent* pouchInventory = CreatedPouch->GetInventoryComponent();
-				if (!pouchInventory)
-				{
-					return;
-				}
-				
-				if (TargetItemCount > 0)
-				{
-					pouchInventory->Server_TransferItemBetweenInventories
-					(
-						InventoryComponent, // 출발지
-						pouchInventory, // 조착지
-						Item,
-						TargetItemCount
-					);
-				}
+				TargetItemCount = TableElement.ItemCount;
+				break;
 			}
+		}
+
+		if (TargetItemCount > 0)
+		{
+			DropItems.Emplace(Item, TargetItemCount);
+		}
+	}
+
+	if (DropItems.IsEmpty())
+	{
+		return;
+	}
+
+	// 2) 사망 시 주머니는 하나만 생성한다.
+	AMetropiaLootableActor* Pouch = CreateLootableActor();
+	UInv_InventoryComponent* PouchInventory = IsValid(Pouch) ? Pouch->GetInventoryComponent() : nullptr;
+	if (!IsValid(PouchInventory))
+	{
+		return;
+	}
+
+	// 3) 아이템을 주머니로 옮긴다. 스택 가능 아이템은 같은 종류의 스택에 수량이 합쳐진다.
+	for (const TPair<UInv_InventoryItem*, int32>& Drop : DropItems)
+	{
+		UInv_InventoryItem* Item = Drop.Key;
+		if (Item->IsStackable())
+		{
+			// 떨어뜨릴 수량만 남기고 한 번에 합친다.
+			const int32 DropCount = FMath::Clamp(Drop.Value, 1, FMath::Max(1, Item->GetTotalStackCount()));
+			Item->SetTotalStackCount(DropCount);
+			if (FInv_StackableFragment* StackFragment = Item->GetItemManifestMutable().GetFragmentOfTypeMutable<FInv_StackableFragment>())
+			{
+				StackFragment->SetStackCount(DropCount);
+			}
+			PouchInventory->Server_TransferItemIntoStacks(InventoryComponent, Item);
+		}
+		else
+		{
+			PouchInventory->Server_TransferItemBetweenInventories(InventoryComponent, PouchInventory, Item, 1);
 		}
 	}
 }
@@ -773,14 +863,156 @@ void AMetropiaEnemyCharacterBase::OnTryAttack()
 
 void AMetropiaEnemyCharacterBase::KnockBackToAttacker(AActor* Actor)
 {
-	FVector PushDir =  GetActorLocation() - Actor->GetActorLocation();	
+	// 자폭 등 공격자 없이 죽는 경로가 있다.
+	if (!IsValid(Actor))
+	{
+		return;
+	}
+
+	FVector PushDir =  GetActorLocation() - Actor->GetActorLocation();
 	USkeletalMeshComponent* SkeletalMesh = GetMesh();
 	if (!SkeletalMesh)
 	{
 		return;
 	}
-	
-	SkeletalMesh->AddImpulse(PushDir.GetSafeNormal() * KnockBackPower, NAME_None, true);
+
+	// 넉백 세기는 무기마다 다르게 준다. 무기에 값이 없으면 몬스터 기본값. ( 260929 : KAN-799 )
+	const float Power = ResolveDeathKnockBackPower(IncomingWeaponKnockBackPower, KnockBackPower);
+
+	if (!IncomingAirKnockBack.bEnabled)
+	{
+		SkeletalMesh->AddImpulse(PushDir.GetSafeNormal() * Power, NAME_None, true);
+		return;
+	}
+
+	// RPG/수류탄으로 죽으면 위로 솟구치며 빙글빙글 돈다. 회전축은 날아가는 방향의 옆축이라 앞구르기처럼 돈다.
+	const FVector Impulse = CalculateDeathImpulse(GetActorLocation(), Actor->GetActorLocation(), Power, IncomingAirKnockBack);
+	SkeletalMesh->AddImpulse(Impulse, NAME_None, true);
+
+	const FVector FlatDir = FVector(Impulse.X, Impulse.Y, 0.f).GetSafeNormal();
+	const FVector SpinAxis = FVector::CrossProduct(FVector::UpVector, FlatDir);
+	if (!SpinAxis.IsNearlyZero() && IncomingAirKnockBack.DeathSpinSpeed > 0.f)
+	{
+		// 루트 본 하나에만 회전을 주면 나머지 본에 묶여 거의 돌지 않는다. 모든 본에 같은 회전을 더한다.
+		SkeletalMesh->SetAllPhysicsAngularVelocityInDegrees(SpinAxis * IncomingAirKnockBack.DeathSpinSpeed, true);
+	}
+}
+
+float AMetropiaEnemyCharacterBase::ResolveDeathKnockBackPower(float WeaponKnockBackPower, float DefaultKnockBackPower)
+{
+	return WeaponKnockBackPower > 0.f ? WeaponKnockBackPower : DefaultKnockBackPower;
+}
+
+void AMetropiaEnemyCharacterBase::SetIncomingKnockBack(float InWeaponKnockBackPower, const FMetropiaAirKnockBack& InAirKnockBack)
+{
+	IncomingWeaponKnockBackPower = InWeaponKnockBackPower;
+	IncomingAirKnockBack = InAirKnockBack;
+}
+
+FVector AMetropiaEnemyCharacterBase::CalculateAirLaunchVelocity(
+	const FVector& SelfLocation,
+	const FVector& AttackerLocation,
+	const FMetropiaAirKnockBack& AirKnockBack)
+{
+	// 수평은 기존 넉백과 같은 방향(공격자 반대 = 발사 방향)으로, 위쪽은 따로 더한다.
+	FVector Velocity = CalculateKnockBackVelocity(SelfLocation, AttackerLocation, AirKnockBack.HorizontalSpeed);
+	Velocity.Z = AirKnockBack.VerticalSpeed;
+	return Velocity;
+}
+
+FVector AMetropiaEnemyCharacterBase::CalculateDeathImpulse(
+	const FVector& SelfLocation,
+	const FVector& AttackerLocation,
+	float Power,
+	const FMetropiaAirKnockBack& AirKnockBack)
+{
+	FVector Impulse = CalculateKnockBackVelocity(SelfLocation, AttackerLocation, Power);
+	if (AirKnockBack.bEnabled)
+	{
+		Impulse.Z = Power * AirKnockBack.DeathUpRatio;
+	}
+	return Impulse;
+}
+
+bool AMetropiaEnemyCharacterBase::TryLaunchAirKnockBack(AActor* Attacker)
+{
+	if (!IncomingAirKnockBack.bEnabled || !IsValid(Attacker))
+	{
+		return false;
+	}
+
+	// 비행형(박쥐, 벌)이나 천장 거미처럼 땅을 걷지 않는 적은 띄우면 걷는 상태로 떨어져 버린다. 기존 넉백을 쓴다.
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	if (!Movement || (!Movement->IsMovingOnGround() && !bInAirKnockBack))
+	{
+		return false;
+	}
+
+	const FVector LaunchVelocity = CalculateAirLaunchVelocity(GetActorLocation(), Attacker->GetActorLocation(), IncomingAirKnockBack);
+
+	// 떠 있는 동안에는 AI가 움직이거나 공격하지 않는다. 착지하면 Landed에서 다시 켠다.
+	if (AMetropiaEnemyAIControllerBase* AIController = Cast<AMetropiaEnemyAIControllerBase>(GetController()))
+	{
+		AIController->StopMovement();
+		if (UBrainComponent* Brain = AIController->GetBrainComponent())
+		{
+			Brain->PauseLogic(TEXT("AirKnockBack"));
+		}
+	}
+
+	bInAirKnockBack = true;
+	LaunchCharacter(LaunchVelocity, true, true);
+
+	GetWorldTimerManager().SetTimer(AirKnockBackTimeoutHandle, this, &ThisClass::EndAirKnockBack, AirKnockBackTimeout, false);
+	return true;
+}
+
+void AMetropiaEnemyCharacterBase::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+
+	if (bInAirKnockBack)
+	{
+		EndAirKnockBack();
+	}
+}
+
+void AMetropiaEnemyCharacterBase::EndAirKnockBack()
+{
+	GetWorldTimerManager().ClearTimer(AirKnockBackTimeoutHandle);
+	if (!bInAirKnockBack)
+	{
+		return;
+	}
+	bInAirKnockBack = false;
+
+	// 공중에서 죽었으면 사망 처리가 AI를 이미 멈췄다. 되살리지 않는다.
+	if (IsDead_Implementation())
+	{
+		return;
+	}
+
+	AMetropiaEnemyAIControllerBase* AIController = Cast<AMetropiaEnemyAIControllerBase>(GetController());
+	if (!AIController)
+	{
+		return;
+	}
+
+	// 착지 즉시 맞기 전 상태로 돌아간다. 별도 회복(Recover) 상태는 거치지 않는다.
+	// 맞기 전이 Hurt/Recover였거나 공격 중이었으면, 대상을 알고 있을 때는 추적으로 돌린다.
+	EEnemyState RestoreState = StateBeforeAirKnockBack;
+	if (RestoreState == EEnemyState::Hurt || RestoreState == EEnemyState::Recover || RestoreState == EEnemyState::Attack)
+	{
+		const UBlackboardComponent* Blackboard = AIController->GetBlackboardComponent();
+		const bool bHasTarget = Blackboard && Blackboard->GetValueAsObject(AIController->GetPlayerKeyName());
+		RestoreState = bHasTarget ? EEnemyState::Chase : EEnemyState::Idle;
+	}
+	SetState(RestoreState); // 블랙보드 State도 같이 갱신된다.
+
+	if (UBrainComponent* Brain = AIController->GetBrainComponent())
+	{
+		Brain->ResumeLogic(TEXT("AirKnockBack"));
+	}
 }
 
 void AMetropiaEnemyCharacterBase::SyncCapsuleLocationToMesh()

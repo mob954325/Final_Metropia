@@ -171,6 +171,42 @@ void SMetropiaSoundManagerWidget::Construct(const FArguments& InArgs)
 			]
 		]
 
+		// 카테고리 버튼 바로 아래에 같은 열 배치로 채널 수 입력칸을 둔다.
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(6.0f, 0.0f, 6.0f, 6.0f)
+		[
+			SNew(SUniformGridPanel)
+			.SlotPadding(FMargin(2.0f))
+			+ SUniformGridPanel::Slot(0, 0)
+			.VAlign(VAlign_Center)
+			[
+				SNew(STextBlock)
+				.Text(LOCTEXT("ChannelsLabel", "Channels"))
+				.ToolTipText(LOCTEXT("ChannelsTooltip", "카테고리별 동시에 재생할 수 있는 소리 수입니다. 가득 차면 가장 오래된 소리를 끊고 새 소리를 재생합니다. 게임(PIE)을 다시 시작하면 반영됩니다."))
+			]
+			+ SUniformGridPanel::Slot(1, 0)
+			[
+				BuildChannelEntry(EMetropiaSoundCategory::BGM)
+			]
+			+ SUniformGridPanel::Slot(2, 0)
+			[
+				BuildChannelEntry(EMetropiaSoundCategory::AMB)
+			]
+			+ SUniformGridPanel::Slot(3, 0)
+			[
+				BuildChannelEntry(EMetropiaSoundCategory::SFX)
+			]
+			+ SUniformGridPanel::Slot(4, 0)
+			[
+				BuildChannelEntry(EMetropiaSoundCategory::UI)
+			]
+			+ SUniformGridPanel::Slot(5, 0)
+			[
+				BuildChannelEntry(EMetropiaSoundCategory::System)
+			]
+		]
+
 		+ SVerticalBox::Slot()
 		.FillHeight(1.0f)
 		.Padding(6.0f, 0.0f, 6.0f, 6.0f)
@@ -385,6 +421,52 @@ void SMetropiaSoundManagerWidget::DeleteEntry(const TSharedPtr<FMetropiaSoundEnt
 	DataAsset->SoundEntries.RemoveAt(Item->EntryIndex);
 	DataAsset->MarkPackageDirty();
 	RebuildEntryList();
+}
+
+void SMetropiaSoundManagerWidget::SetChannelCount(EMetropiaSoundCategory Category, int32 ChannelCount)
+{
+	UMetropiaSoundDataAsset* DataAsset = ActiveDataAsset.Get();
+	if (!IsValid(DataAsset))
+	{
+		return;
+	}
+
+	const int32 ClampedCount = FMath::Clamp(ChannelCount, UMetropiaSoundDataAsset::MinChannelCount, UMetropiaSoundDataAsset::MaxChannelCount);
+	if (DataAsset->GetChannelCount(Category) == ClampedCount)
+	{
+		return;
+	}
+
+	const FScopedTransaction Transaction(LOCTEXT("SetChannelCountTransaction", "Set Metropia Sound Channel Count"));
+	DataAsset->Modify();
+	DataAsset->SetChannelCount(Category, ClampedCount);
+	DataAsset->MarkPackageDirty();
+}
+
+TSharedRef<SWidget> SMetropiaSoundManagerWidget::BuildChannelEntry(EMetropiaSoundCategory Category)
+{
+	return SNew(SNumericEntryBox<int32>)
+		.MinValue(UMetropiaSoundDataAsset::MinChannelCount)
+		.MaxValue(UMetropiaSoundDataAsset::MaxChannelCount)
+		.IsEnabled(this, &SMetropiaSoundManagerWidget::HasLoadedDataAsset)
+		.Value(this, &SMetropiaSoundManagerWidget::GetChannelValue, Category)
+		.OnValueCommitted(this, &SMetropiaSoundManagerWidget::OnChannelCommitted, Category);
+}
+
+TOptional<int32> SMetropiaSoundManagerWidget::GetChannelValue(EMetropiaSoundCategory Category) const
+{
+	const UMetropiaSoundDataAsset* DataAsset = ActiveDataAsset.Get();
+	if (!IsValid(DataAsset))
+	{
+		return TOptional<int32>();
+	}
+
+	return DataAsset->GetChannelCount(Category);
+}
+
+void SMetropiaSoundManagerWidget::OnChannelCommitted(int32 NewValue, ETextCommit::Type CommitType, EMetropiaSoundCategory Category)
+{
+	SetChannelCount(Category, NewValue);
 }
 
 TSharedRef<ITableRow> SMetropiaSoundManagerWidget::GenerateEntryRow(

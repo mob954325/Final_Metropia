@@ -64,3 +64,31 @@ FVector UMetropiaMathLibrary::CalculateHybridAimPosition(const FHitResult& Curso
 	FinalAimPosition.Z = TargetPlaneZ; // 부동소수 오차 방지
 	return FinalAimPosition;
 }
+
+FVector UMetropiaMathLibrary::ResolveMuzzleAimTarget(
+	const FVector& AimPoint,
+	const FVector& MuzzleLocation,
+	const FVector& CharacterLocation,
+	const FVector& FallbackDirection,
+	float CloseRadius)
+{
+	const FVector CenterToAim(AimPoint.X - CharacterLocation.X, AimPoint.Y - CharacterLocation.Y, 0.f);
+	if (CloseRadius <= 0.f || CenterToAim.SizeSquared() >= FMath::Square(CloseRadius))
+	{
+		return AimPoint;
+	}
+
+	// 캐릭터 한가운데를 찍어 방향이 없으면 지금 보는 쪽을 쓴다.
+	FVector AimDirection = CenterToAim.GetSafeNormal();
+	if (AimDirection.IsNearlyZero())
+	{
+		AimDirection = FVector(FallbackDirection.X, FallbackDirection.Y, 0.f).GetSafeNormal();
+		if (AimDirection.IsNearlyZero())
+		{
+			AimDirection = FVector::ForwardVector;
+		}
+	}
+
+	// 총구 높이 그대로 수평으로 뻗는다. 위아래로 꺾이지 않는다.
+	return MuzzleLocation + AimDirection * CloseAimFarDistance;
+}

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AIController.h"
+#include "TimerManager.h"
 #include "MetropiaEnemyAIControllerBase.generated.h"
 
 class AMetropiaCharacter;
@@ -33,7 +34,7 @@ public:
 	
 	// 적이 추격할 목표 업데이트
 	UFUNCTION()
-	void ProcessTargetUpdated(AActor* Actor, FAIStimulus Stimulus);
+	virtual void ProcessTargetUpdated(AActor* Actor, FAIStimulus Stimulus);
 
 	// 적이 추격할 대상을 잃어버림
 	UFUNCTION()
@@ -48,12 +49,15 @@ public:
 protected:
 	UFUNCTION(BlueprintCallable)
 	void SetState(EEnemyState NewState);
+
+	virtual bool ShouldRunBehaviorTreeOnPossess() const;
 	
 	void InitializeSence(APawn* InPawn);
 	void InitializePerceptionDelegate();
 	
 private:
 	void SetBlackBoardValue(AMetropiaCharacter* player) const;
+	FTimerHandle PlayerSearchTimer;
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Enemy|Data", meta = (AllowPrivateAccess = true))
 	FName playerKeyName = "Player";

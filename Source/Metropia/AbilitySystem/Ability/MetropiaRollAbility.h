@@ -41,8 +41,9 @@ protected:
 
 	/**
 	 * 켜면 저스트 회피 판정 창이 열려 있을 때만 이 어빌리티를 켤 수 있다. ( KAN-747 )
-	 * 기본 구르기(스페이스바)는 false로 두어 언제든 구를 수 있는 지금 동작을 유지하고,
-	 * 뒤로가는 저스트 회피(Q)만 true로 켜서 "저스트 회피가 가능한 순간에만 나간다"를 만든다.
+	 * 기본 구르기(GA_Roll)는 false로 두어 언제든 구를 수 있는 지금 동작을 유지하고,
+	 * 뒤로가는 저스트 회피(GA_JustDashBack)만 true로 켜서 "저스트 회피가 가능한 순간에만 나간다"를 만든다.
+	 * Q가 수류탄으로 바뀐 뒤로 저스트 회피는 4번 키에 둔다. 스페이스바는 기본 구르기 전용이다. ( 261006 )
 	 */
 	UPROPERTY(EditDefaultsOnly, Category="Roll")
 	bool bRequireOpenJustDodgeWindow = false;

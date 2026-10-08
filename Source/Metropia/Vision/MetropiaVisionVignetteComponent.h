@@ -1,3 +1,9 @@
+/*
+* [260929] 사망 터널비전용 MPC_Vision.Radius 런타임 덮어쓰기 추가 (해제 시 이전 값 복원)
+* [260929] 사망 터널비전용 MPC_Vision.InnerRadius 런타임 덮어쓰기 추가
+* @date 2026-09-29
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -45,6 +51,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Vision")
 	FName CloseRangeAlwaysVisibleRadiusParamName = "InnerRadius";
 
+	// 거리 비네트 반경. 평소에는 쓰지 않고 MPC_Vision 에셋 값을 그대로 쓴다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Vision")
+	FName RadiusParamName = "Radius";
+
 	// 부채꼴(시야 원뿔)의 꼭지점을 캐릭터 정면 축으로 얼마나 옮길지. 음수면 캐릭터 뒤쪽이다.
 	// 꼭지점이 캐릭터 발밑에서 시작하면 근거리 좌우가 부채꼴 밖으로 빠지므로, 뒤로 물려 좌우를
 	// 넓히는 밸런싱 손잡이다. 화면 비네트(MPC_Vision.ConeApex)와 UMetropiaVisibilityGatedComponent의
@@ -71,6 +81,22 @@ public:
 	// VisionMPC가 유효한지만 판단하는 순수 함수. 월드 없이 자동화 테스트에서 검증하기 위해 분리했다.
 	static bool ShouldUpdateVisionMPC(const UMaterialParameterCollection* InVisionMPC);
 
+	// 화면 비네트(MPC_Vision.InnerRadius)만 덮어쓴다. 가시성 게이팅이 읽는 CloseRangeAlwaysVisibleRadius는 그대로 둔다.
+	void SetInnerRadiusOverride(float InInnerRadius);
+	void ClearInnerRadiusOverride();
+
+	// 현재 MPC_Vision.Radius 값. VisionMPC가 없으면 0.
+	float GetRadius() const;
+
+	// 덮어쓰는 동안 매 틱 MPC_Vision.Radius에 쓰고, 해제하면 덮어쓰기 전 값으로 되돌린다.
+	void SetRadiusOverride(float InRadius);
+	void ClearRadiusOverride();
+
 protected:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+private:
+	TOptional<float> InnerRadiusOverride;
+	TOptional<float> RadiusOverride;
+	float RadiusBeforeOverride = 0.f;
 };

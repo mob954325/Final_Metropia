@@ -1,6 +1,9 @@
 /*
 * [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 추가
 * @date 2026-09-22
+* [261005] 재고로 만들 수 있는 주문만 손님에게 배정하도록 주문 선택 조건 추가
+* [261006] 영업 종료 시점을 알리는 OnCustomerSpawnEndSignature 델리게이트 추가
+*          가이드 위젯 추가
 */
 
 #pragma once
@@ -11,15 +14,19 @@
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MetropiaCookingCustomerSpawner.generated.h"
 
+class UWidgetComponent;
 class AMetropiaTrainTrailActor;
 class UMetropiaCookingResultWidget;
 class USplineComponent;
 class USphereComponent;
 class ATargetPoint;
+class ABlockingVolume;
 class AMeropiaCookingCustomerTableActor;
 class AMetropiaCookingCustomerCharacter;
+class UMeropiaCookingIngredientStockSubsystem;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCustomerSpawnStartSignature, float, Duration);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnCustomerSpawnEndSignature);
 /**
  * @brief 손님 스폰너 엑터 클래스
  * @author 이성호
@@ -36,9 +43,11 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 public:	
 	bool TryWorldInteract_Implementation(AActor* Interactor) override;
+	void SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused) override;
 	
 	UFUNCTION(BlueprintCallable)
 	void StartSpawning();
@@ -55,6 +64,14 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="Cooking|Spawner")
 	FOnCustomerSpawnStartSignature OnCustomerSpawnStartSignature;
 
+	// 영업 종료(결과 정산) 시점에 호출된다.
+	UPROPERTY(BlueprintAssignable, Category="Cooking|Spawner")
+	FOnCustomerSpawnEndSignature OnCustomerSpawnEndSignature;
+
+	// 영업 라운드가 진행되는 동안 통로를 막을 볼륨을 레벨에서 지정한다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Blocking")
+	TObjectPtr<ABlockingVolume> RoundBlockingVolume;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TArray<FMetropiaCookingOrderDef> CookingOrders;
 	
@@ -65,7 +82,10 @@ public:
 	TObjectPtr<ATargetPoint> SpawnSceneComponent; // 월드에서 지정한다.
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
-	TObjectPtr<ATargetPoint> DespawnSceneComponent; // 스폰 종료 지점 ( 주문 받은 뒤 나갈 위치 )
+	TObjectPtr<ATargetPoint> DespawnSceneComponent; // 유효한 EndPoints가 없을 때 사용할 기존 퇴장 지점
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	TArray<TObjectPtr<ATargetPoint>> EndPoints; // 손님마다 랜덤으로 선택할 퇴장 지점들
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TArray<TObjectPtr<AMeropiaCookingCustomerTableActor>> TableActors; // 맵에 배치된 테이블 액터들 -> 월드에서 지정한다.
@@ -74,11 +94,24 @@ public:
 	TObjectPtr<AMetropiaTrainTrailActor> WaitSplineActor; // 대기줄로 사용할 재사용 액터
 	
 private:
+	// 자동화 테스트에서 실제 퇴장 지점 선택과 손님 생성 흐름에 접근한다.
+	friend class FMetropiaCookingCustomerEndPointFallbackTest;
+	friend class FMetropiaCookingCustomerRandomEndPointTest;
+	friend class FMetropiaCookingCustomerSpawnEndPointTest;
+	
 	void SpawnNextCustomer();
 	void ScheduleNextSpawn();
 	bool TryGetRandomOrder(FMetropiaCookingOrderDef& OutOrder) const;
+	// 대기 중인 손님들이 아직 서빙받지 못한 주문들이 요구하는 재고 합계
+	TMap<EMeropiaCookingIngredientType, int32> CollectOutstandingStockDemand() const;
+	// 이미 배정된 주문의 수요에 이 주문의 수요까지 더해도 재고로 만들 수 있는지 확인한다.
+	static bool CanFulfillOrder(const FMetropiaCookingOrderDef& Order,
+		const TMap<EMeropiaCookingIngredientType, int32>& OutstandingDemand,
+		const UMeropiaCookingIngredientStockSubsystem* StockSubsystem);
+	ATargetPoint* GetRandomEndPoint() const;
 	void ClearTable();
 	void ClearScores();
+	void SetRoundBlockingEnabled(bool bEnabled);
 	
 	UFUNCTION()
 	void OnCustomerDestroyed(AMetropiaCookingCustomerCharacter* character);
@@ -126,5 +159,15 @@ private:
 	int32 RoundSpawnCount = 0;
 	int32 RoundStartScore = 0;
 	int32 RoundStartMoney = 0;
-	bool bIsTimerEnd = false;
+	bool bRoundActive = false; // 스폰이 일시 중단되어도 종료 시간까지 상호작용을 차단한다.
+	
+		
+	// 가이드 위젯 표시
+	void SetActiveGuideWidget(bool bActive);
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Cooking|UI", meta=(AllowPrivateAccess=true))
+	TObjectPtr<UWidgetComponent> GuideWidgetComponent;
+	
+	UPROPERTY()
+	bool bIsActiveInteract = true;
 };

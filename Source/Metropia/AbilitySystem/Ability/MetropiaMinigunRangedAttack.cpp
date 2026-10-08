@@ -1,0 +1,140 @@
+#include "MetropiaMinigunRangedAttack.h"
+
+#include "Animation/AnimMontage.h"
+#include "Engine/World.h"
+#include "Metropia/Tags/FMetropiaGameplayTags.h"
+#include "TimerManager.h"
+
+void UMetropiaMinigunRangedAttack::ActivateAbility(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayAbilityActivationInfo ActivationInfo,
+	const FGameplayEventData* TriggerEventData)
+{
+	// Super가 몽타주를 틀면서 GetAttackMontagePlayRate()를 읽으므로, 그 전에 쉬던 시간만큼 스핀을 내려 둔다.
+	UpdateSpin(/*bNowFiring=*/true);
+
+	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
+}
+
+void UMetropiaMinigunRangedAttack::EndAbility(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayAbilityActivationInfo ActivationInfo,
+	bool bReplicateEndAbility,
+	bool bWasCancelled)
+{
+	// 방금 끝난 사격 시간만큼 스핀을 올린다. 누르고 있으면 곧바로 다시 활성화되어 이어서 쌓인다.
+	UpdateSpin(/*bNowFiring=*/false);
+	ClearDelayedShots();
+
+	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+}
+
+void UMetropiaMinigunRangedAttack::UpdateSpin(bool bNowFiring)
+{
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+
+	if (LastSpinUpdateTime >= 0.0)
+	{
+		const float Elapsed = static_cast<float>(FMath::Max(0.0, Now - LastSpinUpdateTime));
+		SpinAlpha = bSpinFiring
+			? SpinAlpha + Elapsed / SpinUpTime
+			: SpinAlpha - Elapsed / SpinDownTime;
+		SpinAlpha = FMath::Clamp(SpinAlpha, 0.0f, 1.0f);
+	}
+
+	LastSpinUpdateTime = Now;
+	bSpinFiring = bNowFiring;
+}
+
+void UMetropiaMinigunRangedAttack::HandleProjectileSpawnNotify()
+{
+	if (ShouldFireOnlyOncePerActivation() && bProjectileSpawnedForCurrentActivation)
+	{
+		return;
+	}
+
+	// 탄 부족 처리는 UMetropiaShotgunRangedAttack::HandleProjectileSpawnNotify와 같다.
+	const AActor* AvatarActor = GetAvatarActorFromActorInfo();
+	if (IsValid(AvatarActor) && AvatarActor->HasAuthority() && !HasAmmoForShot())
+	{
+		if (ShouldPlayDryFireSFX())
+		{
+			PlayDryFireSFX();
+		}
+
+		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+		return;
+	}
+
+	bProjectileSpawnedForCurrentActivation = true;
+
+	const FGameplayTag SocketTag = ProjectileSocketTag.IsValid() ? ProjectileSocketTag : FMetropiaGameplayTags::Get().CombatSocket_LeftHand;
+
+	// 첫 발은 지금, 탄은 노티파이 1회당 1발 소모(샷건과 동일).
+	if (SpawnProjectileInternal(CachedTargetLocation, SocketTag))
+	{
+		DecreaseAmmoCount();
+	}
+
+	// 나머지 발은 한 번 발사(몽타주 1회)에 걸리는 시간을 발 수로 나눠 고르게 뒤따르게 한다.
+	const int32 ShotCount = FMath::Max(1, static_cast<int32>(NumOfSpawnedProjectiles));
+	UWorld* World = GetWorld();
+	const UAnimMontage* Montage = CurrentMontage.Get();
+	if (ShotCount <= 1 || !World || !Montage)
+	{
+		return;
+	}
+
+	const float ShotInterval = Montage->GetPlayLength() / FMath::Max(0.01f, GetAttackMontagePlayRate());
+	for (int32 ShotIndex = 1; ShotIndex < ShotCount; ++ShotIndex)
+	{
+		FTimerHandle& TimerHandle = DelayedShotTimers.AddDefaulted_GetRef();
+		World->GetTimerManager().SetTimer(
+			TimerHandle,
+			FTimerDelegate::CreateWeakLambda(this, [this, SocketTag]()
+			{
+				if (IsActive())
+				{
+					SpawnProjectileInternal(CachedTargetLocation, SocketTag);
+				}
+			}),
+			ShotInterval * ShotIndex / ShotCount,
+			false);
+	}
+}
+
+void UMetropiaMinigunRangedAttack::ClearDelayedShots()
+{
+	if (UWorld* World = GetWorld())
+	{
+		for (FTimerHandle& TimerHandle : DelayedShotTimers)
+		{
+			World->GetTimerManager().ClearTimer(TimerHandle);
+		}
+	}
+	DelayedShotTimers.Reset();
+}
+
+float UMetropiaMinigunRangedAttack::GetAttackMontagePlayRate() const
+{
+	const float RateScale = FMath::Lerp(SpinUpStartRateScale, SpinUpMaxRateScale, SpinAlpha);
+	return Super::GetAttackMontagePlayRate() * RateScale;
+}
+
+FVector UMetropiaMinigunRangedAttack::AdjustProjectileSpawnLocation(const FVector& InSocketLocation, const FRotator& InRotation)
+{
+	const bool bRightBarrel = bNextBarrelRight;
+	bNextBarrelRight = !bNextBarrelRight;
+
+	if (BarrelHalfSpacing <= 0.0f)
+	{
+		return InSocketLocation;
+	}
+
+	// 발사 방향의 수평 오른쪽 축. 피치가 섞이면 총구가 위아래로도 벌어지므로 요만 쓴다.
+	const FVector RightAxis = FRotationMatrix(FRotator(0.0f, InRotation.Yaw, 0.0f)).GetUnitAxis(EAxis::Y);
+	return InSocketLocation + RightAxis * (bRightBarrel ? BarrelHalfSpacing : -BarrelHalfSpacing);
+}

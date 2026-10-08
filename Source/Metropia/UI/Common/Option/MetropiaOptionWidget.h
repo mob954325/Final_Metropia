@@ -1,7 +1,9 @@
 /*
 * [260922] 해상도·전체화면·버튼 작동 로직을 UMetropiaSystemWidgetController로 이동. View는 BindWidget과 SetVisibility만 유지
 * [260922] 옵션 작동 로직을 UMetropiaOptionWidgetController로 재이동(전용 컨트롤러로 분리)
+* [261002] 해상도·전체화면 적용 버튼(Widget_ApplyResolution) BindWidgetOptional 추가
 * @date 2026-09-22
+* @date 2026-10-02
 */
 
 #pragma once
@@ -47,6 +49,10 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
 	TObjectPtr<UCheckBox> CheckBox_FullScreen;
+
+	// 해상도·전체화면 변경 사항이 있을 때만 보이는 적용 버튼. 없는 옵션 위젯 BP도 있으므로 Optional.
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
+	TObjectPtr<UMetropiaOptionButton> Widget_ApplyResolution;
 
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
 	TObjectPtr<UMetropiaOptionButton> Widget_Back;

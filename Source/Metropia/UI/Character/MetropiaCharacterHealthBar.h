@@ -1,4 +1,9 @@
 /*
+* [260927] 캐릭터 체력바의 바인딩 타입을 공용 게이지바로 변경
+* @date 2026-09-27
+*/
+
+/*
 * [260713] GameplayCue 피격 분기 OnHitCue와 HitAnim 추가 - 위젯 피격 애니메이션 재생
 * [260714] 데미지 화이트박스 풀링 재생(감소 구간 배치) 추가
 * @date 2026-07-14
@@ -6,19 +11,18 @@
 
 /**
  * @class : 캐릭터 머리 위에 있는 체력 바입니다.
- * @authors : 이창진
+ * @authors : 이창진, 강성근
 */
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
-#include "Components/ProgressBar.h"
 #include "MetropiaCharacterHealthBar.generated.h"
 
 class UBattleProgressBarEffect;
+class UMetropiaGuageBar;
 class UTextBlock;
-class UTexture2D;
 class ACharacter;
 class UAbilitySystemComponent;
 class UWidgetAnimation;
@@ -32,7 +36,7 @@ class METROPIA_API UMetropiaCharacterHealthBar : public UUserWidget
 
 public:
 	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
-	TObjectPtr<UProgressBar> Health_ProgressBar;
+	TObjectPtr<UMetropiaGuageBar> Health_ProgressBar;
 	
 	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
 	TObjectPtr<UTextBlock> TextBlock_Health;
@@ -65,10 +69,6 @@ public:
 	// 이 값을 바꾸면 진행바 채우기 색이 바뀝니다 (예: 체력=빨강, 스태미나=노랑)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Style")
 	FLinearColor FillColor = FLinearColor::Red;
-
-	// 지정하면 진행바 채우기 이미지(브러시)를 이 텍스처로 교체합니다. 비워두면 위젯에 이미 설정된 이미지를 그대로 씁니다
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Style")
-	TObjectPtr<UTexture2D> FillImage = nullptr;
 
 	// GameplayCue 피격 이벤트 분기. 캐릭터의 IGameplayCueInterface 핸들러가 호출해 피격 애니메이션을 재생한다
 	void OnHitCue(const FGameplayCueParameters& Parameters);

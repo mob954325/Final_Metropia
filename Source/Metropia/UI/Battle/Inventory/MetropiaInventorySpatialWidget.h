@@ -40,8 +40,14 @@ private:
 	UFUNCTION()
 	void HandleUpgradePreviewRequested(UInv_InventoryItem* Item);
 
+	// [261001] 인벤토리 Visibility가 바뀔 때 호버 이탈 이벤트 누락으로 남은 아이템 설명창을 정리
+	void HandleInventoryVisibilityChanged(ESlateVisibility InVisibility);
+	void HideItemDescriptions();
+
 	FName GetItemIdFromInventoryItem(const UInv_InventoryItem* InventoryItem) const;
 	const FInv_ItemCatalogRow* FindItemCatalogRow(FName ItemId);
+	const FInv_ItemCatalogRow* FindItemCatalogRowForItem(const UInv_InventoryItem* InventoryItem);
+	void ApplyCatalogDescription(const UInv_InventoryItem* InventoryItem, UInv_ItemDescription* DescriptionWidget);
 	UTexture2D* LoadCatalogIcon(const FInv_ItemCatalogRow& CatalogRow) const;
 	void ApplyCatalogIconToDescription(FName ItemId, UInv_ItemDescription* DescriptionWidget);
 	void ApplyCatalogIconToEquippedDescription(const UInv_InventoryItem* HoveredItem);

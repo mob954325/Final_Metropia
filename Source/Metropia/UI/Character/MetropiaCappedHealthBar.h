@@ -1,11 +1,11 @@
 /*
-* [260723] 신규 생성: MetropiaCharacterHealthBar 복사본. ProgressBar 대신 Image + 머티리얼 파라미터로 체력을 그린다
-* @date 2026-07-23
+* [260927] 색상 데이터 에셋 참조 및 공용 게이지바 위젯 사용으로 변경
+* [260927] 체력 비율에 따른 FillColor 단계 변경 기능 추가
 */
 
 /**
  * @class : 캐릭터 머리 위 체력 바(머티리얼 브러시 버전)입니다. Progress/색상/외곽선을 머티리얼 파라미터로 제어합니다.
- * @authors : 이창진, 강성근
+ * @authors : 강성근
 */
 
 #pragma once
@@ -15,8 +15,8 @@
 #include "MetropiaCappedHealthBar.generated.h"
 
 class UBattleProgressBarEffect;
-class UImage;
-class UMaterialInstanceDynamic;
+class UMetropiaGuageBar;
+class UMetropiaHealthBarColorDataAsset;
 class UTextBlock;
 class ACharacter;
 class UAbilitySystemComponent;
@@ -30,9 +30,9 @@ class METROPIA_API UMetropiaCappedHealthBar : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	// 채움 머티리얼(Progress 스칼라)이 브러시에 지정된 이미지
+	// 채움 머티리얼(Progress 스칼라)이 브러시에 지정된 이미지: 공용 게이지바 위젯 내부에서 관리
 	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
-	TObjectPtr<UImage> Health_Image;
+	TObjectPtr<UMetropiaGuageBar> GuageBar_Health;
 
 	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
 	TObjectPtr<UTextBlock> TextBlock_Health;
@@ -62,25 +62,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Font")
 	float TextFontSize = 20.0f;
 
-	// 채움 색 (머티리얼 FillColor 벡터 파라미터)
+	// 어느 색상 단계에도 해당하지 않을 때 사용할 채움 색 (머티리얼 FillColor 벡터 파라미터): 데이터 에셋에서 설정
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Style")
-	FLinearColor FillColor = FLinearColor::Red;
-
-	// 배경 색 (머티리얼 BGColor 벡터 파라미터)
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Style")
-	FLinearColor BGColor = FLinearColor::Black;
-
-	// 외곽선 색 (머티리얼 OutlineColor 벡터 파라미터)
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Style")
-	FLinearColor OutlineColor = FLinearColor::Black;
-
-	// 모서리 부드러움 (머티리얼 Smooth 스칼라 파라미터). 디자이너 튜닝값
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Style")
-	float Smooth = 0.01f;
-
-	// 외곽선 두께 (머티리얼 OutlineThick 스칼라 파라미터). 디자이너 튜닝값
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|Style")
-	float OutlineThick = 0.03f;
+	TObjectPtr<UMetropiaHealthBarColorDataAsset> HealthColorDataAsset;
 
 	// GameplayCue 피격 이벤트 분기. 캐릭터의 IGameplayCueInterface 핸들러가 호출해 피격 애니메이션을 재생한다
 	void OnHitCue(const FGameplayCueParameters& Parameters);
@@ -121,10 +105,6 @@ private:
 	UPROPERTY()
 	TObjectPtr<UAbilitySystemComponent> CachedAbilitySystemComponent;
 
-	// 이미지 브러시에서 생성한 동적 머티리얼 인스턴스 (Progress/색상/외곽선 파라미터를 조작)
-	UPROPERTY()
-	TObjectPtr<UMaterialInstanceDynamic> HealthMID;
-
 	FDelegateHandle HealthChangedDelegateHandle;
 	FDelegateHandle MaxHealthChangedDelegateHandle;
 
@@ -132,8 +112,7 @@ private:
 	void BindAttributeDelegates();
 	void UnbindAttributeDelegates();
 	void RefreshHealthBar();
-	// 색상/스무스/외곽선/종횡비 등 스타일 파라미터를 MID에 적용 (에디터 PreConstruct에서 반영)
-	void ApplyMaterialStyle();
+	FLinearColor ResolveFillColor(float HealthPercent) const;
 	void HandleHealthChanged(const FOnAttributeChangeData& Data);
 	void HandleMaxHealthChanged(const FOnAttributeChangeData& Data);
 

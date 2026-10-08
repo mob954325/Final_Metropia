@@ -41,6 +41,13 @@ void AMeropiaCookingItemActor::BeginPlay()
 {
 	Super::BeginPlay();
 
+	if (bPreparingForInventory)
+	{
+		// 생성 스크립트가 메시 설정을 바꿔도 보유용 생성 상태를 유지한다.
+		SetActorEnableCollision(false);
+		SetPhysicsEnabled(false, false);
+	}
+
 	if (HasAuthority())
 	{
 		RefreshSalePrice();
@@ -98,6 +105,35 @@ void AMeropiaCookingItemActor::RefreshSalePrice()
 	SalePrice = GameMode->FindItemPrice(BridgeFragment->GetExternalItemId());
 }
 
+/**
+ * @brief 콜리전과 물리를 비활성화합니다.
+ */
+void AMeropiaCookingItemActor::PrepareForInventory()
+{
+	bPreparingForInventory = true;
+	SetActorEnableCollision(false);
+	SetPhysicsEnabled(false, false);
+}
+
+void AMeropiaCookingItemActor::SetHoldingComponent(UMeropiaCookingHeldItemComponent* Component)
+{
+	HoldingComponent = Component;
+	if (Component)
+	{
+		bPreparingForInventory = false;
+	}
+}
+
+UMeropiaCookingHeldItemComponent* AMeropiaCookingItemActor::GetHoldingComponent() const
+{
+	return HoldingComponent.Get();
+}
+
+bool AMeropiaCookingItemActor::CanAutoReceive() const
+{
+	return !bPreparingForInventory && !HoldingComponent.IsValid() && bPhysicsEnabled;
+}
+
 void AMeropiaCookingItemActor::SetPhysicsEnabled(bool bIsHidden, bool bIsPhysicsEnabled)
 {
 	if (!HasAuthority())
@@ -131,10 +167,12 @@ void AMeropiaCookingItemActor::ApplyPhysicsEnabled()
 			ItemMesh->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
 		}
 
+		ItemMesh->SetSimulatePhysics(false);
 		ItemMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	}
 	else // 물리를 활성화 하면 
 	{
+		SetActorEnableCollision(true);
 		ItemMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		ItemMesh->WakeAllRigidBodies();		
 	}
@@ -181,7 +219,7 @@ bool AMeropiaCookingItemActor::TryWorldInteract_Implementation(AActor* Interacto
 void AMeropiaCookingItemActor::OnDetectReceiver(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
 	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
-	if (!HasAuthority() || !IsValid(OtherActor) || OtherActor == this
+	if (!HasAuthority() || !CanAutoReceive() || !IsValid(OtherActor) || OtherActor == this
 		|| !OtherActor->Implements<UMeropiaCookingItemReceiverInterface>())
 	{
 		return;

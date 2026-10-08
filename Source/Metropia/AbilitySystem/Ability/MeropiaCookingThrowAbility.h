@@ -5,7 +5,8 @@
 #include "MeropiaCookingThrowAbility.generated.h"
 
 /**
- * @brief 요리 레벨 전용 던지기 Ability. 손에 든 아이템을 캐릭터가 바라보는 방향으로 던진다.
+ * @brief 요리 레벨 전용 버리기(G키) Ability. 손에 든 아이템을 캐릭터가 참조한 쓰레기통의
+ *        DropPointBillboard 위치에 드랍하고 제거한다. (기존 전방 던지기 동작 대체)
  */
 UCLASS()
 class METROPIA_API UMeropiaCookingThrowAbility : public UMetropiaGameplayAbility
@@ -20,8 +21,4 @@ public:
 		const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayAbilityActivationInfo ActivationInfo,
 		const FGameplayEventData* TriggerEventData) override;
-
-protected:
-	UPROPERTY(EditDefaultsOnly, Category="Cooking|Throw")
-	float ThrowSpeed = 800.f;
 };

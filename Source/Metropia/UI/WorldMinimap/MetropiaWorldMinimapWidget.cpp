@@ -1,3 +1,7 @@
+/*
+* [261005] 플레이어 방향을 미니맵 캡처 좌표로 변환하여 본인 및 다른 플레이어 아이콘 회전 반영
+*/
+// @date 2026-10-05
 #include "MetropiaWorldMinimapWidget.h"
 
 #include "Components/Border.h"
@@ -120,11 +124,6 @@ void UMetropiaWorldMinimapWidget::MoveToCanvasLocation(const FAnchors& Anchors, 
 
 void UMetropiaWorldMinimapWidget::UpdateOtherPlayerLocation(const USceneCaptureComponent2D* CaptureComponent)
 {
-	if (PlayerIconMap.IsEmpty())
-	{
-		return;
-	}
-	
 	if (!CaptureComponent)
 	{
 		LogMinimapWarning(TEXT("UpdateOtherPlayerLocation : CaptureComponent Is Null!!"));
@@ -145,18 +144,24 @@ void UMetropiaWorldMinimapWidget::UpdateOtherPlayerLocation(const USceneCaptureC
 		return;
 	}
 
+	// 본인 아이콘도 다른 플레이어와 같은 캡처 기준으로 회전시킵니다.
+	UpdatePlayerIconRotation(GetOwningPlayerPawn(), CaptureComponent, PlayerIconBorder);
+
 	// TMap 돌면서 NDC 좌표 계산
 	for (TPair<TObjectPtr<APlayerState>, FMinimapPlayerIconEntry>& PlayerIconPair : PlayerIconMap)
 	{
 		APlayerState* PlayerState = PlayerIconPair.Key;
 		FMinimapPlayerIconEntry& IconEntry = PlayerIconPair.Value;
-		APawn* PlayerPawn = PlayerState->GetPawn();
+		APawn* PlayerPawn = IsValid(PlayerState) ? PlayerState->GetPawn() : nullptr;
 		
 		// Valid 체크
 		if (!IsValidPlayerIcon(PlayerState, IconEntry, PlayerPawn))
 		{
 			// 안보이게 숨김처리
-			IconEntry.IconWidget->SetVisibility(ESlateVisibility::Collapsed);
+			if (IsValid(IconEntry.IconWidget))
+			{
+				IconEntry.IconWidget->SetVisibility(ESlateVisibility::Collapsed);
+			}
 			
 			continue;
 		}
@@ -181,6 +186,7 @@ void UMetropiaWorldMinimapWidget::UpdateOtherPlayerLocation(const USceneCaptureC
 		{
 			IconEntry.IconWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 			MoveToCanvasLocation(OtherPlayerIconAnchors, IconEntry.CanvasPanelSlot, NDCPosition);
+			UpdatePlayerIconRotation(PlayerPawn, CaptureComponent, IconEntry.IconWidget);
 		}
 	}
 }
@@ -351,6 +357,48 @@ bool UMetropiaWorldMinimapWidget::TryProjectPawnToMinimap(const APawn* PlayerPaw
 	const FVector RelativeLocation = CaptureComponent->GetComponentTransform().InverseTransformPosition(PlayerPawn->GetActorLocation());
 	OutNDCPosition = FVector2D(RelativeLocation.Y / HalfOrthoWidth, RelativeLocation.Z / HalfOrthoHeight);
 	return true;
+}
+
+void UMetropiaWorldMinimapWidget::UpdatePlayerIconRotation(const APawn* PlayerPawn,
+	const USceneCaptureComponent2D* CaptureComponent, UWidget* IconWidget) const
+{
+	if (!IsValid(PlayerPawn) || !IsValid(CaptureComponent) || !IsValid(IconWidget) ||
+		!CaptureComponent->TextureTarget || !MinimapCanvas)
+	{
+		return;
+	}
+
+	const int32 TargetSizeX = CaptureComponent->TextureTarget->SizeX;
+	const int32 TargetSizeY = CaptureComponent->TextureTarget->SizeY;
+	if (TargetSizeX <= 0 || TargetSizeY <= 0)
+	{
+		return;
+	}
+
+	FVector2D CanvasSize = MinimapCanvas->GetCachedGeometry().GetLocalSize();
+	if (CanvasSize.IsNearlyZero())
+	{
+		CanvasSize = MinimapCanvas->GetDesiredSize();
+	}
+	if (CanvasSize.X <= KINDA_SMALL_NUMBER || CanvasSize.Y <= KINDA_SMALL_NUMBER)
+	{
+		return;
+	}
+
+	// 위치 투영과 동일한 Y/ Z 축을 사용하고, 텍스처와 캔버스 종횡비도 반영합니다.
+	const FVector LocalForward = CaptureComponent->GetComponentTransform().InverseTransformVectorNoScale(
+		PlayerPawn->GetActorForwardVector());
+	const float AspectRatio = static_cast<float>(TargetSizeX) / static_cast<float>(TargetSizeY);
+	const FVector2D CanvasForward(LocalForward.Y * CanvasSize.X,
+		-LocalForward.Z * AspectRatio * CanvasSize.Y);
+	if (CanvasForward.IsNearlyZero())
+	{
+		return;
+	}
+
+	// 위를 향한 player_marker의 기본 방향에 맞춰 시계 방향 각도를 계산합니다.
+	const float IconAngle = FMath::RadiansToDegrees(FMath::Atan2(CanvasForward.X, -CanvasForward.Y));
+	IconWidget->SetRenderTransformAngle(IconAngle);
 }
 
 void UMetropiaWorldMinimapWidget::LogMinimapWarning(const FString& Message) const

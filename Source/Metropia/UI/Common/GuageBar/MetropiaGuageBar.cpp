@@ -1,4 +1,14 @@
 /*
+* [260927] 게이지 종횡비 수동 크기 입력과 자동 크기 옵션 추가
+* @date 2026-09-27
+*/
+
+/*
+* [260927] 외부 위젯에서 채움 색상을 즉시 갱신하는 함수 추가
+* @date 2026-09-27
+*/
+
+/*
 * [260918] UProgressBar를 UImage 머티리얼 기반 게이지 표현으로 전환
 * @date 2026-09-18
 */
@@ -77,6 +87,15 @@ void UMetropiaGuageBar::SetValue(const float Value)
 float UMetropiaGuageBar::GetValue() const
 {
 	return TargetValue;
+}
+
+void UMetropiaGuageBar::SetFillColor(FLinearColor InFillColor)
+{
+	FillColor = InFillColor;
+	if (IsValid(GuageMID))
+	{
+		GuageMID->SetVectorParameterValue(FillColorParam, FillColor);
+	}
 }
 
 void UMetropiaGuageBar::StartGuageInterpolationTimer()
@@ -158,13 +177,17 @@ void UMetropiaGuageBar::UpdateGuageAspectRatio()
 		return;
 	}
 
-	const UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(GuageImage->Slot);
-	const FVector2D GuageSize = CanvasSlot ? CanvasSlot->GetSize() : GuageImage->GetCachedGeometry().GetLocalSize();
-	if (GuageSize.Equals(LastGuageSize))
+	FVector2D GuageSize(Width, Height);
+	if (bAutoSize)
+	{
+		const UCanvasPanelSlot* CanvasSlot = Cast<UCanvasPanelSlot>(GuageImage->Slot);
+		GuageSize = CanvasSlot ? CanvasSlot->GetSize() : GuageImage->GetCachedGeometry().GetLocalSize();
+	}
+
+	if (!bAutoSize && (GuageSize.X <= 0.0f || GuageSize.Y <= 0.0f))
 	{
 		return;
 	}
-	LastGuageSize = GuageSize;
 
 	const float AspectRatio = GuageSize.Y > 0.0f ? GuageSize.X / GuageSize.Y : 1.0f;
 	GuageMID->SetScalarParameterValue(AspectRatioParam, AspectRatio);

@@ -56,7 +56,8 @@ void UMetropiaCombatMouseChasing::FaceMouseTarget(float DeltaTime)
 		return;
 	}
 
-	if (ShouldSkipFacingUpdate(IsOwnerRolling()))
+	// 구르기 중이거나 스킬 몽타주 재생 중(State.SkillCasting)에는 마우스 방향으로 돌지 않는다.
+	if (ShouldSkipFacingUpdate(IsOwnerRolling()) || IsOwnerCastingSkill())
 	{
 		return;
 	}
@@ -162,6 +163,23 @@ bool UMetropiaCombatMouseChasing::IsOwnerRolling() const
 	}
 
 	return AbilitySystemComponent->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Rolling);
+}
+
+bool UMetropiaCombatMouseChasing::IsOwnerCastingSkill() const
+{
+	const AMetropiaCharacter* MetropiaCharacter = OwnerCharacter.Get();
+	if (!MetropiaCharacter)
+	{
+		return false;
+	}
+
+	const UAbilitySystemComponent* AbilitySystemComponent = MetropiaCharacter->GetAbilitySystemComponent();
+	if (!AbilitySystemComponent)
+	{
+		return false;
+	}
+
+	return AbilitySystemComponent->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_SkillCasting);
 }
 
 bool UMetropiaCombatMouseChasing::IsOwnerAiming() const

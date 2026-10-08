@@ -1,3 +1,7 @@
+/*
+* [260929] 사망 시 회피 슬로우모션과 마우스 추적 종료
+* @date 2026-09-29
+*/
 #include "MetropiaLifeStateComponent.h"
 
 #include "Components/CapsuleComponent.h"
@@ -5,6 +9,8 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "MetropiaCombatComponent.h"
+#include "Metropia/Components/Character/MetropiaCombatMouseChasing.h"
+#include "Metropia/Components/Character/MetropiaSlowMotionComponent.h"
 #include "Net/UnrealNetwork.h"
 
 UMetropiaLifeStateComponent::UMetropiaLifeStateComponent()
@@ -113,6 +119,15 @@ void UMetropiaLifeStateComponent::HandleDeath()
 	{
 		MovementComponent->StopMovementImmediately();
 		MovementComponent->DisableMovement();
+	}
+
+	if (UMetropiaSlowMotionComponent* SlowMotion = Character->FindComponentByClass<UMetropiaSlowMotionComponent>())
+	{
+		SlowMotion->CancelSlowMotion();
+	}
+	if (UMetropiaCombatMouseChasing* CombatChase = Character->FindComponentByClass<UMetropiaCombatMouseChasing>())
+	{
+		CombatChase->SetActive(false);
 	}
 
 	if (UCapsuleComponent* Capsule = Character->GetCapsuleComponent())

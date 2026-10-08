@@ -1,3 +1,7 @@
+/*
+* [261005] 미니맵 캡처 좌표 기준 플레이어 아이콘 회전 함수 추가
+*/
+// @date 2026-10-05
 /**
  * @class 미니맵 위젯
  * @brief 멀티플레이어 환경에서 플레이어 아이콘 위젯을 추가하고 아이콘 위치를 업데이트 시키는 역할을 합니다.
@@ -87,6 +91,7 @@ private:
 	void UnBindPlayerChangeEvents(AGameStateBase* GameStateBase);
 	void MoveToCanvasLocation(const FAnchors& Anchors, UCanvasPanelSlot* CanvasPanelSlot, const FVector2D& Position);
 	bool TryProjectPawnToMinimap(const APawn* PlayerPawn, const USceneCaptureComponent2D* CaptureComponent, FVector2D& OutNDCPosition) const;
+	void UpdatePlayerIconRotation(const APawn* PlayerPawn, const USceneCaptureComponent2D* CaptureComponent, UWidget* IconWidget) const;
 	
 	// 델리게이트 바인딩용 함수들
 	UFUNCTION()

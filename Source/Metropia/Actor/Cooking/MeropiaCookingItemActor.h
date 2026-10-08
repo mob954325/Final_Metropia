@@ -5,6 +5,7 @@
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MeropiaCookingItemActor.generated.h"
 
+class UMeropiaCookingHeldItemComponent;
 class UCapsuleComponent;
 class UPrimitiveComponent;
 class UStaticMeshComponent;
@@ -36,6 +37,12 @@ public:
 	int32 GetSalePrice() const { return SalePrice; }
 
 	void RefreshSalePrice();
+
+	// 지연 스폰을 마치기 전에 자동 수신과 충돌을 차단한다.
+	void PrepareForInventory();
+	void SetHoldingComponent(UMeropiaCookingHeldItemComponent* Component);
+	UMeropiaCookingHeldItemComponent* GetHoldingComponent() const;
+	bool CanAutoReceive() const;
 
 	// BP에서 설정한 아이템 고유 크기(스폰 직후 ItemMesh의 RelativeScale3D). ItemMesh가
 	// 루트 컴포넌트라 액터 스케일과 같다. 픽업 시 SnapToTargetIncludingScale로, 배치 시
@@ -86,6 +93,9 @@ private:
 
 	UPROPERTY(ReplicatedUsing=OnRep_PhysicsEnabled)
 	bool bPhysicsEnabled = true;
+
+	bool bPreparingForInventory = false;
+	TWeakObjectPtr<UMeropiaCookingHeldItemComponent> HoldingComponent;
 
 	UPROPERTY(VisibleInstanceOnly, Category="Cooking|Item")
 	int32 SalePrice = 0;

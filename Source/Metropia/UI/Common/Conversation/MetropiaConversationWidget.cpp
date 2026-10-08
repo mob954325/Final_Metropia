@@ -1,4 +1,6 @@
 /*
+* [261006] 다음 대사로 전환할 때 SFX_Cook_CoinGain 재생
+* @date 2026-10-06
 * [260729] 데이터테이블 기반 대화 재생 구현: SceneId 수집/재생 순서 정렬, 타이머 기반 글자 단위 타이핑
 * [260729] NativeOnDeactivated 추가. 비활성화 시 타이핑 타이머를 정리한다
 * [260729] SceneNum 제거. 재생 순서를 RowName 숫자 비교로 정렬한다
@@ -14,6 +16,8 @@
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Metropia/Audio/MetropiaCookingSoundIds.h"
+#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 
 void UMetropiaConversationWidget::NativeDestruct()
 {
@@ -100,6 +104,7 @@ void UMetropiaConversationWidget::Next()
 	++CurrentLineIndex;
 	if (ActiveLines.IsValidIndex(CurrentLineIndex))
 	{
+		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CoinGain, FVector::ZeroVector);
 		ShowCurrentLine();
 		return;
 	}

@@ -47,8 +47,12 @@ public:
 	void SetEntryVolume(const TSharedPtr<FMetropiaSoundEntryEditorItem>& Item, float VolumeMultiplier);
 	void SetEntryPitch(const TSharedPtr<FMetropiaSoundEntryEditorItem>& Item, float PitchMultiplier);
 	void DeleteEntry(const TSharedPtr<FMetropiaSoundEntryEditorItem>& Item);
+	void SetChannelCount(EMetropiaSoundCategory Category, int32 ChannelCount);
 
 private:
+	TSharedRef<SWidget> BuildChannelEntry(EMetropiaSoundCategory Category);
+	TOptional<int32> GetChannelValue(EMetropiaSoundCategory Category) const;
+	void OnChannelCommitted(int32 NewValue, ETextCommit::Type CommitType, EMetropiaSoundCategory Category);
 	FReply OnBulkImportClicked();
 	void ApplyManifestEntries(const TArray<FMetropiaSoundEntry>& ParsedEntries);
 	USoundBase* FindSoundAssetForSoundId(FName SoundId) const;

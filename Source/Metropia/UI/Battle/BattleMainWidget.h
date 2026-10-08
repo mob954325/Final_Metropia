@@ -1,3 +1,7 @@
+/*
+* [261002] 수류탄(BP_Grenade) 갯수를 TextBlock_SpecialAttackCount에 연동
+* @date 2026-10-02
+*/
 /**
  * @class : 위젯 블루프린트로 만들어 관리하기 위한 UBattleMainWidget 클래스입니다
  * @authors : 이창진
@@ -7,6 +11,7 @@
 // UPDATE 260601 : WBP_PlayerHealthBar를 BindWidgetOptional로 추가. HUD에서 보여 줄 체력바입니다.
 // UPDATE 260720 : WBP_Crosshair 추가. 크로스헤어 위젯입니다.
 // UPDATE 260729 : 주사기(체력 포션) 갯수를 TextBlock_HealItemCount에 연동.
+// UPDATE 261002 : 수류탄(BP_Grenade) 갯수를 TextBlock_SpecialAttackCount에 연동. 주사기와 같은 인벤토리 델리게이트를 공유.
 
 #pragma once
 
@@ -110,6 +115,9 @@ public:
 	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
 	TObjectPtr<UTextBlock> TextBlock_HealItemCount;
 	
+	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
+	TObjectPtr<UTextBlock> TextBlock_SpecialAttackCount;
+	
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
 	TObjectPtr<UMetropiaCrosshairWidget> WBP_Crosshair;
 
@@ -129,6 +137,7 @@ private:
 	void InitializeSyringeCount(UInv_InventoryComponent* PlayerInventoryComponent);
 	void UnbindSyringeCountDelegates();
 	void RefreshSyringeCount();
+	void RefreshSpecialAttackCount();
 
 	UFUNCTION()
 	void HandleInventoryEquipmentChanged(UInv_InventoryItem* Item);

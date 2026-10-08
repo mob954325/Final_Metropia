@@ -1,3 +1,7 @@
+/*
+* [261006] 퀘스트 테스트 치트 추가 (발급 / 진행 +1 / 제거)
+*/
+// @date 2026-10-06
 #include "MetropiaCheatControllerComponent.h"
 
 #include "Engine/DataTable.h"
@@ -6,6 +10,7 @@
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Items/Components/Inv_ItemComponent.h"
 #include "Metropia/Actor/Item/FMetropiaItemCatalog.h"
+#include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
 
@@ -40,6 +45,24 @@ void UMetropiaCheatControllerComponent::RegisterCheats()
 	{
 		GiveItemById(FName(*dbg::value(GiveItemIdVar)));
 	});
+
+	// 퀘스트 테스트용. 기본 ID는 DT_QuestData의 테스트 퀘스트.
+	QuestIdVar = dbg::make_var<FString>(FString(TEXT("Quest_Vegetable")), "/Metropia/Quest/Quest Id", dbg::TextBox<FString>());
+	IssueQuestSignal.Emplace(dbg::make_signal("/Metropia/Quest/Issue Quest"));
+	IssueQuestConn = dbg::connect(IssueQuestSignal.GetValue(), [this]()
+	{
+		UMetropiaQuestFunctionLibrary::IssueQuest(this, FName(*dbg::value(QuestIdVar)));
+	});
+	AddQuestProgressSignal.Emplace(dbg::make_signal("/Metropia/Quest/Add Progress"));
+	AddQuestProgressConn = dbg::connect(AddQuestProgressSignal.GetValue(), [this]()
+	{
+		UMetropiaQuestFunctionLibrary::AddQuestProgress(this, FName(*dbg::value(QuestIdVar)), 1);
+	});
+	RemoveQuestSignal.Emplace(dbg::make_signal("/Metropia/Quest/Remove Quest"));
+	RemoveQuestConn = dbg::connect(RemoveQuestSignal.GetValue(), [this]()
+	{
+		UMetropiaQuestFunctionLibrary::RemoveQuest(this, FName(*dbg::value(QuestIdVar)));
+	});
 }
 
 void UMetropiaCheatControllerComponent::UnregisterCheats()
@@ -47,6 +70,14 @@ void UMetropiaCheatControllerComponent::UnregisterCheats()
 	GiveItemConn.disconnect();
 	GiveItemSignal.Reset();
 	GiveItemIdVar = {};
+
+	IssueQuestConn.disconnect();
+	AddQuestProgressConn.disconnect();
+	RemoveQuestConn.disconnect();
+	IssueQuestSignal.Reset();
+	AddQuestProgressSignal.Reset();
+	RemoveQuestSignal.Reset();
+	QuestIdVar = {};
 }
 
 void UMetropiaCheatControllerComponent::GiveItemById(FName ItemId)

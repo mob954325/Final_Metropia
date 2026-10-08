@@ -3,8 +3,14 @@
 * [260922] 마스터 볼륨 조절과 뮤트 체크박스 처리 추가
 * [260922] 옵션 위젯이 닫히면 전투 조준 추적을 다시 켜도록 추가
 * [260923] 인게임 PC일 때 옵션 위젯이 닫히면 입력 모드를 GameAndUI로 복구
+* [260930] 로비 버튼 클릭 시 LobbyLevel로 이동, 미지정이면 PrintStringWithClass로 오류 출력
+* [261002] 해상도·전체화면 변경 즉시 적용 제거, 변경 시 적용 버튼(Visible)을 눌러야 적용·저장
+* [261006] 해상도 1920x1080 전체화면 고정에 따라 해상도 콤보박스·전체화면 체크박스 비활성화
 * @date 2026-09-22
 * @date 2026-09-23
+* @date 2026-09-30
+* @date 2026-10-02
+* @date 2026-10-06
 */
 
 #include "MetropiaOptionWidgetController.h"
@@ -16,6 +22,7 @@
 #include "Components/TextBlock.h"
 #include "DynamicRHI.h"
 #include "GameFramework/GameUserSettings.h"
+#include "Kismet/GameplayStatics.h"
 #include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
@@ -23,6 +30,7 @@
 #include "Metropia/Player/Intro/MetropiaIntroPlayerController.h"
 #include "Metropia/UI/Common/Option/MetropiaOptionWidget.h"
 #include "Metropia/UI/Overlay/BaseWidget.h"
+#include "Metropia/UI/Overlay/OptionMenu/MetropiaOptionButton.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 
 UMetropiaOptionWidgetController::UMetropiaOptionWidgetController()
@@ -70,7 +78,8 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 	UCheckBox* InMuteCheckBox,
 	UButton* InBackButton,
 	UButton* InLobbyButton,
-	UButton* InExitButton)
+	UButton* InExitButton,
+	UMetropiaOptionButton* InApplyResolutionButton)
 {
 	UnbindOptionWidgetEvents();
 
@@ -83,12 +92,27 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 	OptionBackButton = InBackButton;
 	OptionLobbyButton = InLobbyButton;
 	OptionExitButton = InExitButton;
+	OptionApplyResolutionButton = InApplyResolutionButton;
 
 	bIsInitializingOption = true;
 	InitResolutionComboBox();
 	InitFullScreenCheckBox();
 	InitVolumeOption();
 	bIsInitializingOption = false;
+
+	// 해상도·전체화면은 게임 인스턴스에서 1920x1080 전체화면으로 고정하므로 옵션에서 변경할 수 없게 막는다.
+	if (UComboBoxString* ComboBox = OptionResolutionComboBox.Get())
+	{
+		ComboBox->SetIsEnabled(false);
+	}
+
+	if (UCheckBox* CheckBox = OptionFullScreenCheckBox.Get())
+	{
+		CheckBox->SetIsEnabled(false);
+	}
+
+	// 초기 상태는 현재 설정과 동일하므로 적용 버튼이 Hidden으로 맞춰진다.
+	RefreshApplyResolutionButton();
 
 	BindOptionWidgetEvents();
 }
@@ -143,6 +167,11 @@ void UMetropiaOptionWidgetController::BindOptionWidgetEvents()
 		MuteCheckBox->OnCheckStateChanged.AddUniqueDynamic(this, &ThisClass::HandleOptionMuteCheckStateChanged);
 	}
 
+	if (const UMetropiaOptionButton* ApplyResolutionButton = OptionApplyResolutionButton.Get())
+	{
+		ApplyResolutionButton->Button->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleOptionApplyResolutionButtonClicked);
+	}
+
 	if (UButton* BackButton = OptionBackButton.Get())
 	{
 		BackButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleOptionBackButtonClicked);
@@ -184,6 +213,11 @@ void UMetropiaOptionWidgetController::UnbindOptionWidgetEvents()
 	if (UCheckBox* MuteCheckBox = OptionMuteCheckBox.Get())
 	{
 		MuteCheckBox->OnCheckStateChanged.RemoveDynamic(this, &ThisClass::HandleOptionMuteCheckStateChanged);
+	}
+
+	if (const UMetropiaOptionButton* ApplyResolutionButton = OptionApplyResolutionButton.Get())
+	{
+		ApplyResolutionButton->Button->OnClicked.RemoveDynamic(this, &ThisClass::HandleOptionApplyResolutionButtonClicked);
 	}
 
 	if (UButton* BackButton = OptionBackButton.Get())
@@ -431,21 +465,8 @@ void UMetropiaOptionWidgetController::HandleOptionResolutionSelectionChanged(FSt
 		return;
 	}
 
-	FIntPoint NewResolution;
-	if (!ParseResolutionText(SelectedItem, NewResolution))
-	{
-		return;
-	}
-
-	UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
-	if (!Settings)
-	{
-		return;
-	}
-
-	Settings->SetScreenResolution(NewResolution);
-	Settings->ApplyResolutionSettings(false);
-	Settings->SaveSettings();
+	// 선택만으로는 적용하지 않고, 적용 버튼 표시 여부만 갱신한다.
+	RefreshApplyResolutionButton();
 }
 
 void UMetropiaOptionWidgetController::HandleOptionFullScreenCheckStateChanged(bool bIsChecked)
@@ -455,19 +476,86 @@ void UMetropiaOptionWidgetController::HandleOptionFullScreenCheckStateChanged(bo
 		return;
 	}
 
+	// 체크만으로는 적용하지 않고, 적용 버튼 표시 여부만 갱신한다.
+	RefreshApplyResolutionButton();
+}
+
+void UMetropiaOptionWidgetController::HandleOptionApplyResolutionButtonClicked()
+{
 	UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
 	if (!Settings)
 	{
 		return;
 	}
 
-	const EWindowMode::Type NewWindowMode = bIsChecked
-		? EWindowMode::Fullscreen
-		: EWindowMode::Windowed;
+	if (const UComboBoxString* ComboBox = OptionResolutionComboBox.Get())
+	{
+		FIntPoint NewResolution;
+		if (ParseResolutionText(ComboBox->GetSelectedOption(), NewResolution))
+		{
+			Settings->SetScreenResolution(NewResolution);
+		}
+	}
 
-	Settings->SetFullscreenMode(NewWindowMode);
+	// 체크 상태가 현재 모드와 같으면 건드리지 않아 WindowedFullscreen이 Fullscreen으로 바뀌는 것을 막는다.
+	if (const UCheckBox* CheckBox = OptionFullScreenCheckBox.Get())
+	{
+		const bool bIsChecked = CheckBox->IsChecked();
+		if (bIsChecked != IsFullScreenSettings(*Settings))
+		{
+			Settings->SetFullscreenMode(bIsChecked ? EWindowMode::Fullscreen : EWindowMode::Windowed);
+		}
+	}
+
 	Settings->ApplyResolutionSettings(false);
 	Settings->SaveSettings();
+
+	RefreshApplyResolutionButton();
+}
+
+bool UMetropiaOptionWidgetController::IsFullScreenSettings(const UGameUserSettings& Settings)
+{
+	const EWindowMode::Type CurrentMode = Settings.GetFullscreenMode();
+	return CurrentMode == EWindowMode::Fullscreen || CurrentMode == EWindowMode::WindowedFullscreen;
+}
+
+bool UMetropiaOptionWidgetController::HasPendingDisplayChange() const
+{
+	const UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	if (!Settings)
+	{
+		return false;
+	}
+
+	if (const UComboBoxString* ComboBox = OptionResolutionComboBox.Get())
+	{
+		FIntPoint SelectedResolution;
+		if (ParseResolutionText(ComboBox->GetSelectedOption(), SelectedResolution) &&
+			SelectedResolution != Settings->GetScreenResolution())
+		{
+			return true;
+		}
+	}
+
+	if (const UCheckBox* CheckBox = OptionFullScreenCheckBox.Get())
+	{
+		if (CheckBox->IsChecked() != IsFullScreenSettings(*Settings))
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void UMetropiaOptionWidgetController::RefreshApplyResolutionButton()
+{
+	if (UMetropiaOptionButton* ApplyResolutionButton = OptionApplyResolutionButton.Get())
+	{
+		ApplyResolutionButton->SetVisibility(HasPendingDisplayChange()
+			? ESlateVisibility::Visible
+			: ESlateVisibility::Hidden);
+	}
 }
 
 void UMetropiaOptionWidgetController::HandleOptionVolumeChanged(const float Value)
@@ -516,6 +604,13 @@ void UMetropiaOptionWidgetController::HandleOptionBackButtonClicked()
 
 void UMetropiaOptionWidgetController::HandleOptionLobbyButtonClicked()
 {
+	if (LobbyLevel.IsNull())
+	{
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("LobbyButtonClicked::LobbyLevel Not Set!!"));
+		return;
+	}
+
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, LobbyLevel, true);
 }
 
 void UMetropiaOptionWidgetController::HandleOptionExitButtonClicked()

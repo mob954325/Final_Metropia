@@ -5,6 +5,7 @@
 #include "MeropiaCookingHeldItemComponent.generated.h"
 
 class AMeropiaCookingItemActor;
+class AMetropiaTrashCanActor;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FMeropiaOnHeldItemChangedNative);
 
@@ -51,11 +52,19 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Cooking|HeldItem")
 	bool TryDiscardItem(AMeropiaCookingItemActor* ItemActor); // 아이템 제거하기
 
+	// 가장 마지막 보유 아이템을 쓰레기통의 DropPointBillboard 위치에 드랍하고 제거한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|HeldItem")
+	bool TryDropToTrashCan(AMetropiaTrashCanActor* TrashCan);
+
+	// 선택한 보유 아이템을 파괴하지 않고 이관하며 나머지 아이템의 순서를 유지한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|HeldItem")
+	bool TryReleaseItem(AMeropiaCookingItemActor* ItemActor);
+
 	UFUNCTION(BlueprintPure, Category="Cooking|HeldItem")
 	AMeropiaCookingItemActor* GetHeldItem(int32 index = 0) const; // 인덱스의 아이템에 접근
 	
 	UFUNCTION(BlueprintPure, Category="Cooking|HeldItem")
-	TArray<AMeropiaCookingItemActor*> GetHeldAllItem() const { return HeldItemActors; }
+	TArray<AMeropiaCookingItemActor*> GetHeldAllItem() const;
 
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|HeldItem")
 	FName HandSocketName = TEXT("ItemHandSocket"); // 아이템 들 때 아이템을 생성할 소켓 위치
@@ -69,9 +78,16 @@ protected:
 private:
 	UFUNCTION(BlueprintCallable, Category="Cooking|HeldItem")
 	AMeropiaCookingItemActor* GetFirstHeldItem();
-	
+
+	AMeropiaCookingItemActor* GetLastHeldItem() const; // 유효한 마지막 보유 아이템
+
 	UFUNCTION()
 	void OnRep_HeldItemActor();
+
+	UFUNCTION()
+	void OnHeldActorDestroyed(AActor* DestroyedActor);
+
+	void RemoveHeldActor(AMeropiaCookingItemActor* ItemActor);
 
 	void AttachToHand(AMeropiaCookingItemActor* ItemActor) const;
 	void DetachFromHand(AMeropiaCookingItemActor* ItemActor) const;

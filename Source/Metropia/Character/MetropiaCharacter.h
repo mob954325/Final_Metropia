@@ -1,3 +1,9 @@
+/*
+* [260929] 사망 흑백 연출 컴포넌트 추가
+* @date 2026-09-29
+* [260929] 캐릭터 표시 컴포넌트 설명에서 제거된 체력바 역할 정리
+*/
+// @date 2026-09-29
 /**
  * @class : 캐릭터 시스템을 구현하기 위한 클래스
  * @authors : 이창진
@@ -13,6 +19,7 @@
 #include "Metropia/Interface/MetropiaInteractableInterface.h"
 #include "GameFramework/Character.h"
 #include "Metropia/Interface/MetropiaNoiseReceiverInterface.h"
+#include "Metropia/GameInstance/MetropiaMathLibrary.h"
 #include "MetropiaCharacter.generated.h"
 
 struct FMetropiaCameraProfile;
@@ -31,6 +38,7 @@ class UMetropiaInteractionComponent;
 class UMetropiaLifeStateComponent;
 class UMetropiaRoutingRangeComponent;
 class UMetropiaVisionVignetteComponent;
+class UMetropiaDeathGrayscaleComponent;
 class UMetropiaHitVignetteComponent;
 class UMetropiaHitBlurComponent;
 class UMetropiaHitDofComponent;
@@ -40,6 +48,7 @@ class UMetropiaCameraDeadZoneComponent;
 class UMetropiaJustDodgeComponent;
 class UMetropiaSlowMotionComponent;
 class UAnimMontage;
+class UBoxComponent;
 class UCameraComponent;
 class USkeletalMesh;
 class USkeletalMeshComponent;
@@ -101,6 +110,9 @@ public:
 	UMetropiaVisionVignetteComponent* GetVisionVignetteComponent() const;
 
 	UFUNCTION(BlueprintPure, Category="Vision")
+	UMetropiaDeathGrayscaleComponent* GetDeathGrayscaleComponent() const;
+
+	UFUNCTION(BlueprintPure, Category="Vision")
 	UMetropiaHitVignetteComponent* GetHitVignetteComponent() const;
 
 	UFUNCTION(BlueprintPure, Category="Combat")
@@ -129,6 +141,10 @@ public:
 	UFUNCTION(BlueprintPure, Category="Combat|Aim")
 	bool GetRangedAimWorldDirection(FVector& OutDirection) const;
 
+	// 지금 이 순간의 마우스 조준점(몸통 회전·레이저와 같은 하이브리드 조준점). 로컬 플레이어가 아니면 false. ( KAN-787 )
+	// 탄이 발동 시점에 받아 둔 옛 조준점 대신 이것을 써서, 빠르게 돌리며 쏠 때도 레이저와 같은 방향으로 나가게 한다.
+	bool GetMouseAimTargetLocation(FVector& OutTargetLocation, float AimHeightOffset = 100.f) const;
+
 	/**
 	 * 상체가 몸통보다 더 돌아야 하는 각도(도). ABP가 이 값만큼 스파인을 돌린다. ( KAN-698 )
 	 *
@@ -154,6 +170,9 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category="Combat|Aim")
 	float ClampAimYawToVisual(float DesiredAimYaw) const;
+
+	// 가까운 조준 반경(cm). 레이저(UMetropiaMouseBeam)와 탄(UMetropiaRangedAttack)이 같은 값을 읽는다. ( KAN-825 )
+	float GetCloseAimRadius() const { return CloseAimRadius; }
 
 	/**
 	 * 상체를 하늘 쪽으로 트는 각도(도, 음수가 위)를 설정한다. 스킬이 켜고 끈다. ( KAN-720 )
@@ -272,6 +291,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="Combat|Movement")
 	bool IsCombatReloading() const { return bIsCombatReloading; }
 
+	// 총을 한 발 쏠 때마다 원거리 어빌리티가 부른다. FiringMoveSlowDuration 동안 이동 속도를 줄인다. ( KAN-794 )
+	void NotifyWeaponFired();
+
 	UFUNCTION(BlueprintCallable, Category="Combat|Movement")
 	void SetRunning(bool bInRunning);
 
@@ -380,7 +402,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaLifeStateComponent> LifeStateComponent;
 
-	//외형 갱신, 네임태그, 머리 위 체력바 연결 담당
+	// 외형 갱신과 네임태그 담당
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaCharacterPresentationComponent> PresentationComponent;
 
@@ -411,11 +433,24 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaCombatMouseChasing> CombatMouseChasingComponent;
 
+	/**
+	 * 캐릭터를 따라다니는 마우스 조준판이다. MouseAim 채널만 막는다. ( KAN-795 )
+	 *
+	 * 예전에는 레벨에 고정 높이의 Floor_BlockVolume을 깔아 두고 커서가 거기 맞게 했다.
+	 * 그런데 맵이 지하로 내려가면 캐릭터보다 위에 있는 그 판에 커서가 먼저 맞아 조준이 틀어졌다.
+	 * 판을 캐릭터 발밑에 붙여 두면 높이가 바뀌어도 늘 캐릭터 높이에서 조준점을 잡는다.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UBoxComponent> MouseAimPlaneComponent;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaRoutingRangeComponent> RoutingRangeComponent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaVisionVignetteComponent> VisionVignetteComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UMetropiaDeathGrayscaleComponent> DeathGrayscaleComponent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaHitVignetteComponent> HitVignetteComponent;
@@ -462,6 +497,15 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", ClampMax="90.0", UIMin="0.0", UIMax="90.0"))
 	float MaxAimPitchOffsetDegrees = 80.f;
 
+	/**
+	 * 가까운 조준 반경(cm). 커서가 캐릭터 중심에서 이 거리 안이면 커서 지점 대신
+	 * 캐릭터→커서 방향으로 총구 높이에서 수평으로 쏜다. 레이저와 탄이 같이 따른다. ( 260930 : KAN-825 )
+	 * 키우면 가까운 조준이 더 넓은 범위에서 직선으로 나가고, 그만큼 레이저가 커서를 정확히 지나지 않는 범위도 넓어진다.
+	 * 0으로 두면 꺼진다(항상 커서 지점을 겨눈다).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0", UIMax="500.0", ForceUnits="cm"))
+	float CloseAimRadius = UMetropiaMathLibrary::DefaultCloseAimRadius;
+
 	// 지금 적용 중인 상체 pitch 오프셋. SetSkyAimPitchOffset으로만 바뀐다.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Aim")
 	float AimPitchOffset = 0.f;
@@ -478,25 +522,42 @@ protected:
 	/**
 	 * 커서 조준점을 구할 때 쓰는 트레이스 채널이다.
 	 *
-	 * 반드시 MouseAim이어야 한다. 레벨에는 조준 전용으로 깔아 둔 보이지 않는 바닥판이 있고
-	 * (MouseAimOnly 프로파일), 그것만 이 채널을 막는다. Visibility로 재면 그 판을 통과해
+	 * 반드시 MouseAim이어야 한다. 캐릭터 발밑에 붙은 보이지 않는 조준판(MouseAimPlaneComponent,
+	 * MouseAimOnly 프로파일)만 이 채널을 막는다. ( KAN-795 전에는 레벨의 Floor_BlockVolume이었다 ) Visibility로 재면 그 판을 통과해
 	 * 엉뚱한 지점을 집으므로, 몸통·탄·레이저가 겨누는 곳과 상체가 겨누는 곳이 갈라진다.
 	 * 실제로 그 어긋남이 총이 조준 방향에서 6~34도 빗나가 보이는 증상이었다. ( 260917 )
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim")
 	TEnumAsByte<ECollisionChannel> RangedAimCameraTraceChannel = ECC_MouseAim;
 
+	// 조준판을 발바닥에서 얼마나 아래에 둘지. 예전 Floor_BlockVolume(바닥 0, 판 -30)과 같은 조준 높이가 나오게 30으로 둔다. ( KAN-795 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim", meta=(ClampMin="0.0", UIMin="0.0"))
+	float MouseAimPlaneDepthBelowFeet = 30.f;
+
+	// 조준판 XY 반경(cm). 화면 끝 커서까지 덮을 만큼 넉넉히 둔다. ( KAN-795 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim", meta=(ClampMin="1000.0", UIMin="1000.0"))
+	float MouseAimPlaneHalfExtent = 30000.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Movement", meta=(ClampMin="0.0", UIMin="0.0"))
 	float CombatBaseRunSpeed = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Movement", meta=(ClampMin="0.0", UIMin="0.0", UIMax="1.0"))
-	float RangedAimMoveSpeedMultiplier = 0.5f;
+	float RangedAimMoveSpeedMultiplier = 0.3f;
+
+	// 사격 중 이동 속도 배율. 한 발 쏜 뒤 FiringMoveSlowDuration 동안 현재 배율과 이 값 중 작은 쪽을 쓴다. ( KAN-794 )
+	// 덕코프처럼 쏘는 동안 느려져서, 마우스 에임(레이저)과 실제 탄 방향이 덜 벌어진다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Movement", meta=(ClampMin="0.0", UIMin="0.0", UIMax="1.0"))
+	float FiringMoveSpeedMultiplier = 0.3f;
+
+	// 마지막 발사 후 감속이 유지되는 시간(초). 연사하면 발사마다 다시 늘어난다. ( KAN-794 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Movement", meta=(ClampMin="0.0", UIMin="0.0"))
+	float FiringMoveSlowDuration = 0.35f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Movement", meta=(ClampMin="0.0", UIMin="0.0", UIMax="1.0"))
 	float ReloadingMoveSpeedMultiplier = 0.166667f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Movement", meta=(ClampMin="0.0", UIMin="0.0", UIMax="1.0"))
-	float RangedAimMoveAnimationPlayRateMultiplier = 0.5f;
+	float RangedAimMoveAnimationPlayRateMultiplier = 0.3f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Movement", meta=(ClampMin="0.0", UIMin="0.0", UIMax="1.0"))
 	float ReloadingMoveAnimationPlayRateMultiplier = 0.166667f;
@@ -607,6 +668,10 @@ private:
 	float JustDodgeStaminaRefundRatio = 0.6f;
 
 	FTimerHandle JustDodgeInvulnerableTimerHandle;
+
+	// 사격 감속 상태와 해제 타이머. ( KAN-794 )
+	bool bIsFiringMoveSlowed = false;
+	FTimerHandle FiringMoveSlowTimerHandle;
 
 	// 남은 홀드 시간(초). 복제하지 않는다 — 권위와 예측 양쪽에서 각자 굴린다.
 	float FireAimPoseRemainingSeconds = 0.f;

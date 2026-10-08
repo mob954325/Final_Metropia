@@ -1,9 +1,10 @@
 /*
 * [260922] CookingMoneyWidgetController 컴포넌트 추가
 * [260922] CookingTimerWidgetController 컴포넌트 추가
-* @date 2026-09-22
 * [260923] 주문 목록 프레젠터 컴포넌트 추가
-* @date 2026-09-23
+* [261006] 사망 시에도 재료 옮길 수 있게 수정
+* [261006] 상호작용 위젯 컨트롤러 컴포넌트 추가
+* @date 2026-10-06
 */
 
 #pragma once
@@ -13,6 +14,10 @@
 #include "GameplayTagContainer.h"
 #include "MeropiaCookingPlayerController.generated.h"
 
+class AMetropiaCookingCustomerCharacter;
+class UMetropiaInteractionWidgetController;
+class UMetropiaOptionWidgetController;
+class UMetropiaSystemWidgetController;
 class UCookingIncomeWidgetController;
 class UCookingOrderWidgetController;
 class UCookingTimerWidgetController;
@@ -39,6 +44,10 @@ public:
 	AMeropiaCookingPlayerController();
 	
 	virtual void BeginPlay() override;
+
+	// 클라이언트의 주문 클릭은 소유한 컨트롤러를 통해 서버에 전달한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Customer")
+	bool RequestServeCustomer(AMetropiaCookingCustomerCharacter* Customer);
 
 	UFUNCTION(BlueprintPure, Category="Cooking|Inventory")
 	UInv_InventoryComponent* GetPlayerInventoryComponent() const { return PlayerInventoryComponent; }
@@ -92,17 +101,35 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|Order", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UCookingOrderWidgetController> CookingOrderController;
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Metropia|Widget", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UMetropiaSystemWidgetController> SystemWidgetController;
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Metropia|Widget", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UMetropiaOptionWidgetController> OptionWidgetController;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Metropia|Widget", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UMetropiaInteractionWidgetController> InteractionWidgetControllerComponent;
+
 
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|IngredientSelection")
 	TSubclassOf<UMeropiaCookingIngredientSelectionWidget> IngredientSelectionWidgetClass;
 
 private:
+	// 복귀 후 아이템 처리 경로만 관련 자동화 테스트에 공개한다.
+	friend class FMetropiaBattleStockSuccessTest;
+	friend class FMetropiaBattleStockFailureTest;
+
+	UFUNCTION(Server, Reliable)
+	void ServerServeCustomer(AMetropiaCookingCustomerCharacter* Customer);
+
 	// 조종 중인 폰의 ASC. 요리 컨트롤러에는 전투 쪽 UMetropiaAbilityInputComponent가 없어서
 	// Move / InputTag* 가 공통으로 쓸 조회 지점을 하나로 모아둔다.
 	UMetropiaAbilitySystemComponent* GetPawnAbilitySystemComponent() const;
 
 	UFUNCTION()
 	void HandleCookingIngredientSelected(UInv_InventoryItem* SelectedItem);
+	void ImportIngredientStockFromInventory();
 
 	bool TryDeliverItemToCookingStation(
 		AActor* CookingStation,

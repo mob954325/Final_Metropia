@@ -1,9 +1,17 @@
+/*
+* [261002] 실제 F 입력 대상 선택과 아이콘 활성화 상태를 공유
+* [261002] 선택된 대상에 행동 위젯 컨트롤러를 주입하고 표시 상태 관리
+* @date 2026-10-02
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "MetropiaRoutingRangeComponent.generated.h"
 
+class UMetropiaInteractionIconComponent;
+class UMetropiaInteractionWidgetController;
 class UDecalComponent;
 class UMaterialInterface;
 
@@ -15,12 +23,18 @@ class METROPIA_API UMetropiaRoutingRangeComponent : public UActorComponent
 public:
 	UMetropiaRoutingRangeComponent();
 
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 	virtual void OnRegister() override;
 	virtual void OnUnregister() override;
 
 #if WITH_EDITOR
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 #endif
+
+	// 아이콘 강조와 F 입력이 함께 사용하는 실제 월드 상호작용 대상.
+	AActor* FindWorldInteractionTarget() const;
 
 	UFUNCTION(BlueprintPure, Category="Routing Range")
 	float GetRoutingRange() const { return RoutingRange; }
@@ -49,6 +63,13 @@ public:
 	void RefreshRangeDecal();
 
 private:
+	void SetFocusedInteractionIcon(UMetropiaInteractionIconComponent* NewIcon);
+	void RefreshInteractionWidget(AActor* TargetActor);
+	void ClearInteractionWidget();
+
+	TWeakObjectPtr<UMetropiaInteractionIconComponent> FocusedInteractionIcon;
+	TWeakObjectPtr<UMetropiaInteractionWidgetController> FocusedInteractionWidgetController;
+
 	void CreateRangeDecal();
 	FVector GetDecalRelativeLocation() const;
 

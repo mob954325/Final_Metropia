@@ -48,7 +48,8 @@
 
 class UArrowComponent;
 class AMetropiaEnemySpawnerActor;
-class AMetropiaTrainTrailActor;
+class ATargetPoint;
+class ATriggerBox;
 class UTimelineComponent;
 enum class EMetropiaSoundCategory : uint8;
 class AActor;
@@ -97,32 +98,89 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void MoveToEndPoint(); 
 	
-	UFUNCTION(BlueprintImplementableEvent)
+	UFUNCTION(BlueprintImplementableEvent, BlueprintCallable)
 	void PlayEntryDoorOpen(bool bIsReverse);
 
-	UFUNCTION(BlueprintImplementableEvent)
+	UFUNCTION(BlueprintImplementableEvent, BlueprintCallable)
 	void PlayExitDoorOpen(bool bIsReverse);
-	
+
+	// Back 쪽(입장 문) BackCharacterTriggerVolume(부모)에 플레이어가 진입한 뒤 BackEntryDelay초 동안
+	// BackExitTriggerVolume에 닿지 않으면 호출된다. (BP에서 입장 문 닫기 등을 구현)
+	UFUNCTION(BlueprintImplementableEvent, Category = "TrainArea|Door")
+	void OnBackEntryDelayCompleted();
+
+	// Front 쪽(출구 문) FrontCharacterTriggerVolume(부모)에 플레이어가 진입한 뒤 FrontEntryDelay초 동안
+	// FrontExitTriggerVolume에 닿지 않으면 호출된다. (BP에서 출구 문 닫기 등을 구현)
+	UFUNCTION(BlueprintImplementableEvent, Category = "TrainArea|Door")
+	void OnFrontEntryDelayCompleted();
+
+	// 열차가 종점(EndPoint)에 도착한 뒤 플레이어가 하차 문 쪽 Entry 타이머를 만료시키면(하차 완료) 한 번 호출된다.
+	// 하차 문의 OnBack/FrontEntryDelayCompleted(문 닫기) 직후에 호출되며, BP에서 Delay 후 MoveTo(FinalTargetPoint) 같은 "내린 뒤 출발" 연출을 구현한다.
+	// 정방향 = Front 문, 역방향 = Back 문의 타이머에서 호출된다.
+	UFUNCTION(BlueprintImplementableEvent, Category = "TrainArea|Door")
+	void OnAlightingDelayCompleted();
+
+	// Back 문의 Exit 역할 볼륨을 플레이어를 막는 콜리전(Pawn Block)으로 전환/복귀한다.
+	// Back Entry 타이머 만료 시 자동으로 켜지고, Back 문이 열릴 때 꺼진다.
+	UFUNCTION(BlueprintCallable, Category = "TrainArea|Door")
+	void SetBackDoorBlockEnabled(bool bEnabled);
+
+	// Front 문의 Exit 역할 볼륨을 플레이어를 막는 콜리전(Pawn Block)으로 전환/복귀한다.
+	// Front Entry 타이머 만료 시 자동으로 켜지고, Front 문이 열릴 때 꺼진다.
+	UFUNCTION(BlueprintCallable, Category = "TrainArea|Door")
+	void SetFrontDoorBlockEnabled(bool bEnabled);
+
+	// DepartureKillTriggerBox를 켜서 안에 감지된 모든 적을 사망시킨 뒤 다시 끈다. (서버 전용)
+	// 열차 출발(StartDepartureToEnemySpawn) 시 자동 호출된다. 트리거 박스가 지정되지 않았으면 아무 것도 하지 않는다.
+	// @return 사망 처리한 적의 수
+	UFUNCTION(BlueprintCallable, Category = "TrainArea|Departure")
+	int32 KillEnemiesInDepartureTrigger();
+
 	// 타임라인 끝날 때 실행할 함수
 	UFUNCTION()
 	void OnMoveTimelineFinished();
-	
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
-	
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea")
-	FName SoundID; 
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea")
-	EMetropiaSoundCategory SoundType;
+	// 부모의 Front / Back 트리거(= Entry 볼륨) 오버랩 재정의
+	virtual void OnFrontCharacterTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult) override;
+	virtual void OnFrontCharacterTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex) override;
+	virtual void OnBackCharacterTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult) override;
+	virtual void OnBackCharacterTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex) override;
+
+	// 열차 이동 시 실행할 환경음 (반드시 AMB 타입 소리여야한다.)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	FName TrainRideAMBSoundID; 
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	float TrainRideAMBFadeInTime = 0.0f;
+	
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	float TrainRideAMBFadeOutTime = 0.0f;
+	
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea")
-	bool bIsIgnoreSpawnerArea = false; // 적 스폰 무시할 건지 설정 변수	
-	
+	bool bIsIgnoreSpawnerArea = false; // 적 스폰 무시할 건지 설정 변수
+
+	// 역방향 운행 여부. (레벨 배치 단계에서 정할 것. 플레이 중 변경 금지)
+	// 정방향 : 승차 = Back 문, 하차 = Front 문
+	// 역방향 : 승차 = Front 문, 하차 = Back 문
+	// 역방향에서는 각 문의 Entry / Exit 볼륨 역할이 서로 바뀐다. (볼륨/문은 정방향 기준으로 배치하고 이 값만 켠다.)
+	//   Back 문  : Entry 역할 = BackExitTriggerVolume,  Exit 역할 = BackCharacterTriggerVolume
+	//   Front 문 : Entry 역할 = FrontExitTriggerVolume, Exit 역할 = FrontCharacterTriggerVolume
+	// 또한 "출발 트리거(승차 문)"와 "도착 시 문 열기/차단 해제 대상"도 방향에 따라 바뀐다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Direction")
+	bool bReverseDirection = false;
+
 private:
-	void PlaySound();
-	void StopSound();
+	void PlayAMBSound();
+	void StopAMBSound();
 	
 	FName GetMeshTagToHide() const;
 	void UpdateMeshVisibility(bool bShouldHide);
@@ -131,10 +189,24 @@ private:
 							  float ElapsedTime, float& CurrentDistance, float DeltaTime);
 	void UpdateEffectOnMove(float DeltaTime);
 
-	UFUNCTION()
-	void OnMoveSplineTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
-		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
-	
+	// 적 스폰 지점으로 열차 출발 (구 OnMoveSplineTriggerBeginOverlap 내용)
+	void StartDepartureToEnemySpawn();
+
+	// 승차 문 닫기 시작 후 DepartureDelayAfterBackDoorClose초 뒤에 StartDepartureToEnemySpawn을 예약한다.
+	void ScheduleDeparture();
+
+	// 방향(bReverseDirection)에 따라 각 문의 Entry / Exit "역할"을 맡은 볼륨을 반환한다.
+	UBoxComponent* GetBackEntryRoleVolume() const;
+	UBoxComponent* GetBackExitRoleVolume() const;
+	UBoxComponent* GetFrontEntryRoleVolume() const;
+	UBoxComponent* GetFrontExitRoleVolume() const;
+
+	// 승차 문 닫기 시작 후 열차 출발까지의 지연 시간 (초). 0이면 즉시 출발한다. (정방향 = Back 문, 역방향 = Front 문 기준)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true", ClampMin = "0.0", Units = "s"))
+	float DepartureDelayAfterBackDoorClose = 1.f;
+
+	FTimerHandle DepartureTimer;
+
 	UFUNCTION()
 	void OnMoveTimelineUpdate(float Alpha);
 	
@@ -163,7 +235,7 @@ private:
 	TObjectPtr<USplineComponent> moveSpline;
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UBoxComponent> moveSplineTriggerBox; // 열차 중간에 있을 이동 트리거
+	TObjectPtr<UBoxComponent> moveSplineTriggerBox; // (미사용) 구 이동 트리거. 출발은 OnBackEntryDelayCompleted 후 타이머로 대체됨. BP 에셋 호환을 위해 컴포넌트만 유지
 
 	// 레벨에 배치된 별도의 라이트 액터를 TrainArea 인스턴스에서 지정한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
@@ -187,10 +259,28 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea",  meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<AMetropiaEnemySpawnerActor> EnemySpawner;
 	
-    // 해당 열차가 사용할 철도 	
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea",  meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<AMetropiaTrainTrailActor> TargetTrail;
-	
+	// 열차 출발 시 켜서 감지된 모든 적을 사망시킬 트리거 박스 (레벨에 배치한 ATriggerBox를 인스턴스에서 지정한다.)
+	// 평소(BeginPlay ~ 출발 전)에는 꺼져 있고, KillEnemiesInDepartureTrigger 실행 순간에만 켜진다. 비워두면 이 기능은 동작하지 않는다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "TrainArea|Departure", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<ATriggerBox> DepartureKillTriggerBox;
+
+	// DepartureKillTriggerBox의 충돌(Pawn Overlap)을 켜거나 끈다.
+	void SetDepartureKillTriggerEnabled(bool bEnabled);
+
+	// 열차 이동 경로 (레벨에 배치한 TargetPoint를 인스턴스에서 지정한다.)
+	// Start -> Button -> EnemySpawn -> End 순서로 이동한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Path",  meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<ATargetPoint> StartTargetPoint;    // 시작 지점 (MoveToStartPoint)
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Path",  meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<ATargetPoint> ButtonTargetPoint;   // 버튼(승차) 지점 (MoveToButtonPoint)
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Path",  meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<ATargetPoint> EnemySpawnTargetPoint; // 적 스폰 지점 (MoveToEnemySpawnPoint)
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Path",  meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<ATargetPoint> EndTargetPoint;      // 도착 지점 (MoveToEndPoint)
+
 	// 이동에 사용할 타임라인
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Timeline", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UTimelineComponent> MoveTimelineComponent;
@@ -221,6 +311,80 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea", meta = (AllowPrivateAccess = "true"))
 	float MoveToEndPointDelay = 2.f;
 
+	// 스폰된 적을 모두 처치한 뒤 EndPoint로 이동하기까지의 지연 시간 (초). 0이면 즉시 이동한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea", meta = (AllowPrivateAccess = "true", ClampMin = "0.0", Units = "s"))
+	float MoveToEndPointAfterClearDelay = 2.f;
+
+	// 적 전멸 시 호출되어 MoveToEndPointAfterClearDelay 뒤에 OnWaitMoveToPointTimerEnd를 실행한다.
+	UFUNCTION()
+	void OnAllEnemyDead();
+
+	FTimerHandle EnemyClearMoveTimer;
+
+	// 진입/이탈 트리거 ======================================
+	// Entry 볼륨은 부모(AMetropiaCorridorBase)의 BackCharacterTriggerVolume / FrontCharacterTriggerVolume을 사용한다.
+	// Exit 볼륨(아래 2개)만 TrainArea가 추가로 가진다.
+	UFUNCTION()
+	void OnBackExitTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+
+	UFUNCTION()
+	void OnBackExitTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
+
+	UFUNCTION()
+	void OnFrontExitTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
+
+	UFUNCTION()
+	void OnFrontExitTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
+		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
+
+	// 현재 상태(Entry 안에 있고 Exit 안에 없는가)에 맞춰 타이머를 시작/유지/취소한다.
+	void UpdateBackEntryTimer();
+	void UpdateFrontEntryTimer();
+
+	// 타이머 만료 시 BP 이벤트 호출
+	void OnBackEntryTimerEnd();
+	void OnFrontEntryTimerEnd();
+
+	// BeginPlay 시점에 이미 볼륨 안에 있는 플레이어를 반영한다.
+	void InitTriggerOverlapState();
+
+	// Back 쪽 (입장 문) Exit 볼륨: 안에 있는 동안 Back Entry 타이머가 돌지 않는다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UBoxComponent> BackExitTriggerVolume;
+
+	// Front 쪽 (출구 문) Exit 볼륨: 안에 있는 동안 Front Entry 타이머가 돌지 않는다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UBoxComponent> FrontExitTriggerVolume;
+
+	// 문이 닫히기 시작하면 Exit 역할 볼륨의 Pawn 응답을 Block으로 바꿔 플레이어가 빠져나가지 못하게 한다.
+	// (별도 차단 박스 없음. Exit 볼륨은 통로 전체를 덮도록 배치할 것.)
+
+	// BackCharacterTriggerVolume 진입 후 OnBackEntryDelayCompleted 호출까지의 지연 시간 (초)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true"))
+	float BackEntryDelay = 0.02f;
+
+	// FrontCharacterTriggerVolume 진입 후 OnFrontEntryDelayCompleted 호출까지의 지연 시간 (초)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true"))
+	float FrontEntryDelay = 0.02f;
+
+	FTimerHandle BackEntryTimer;
+	FTimerHandle FrontEntryTimer;
+
+	// 플레이어가 각 볼륨 안에 있는지 여부
+	bool bInBackEntry = false;
+	bool bInBackExit = false;
+	bool bInFrontEntry = false;
+	bool bInFrontExit = false;
+
+	// 종점 도착 후 하차 대기 중인지 여부. OnAlightingDelayCompleted를 도착 전/중복으로 호출하지 않기 위한 플래그
+	bool bWaitingForAlighting = false;
+
+	// 하차 완료 알림. 종점 도착 후 한 번만 OnAlightingDelayCompleted를 호출한다.
+	void NotifyPlayerAlighted();
+
 
 public:
 	void PlayTrainSound(FName SoundId);
@@ -244,6 +408,10 @@ public:
 	// 적 스폰 시 소리 ID
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
 	FName CeilingCollapseSoundID;
+	
+	// 도착 시 소리 ID
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	FName TrainArrivedSoundID;
 
 	// 열차 진입 시 카메라 쉐이크
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Camera Shake")

@@ -1,12 +1,15 @@
 #include "MeropiaCookingLevelCharacter.h"
 
 #include "Components/WidgetComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/OverlapResult.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Items/Components/Inv_ItemComponent.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
+#include "EngineUtils.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
+#include "Metropia/Actor/Cooking/MetropiaTrashCanActor.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/Components/GAS/MetropiaAbilitySetupComponent.h"
 #include "Metropia/Components/Character/MetropiaRoutingRangeComponent.h"
@@ -25,7 +28,20 @@ AMeropiaCookingLevelCharacter::AMeropiaCookingLevelCharacter()
 	if (UCharacterMovementComponent* MovementComponent = GetCharacterMovement())
 	{
 		MovementComponent->bOrientRotationToMovement = true;
+
+		// 장사 맵에서는 가속 없이 처음부터 이동 속도(MaxWalkSpeed)로 걷고, 손을 떼면 바로 멈춘다. ( 261002 )
+		// 기본값(가속 2048)이면 출발할 때 점점 빨라져서 걷는 속도가 들쭉날쭉해 보였다.
+		MovementComponent->MaxAcceleration = 100000.f;
+		MovementComponent->BrakingDecelerationWalking = 100000.f;
+		MovementComponent->bRequestedMoveUseAcceleration = false;
 	}
+
+	CharacterOutline = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Character_Outline"));
+	CharacterOutline->SetupAttachment(GetMesh());
+	CharacterOutline->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CharacterOutline->SetGenerateOverlapEvents(false);
+	CharacterOutline->SetLeaderPoseComponent(GetMesh());
+	CharacterOutline->bUseBoundsFromLeaderPoseComponent = true;
 
 	AbilitySystemComponent = CreateDefaultSubobject<UMetropiaAbilitySystemComponent>("AbilitySystemComponent");
 	AbilitySystemComponent->SetIsReplicated(true);
@@ -47,9 +63,35 @@ UAbilitySystemComponent* AMeropiaCookingLevelCharacter::GetAbilitySystemComponen
 	return AbilitySystemComponent;
 }
 
+USkeletalMeshComponent* AMeropiaCookingLevelCharacter::GetCharacterOutlineMeshComponent() const
+{
+	return CharacterOutline;
+}
+
+void AMeropiaCookingLevelCharacter::PostInitProperties()
+{
+	Super::PostInitProperties();
+
+	if (bEnableOccludedSilhouette)
+	{
+		GetMesh()->SetRenderCustomDepth(true);
+		GetMesh()->SetCustomDepthStencilValue(OccludedSilhouetteStencilValue);
+
+		// 아웃라인 메시의 깊이 판정이 본체 메시와 맞도록 같은 스텐실 값을 설정한다.
+		CharacterOutline->SetRenderCustomDepth(true);
+		CharacterOutline->SetCustomDepthStencilValue(OccludedSilhouetteStencilValue);
+	}
+}
+
 void AMeropiaCookingLevelCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (CharacterOutline)
+	{
+		CharacterOutline->SetSkeletalMesh(GetMesh()->GetSkeletalMeshAsset());
+		CharacterOutline->SetLeaderPoseComponent(GetMesh(), true);
+	}
 
 	if (IsValid(AbilitySetupComponent) && IsValid(AbilitySystemComponent))
 	{
@@ -106,10 +148,11 @@ void AMeropiaCookingLevelCharacter::RefreshHeldItemIcon()
 		return;
 	}
 	
+	IconWidget->ClearAllIcons();
 	const TArray<AMeropiaCookingItemActor*> items = HeldItemComponent->GetHeldAllItem();
 	if (items.IsEmpty())
 	{
-		IconWidget->ClearAllIcons();
+		HeldItemIconWidget->SetVisibility(false);
 		return;
 	}
 	
@@ -126,8 +169,7 @@ void AMeropiaCookingLevelCharacter::RefreshHeldItemIcon()
 		const AMetropiaItemActor* HeldItem = Cast<AMetropiaItemActor>(items[itemIndex]);
 		if (!IsValid(HeldItem) || !IsValid(HeldItem->GetItemComponent()))
 		{
-			HeldItemIconWidget->SetVisibility(false);
-			return;
+			continue;
 		}
 
 		// 이미지 프래그먼트 가져오기
@@ -138,8 +180,7 @@ void AMeropiaCookingLevelCharacter::RefreshHeldItemIcon()
 			UE_LOG(LogTemp, Warning,
 				TEXT("AMeropiaCookingLevelCharacter::RefreshHeldItemIcon found no icon fragment. Item=%s"),
 				*GetNameSafe(HeldItem));
-			HeldItemIconWidget->SetVisibility(false);
-			return;
+			continue;
 		}
 		
 		IconWidget->SetIcon(ImageFragment->GetIcon(), itemIndex);
@@ -151,6 +192,54 @@ void AMeropiaCookingLevelCharacter::RefreshHeldItemIcon()
 void AMeropiaCookingLevelCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
+}
+
+AMetropiaTrashCanActor* AMeropiaCookingLevelCharacter::ResolveTrashCanActor() const
+{
+	if (IsValid(TrashCanActor))
+	{
+		return TrashCanActor;
+	}
+
+	const UWorld* World = GetWorld();
+	if (!IsValid(World))
+	{
+		return nullptr;
+	}
+
+	AMetropiaTrashCanActor* ClosestTrashCan = nullptr;
+	float ClosestDistanceSquared = TNumericLimits<float>::Max();
+	for (TActorIterator<AMetropiaTrashCanActor> It(World); It; ++It)
+	{
+		const float DistanceSquared = FVector::DistSquared(GetActorLocation(), It->GetActorLocation());
+		if (DistanceSquared < ClosestDistanceSquared)
+		{
+			ClosestDistanceSquared = DistanceSquared;
+			ClosestTrashCan = *It;
+		}
+	}
+
+	return ClosestTrashCan;
+}
+
+bool AMeropiaCookingLevelCharacter::TryDiscardHeldItemToTrashCan()
+{
+	if (!HasAuthority() || !IsValid(HeldItemComponent))
+	{
+		return false;
+	}
+
+	AMetropiaTrashCanActor* TrashCan = ResolveTrashCanActor();
+	if (!IsValid(TrashCan))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("AMeropiaCookingLevelCharacter::TryDiscardHeldItemToTrashCan found no AMetropiaTrashCanActor. "
+				"Place one in the level or set TrashCanActor. Actor=%s"),
+			*GetNameSafe(this));
+		return false;
+	}
+
+	return HeldItemComponent->TryDropToTrashCan(TrashCan);
 }
 
 AActor* AMeropiaCookingLevelCharacter::FindClosestWorldInteractable() const
@@ -207,7 +296,9 @@ AActor* AMeropiaCookingLevelCharacter::FindClosestWorldInteractable() const
 			GetActorLocation(),
 			Candidate->GetActorLocation());
 
-		if (DistanceSquared < ClosestDistanceSquared)
+		if (DistanceSquared < ClosestDistanceSquared
+			|| (DistanceSquared == ClosestDistanceSquared && ClosestActor
+				&& Candidate->GetUniqueID() < ClosestActor->GetUniqueID()))
 		{
 			ClosestDistanceSquared = DistanceSquared;
 			ClosestActor = Candidate;

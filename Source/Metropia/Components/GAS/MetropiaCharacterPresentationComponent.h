@@ -1,6 +1,10 @@
+/*
+* [260929] 캐릭터 머리 위 체력바 연결 선언과 캐시 제거
+*/
+// @date 2026-09-29
 /**
  * @class : 캐릭터가 화면에 보이는 방식을 관리하는 컴포넌트입니다
- * @details : 내 캐릭터와 다른 플레이어의 머티리얼 구분, 네임태그, 머리 위 체력바 연결을 담당합니다
+ * @details : 내 캐릭터와 다른 플레이어의 머티리얼 구분, 네임태그를 담당합니다
  * @authors : 이창진
  */
 
@@ -11,7 +15,6 @@
 #include "MetropiaCharacterPresentationComponent.generated.h"
 
 class UMaterialInterface;
-class UMetropiaCharacterHealthBar;
 class UWidgetComponent;
 
 UCLASS(ClassGroup=(Metropia), meta=(BlueprintSpawnableComponent))
@@ -58,12 +61,6 @@ private:
 	// 머리 위 네임태그 텍스트를 현재 PlayerState 값으로 갱신합니다
 	void RefreshNameTag();
 
-	// 머리 위 체력바 위젯을 찾습니다
-	UMetropiaCharacterHealthBar* FindCharacterHealthBarWidget();
-
-	// 머리 위 체력바가 이 캐릭터의 ASC를 보도록 연결합니다
-	void InitializeCharacterHealthBar();
-
 	// 현재 전용 서버에서 실행 중인지 확인합니다
 	bool IsDedicatedServer() const;
 
@@ -77,8 +74,4 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetComponent> CachedNameTagWidgetComponent;
 
-	// 한 번 찾은 체력바 위젯 캐시입니다
-	// 체력바 초기화나 갱신 때 다시 찾는 비용을 줄입니다
-	UPROPERTY(Transient)
-	TObjectPtr<UMetropiaCharacterHealthBar> CachedCharacterHealthBar;
 };

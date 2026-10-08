@@ -23,6 +23,7 @@
 #include "Metropia/AbilitySystem/Ability/MetropiaGameplayAbility.h"
 #include "Metropia/AbilitySystem/Ability/MetropiaMeleeAttack.h"
 #include "Metropia/AbilitySystem/Ability/MetropiaReloadAbility.h"
+#include "Metropia/Input/MetropiaSkillInputSettings.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 
 void UMetropiaAbilitySystemComponent::InitAbilityActorInfo(AActor* InOwnerActor, AActor* InAvatarActor)
@@ -313,6 +314,13 @@ void UMetropiaAbilitySystemComponent::InputTagPressed(const FGameplayTag& InputT
 		return;
 	}
 
+	// 2/3번 스킬 키는 프로젝트 세팅에서 막아 둘 수 있다. ( KAN-865 )
+	if (UMetropiaSkillInputSettings::IsInputTagBlocked(InputTag))
+	{
+		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputPressed] ignored because %s is disabled in Metropia Skill Input Settings"), *InputTag.ToString());
+		return;
+	}
+
 	FScopedAbilityListLock ActiveScopeLoc(*this);
 
 	if (FGameplayAbilitySpec* ActiveAbilitySpec = FindActiveInputAbilitySpec(InputTag, false))
@@ -354,6 +362,12 @@ void UMetropiaAbilitySystemComponent::InputTagHeld(const FGameplayTag& InputTag)
 	if (HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Rolling))
 	{
 		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputHeld] ignored because State.Rolling is active"));
+		return;
+	}
+
+	// 누르고 있는 동안에도 어빌리티가 켜지므로 Pressed와 같은 곳에서 막는다. ( KAN-865 )
+	if (UMetropiaSkillInputSettings::IsInputTagBlocked(InputTag))
+	{
 		return;
 	}
 

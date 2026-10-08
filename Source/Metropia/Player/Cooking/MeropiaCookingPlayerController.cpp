@@ -4,6 +4,8 @@
 * @date 2026-09-22
 * [260923] 주문 목록 프레젠터 컴포넌트 생성
 * @date 2026-09-23
+* [261006] 상호작용 위젯 컨트롤러 컴포넌트 생성
+* @date 2026-10-06
 */
 
 #include "MeropiaCookingPlayerController.h"
@@ -12,6 +14,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "InputMappingContext.h"
 #include "InputAction.h"
+#include "TimerManager.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Items/Inv_InventoryItem.h"
@@ -21,7 +24,13 @@
 #include "Metropia/Input/MetropiaEnhancedInputComponent.h"
 #include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
 #include "AbilitySystemInterface.h"
+#include "Metropia/Character/MeropiaCookingLevelCharacter.h"
+#include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
+#include "Metropia/Components/UI/Common/MetropiaOptionWidgetController.h"
+#include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
+#include "Metropia/Components/UI/Common/Interaction/MetropiaInteractionWidgetController.h"
 #include "Metropia/Interface/MeropiaCookingItemReceiverInterface.h"
+#include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Metropia/UI/Cooking/MeropiaCookingIngredientSelectionWidget.h"
 #include "Metropia/Components/UI/Cooking/Income/CookingIncomeWidgetController.h"
@@ -35,6 +44,9 @@ AMeropiaCookingPlayerController::AMeropiaCookingPlayerController()
 	CookingMoneyController = CreateDefaultSubobject<UCookingIncomeWidgetController>("CookingMoneyController");
 	CookingTimerController = CreateDefaultSubobject<UCookingTimerWidgetController>("CookingTimerController");
 	CookingOrderController = CreateDefaultSubobject<UCookingOrderWidgetController>("CookingOrderComponent");
+	SystemWidgetController = CreateDefaultSubobject<UMetropiaSystemWidgetController>("SystemWidgetController");
+	OptionWidgetController = CreateDefaultSubobject<UMetropiaOptionWidgetController>("OptionWidgetController");
+	InteractionWidgetControllerComponent = CreateDefaultSubobject<UMetropiaInteractionWidgetController>("InteractionWidgetControllerComponent");
 }
 
 void AMeropiaCookingPlayerController::BeginPlay()
@@ -42,6 +54,128 @@ void AMeropiaCookingPlayerController::BeginPlay()
 	Super::BeginPlay();
 	
 	bShowMouseCursor = true;
+	FInputModeGameAndUI InputMode;
+	InputMode.SetHideCursorDuringCapture(false);
+	SetInputMode(InputMode);
+	if (HasAuthority() && IsValid(PlayerInventoryComponent))
+	{
+		GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::ImportIngredientStockFromInventory);
+	}
+}
+
+bool AMeropiaCookingPlayerController::RequestServeCustomer(AMetropiaCookingCustomerCharacter* Customer)
+{
+	AMeropiaCookingLevelCharacter* PlayerCharacter = GetPawn<AMeropiaCookingLevelCharacter>();
+	if (!IsValid(Customer) || !IsValid(PlayerCharacter))
+	{
+		return false;
+	}
+
+	if (HasAuthority())
+	{
+		return Customer->TryServeHeldFood(PlayerCharacter);
+	}
+
+	ServerServeCustomer(Customer);
+	return true;
+}
+
+void AMeropiaCookingPlayerController::ServerServeCustomer_Implementation(AMetropiaCookingCustomerCharacter* Customer)
+{
+	if (IsValid(Customer))
+	{
+		if (AMeropiaCookingLevelCharacter* PlayerCharacter = GetPawn<AMeropiaCookingLevelCharacter>())
+		{
+			Customer->TryServeHeldFood(PlayerCharacter);
+		}
+	}
+}
+
+void AMeropiaCookingPlayerController::ImportIngredientStockFromInventory()
+{
+	if (!HasAuthority() || !IsValid(PlayerInventoryComponent))
+	{
+		return;
+	}
+
+	UGameInstance* GameInstance = GetGameInstance();
+	UMeropiaCookingIngredientStockSubsystem* StockSubsystem = IsValid(GameInstance)
+		? GameInstance->GetSubsystem<UMeropiaCookingIngredientStockSubsystem>() : nullptr;
+	if (!IsValid(StockSubsystem))
+	{
+		return;
+	}
+
+	// 실패한 전투의 복원 아이템은 재고에 더하지 않고 모두 폐기한다.
+	// 실패해도 아이템은 보존되어야한다 (261006 : 이성호)
+	/*if (!StockSubsystem->bLastBattleSucceeded)
+	{
+		const TArray<UInv_InventoryItem*> Items = PlayerInventoryComponent->GetAllItems();
+		for (UInv_InventoryItem* Item : Items)
+		{
+			PlayerInventoryComponent->RemoveItem(Item);
+		}
+		return;
+	 }*/
+
+	const FGameplayTag VegetableTag = FGameplayTag::RequestGameplayTag(
+		FName(TEXT("GameItems.Ingredients.Vegetable")), false);
+	const FGameplayTag MeatTag = FGameplayTag::RequestGameplayTag(
+		FName(TEXT("GameItems.Ingredients.Meat")), false);
+	const FGameplayTag EctoplasmTag = FGameplayTag::RequestGameplayTag(
+		FName(TEXT("GameItems.Ingredients.Ectoplasm")), false);
+	if (!VegetableTag.IsValid() || !MeatTag.IsValid() || !EctoplasmTag.IsValid())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Cooking ingredient tags are missing; inventory import was skipped."));
+		return;
+	}
+
+	int32 VegetableCount = 0;
+	int32 MeatCount = 0;
+	int32 EctoplasmCount = 0;
+	const TArray<UInv_InventoryItem*> Items = PlayerInventoryComponent->GetAllItems();
+	for (const UInv_InventoryItem* Item : Items)
+	{
+		if (!IsValid(Item))
+		{
+			continue;
+		}
+
+		const FGameplayTag ItemType = Item->GetItemManifest().GetItemType();
+		if (ItemType.IsValid())
+		{
+			UE_LOG(LogTemp, Warning, TEXT("ItemType: %s"), *ItemType.ToString());
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("ItemType is Invalid"));
+		}
+		
+		const int32 Count = Item->IsStackable() ? FMath::Max(0, Item->GetTotalStackCount()) : 1;
+		if (ItemType.MatchesTagExact(VegetableTag))
+		{
+			VegetableCount = static_cast<int32>(FMath::Min(
+				static_cast<int64>(VegetableCount) + Count, static_cast<int64>(MAX_int32)));
+		}
+		else if (ItemType.MatchesTagExact(MeatTag))
+		{
+			MeatCount = static_cast<int32>(FMath::Min(
+				static_cast<int64>(MeatCount) + Count, static_cast<int64>(MAX_int32)));
+		}
+		else if (ItemType.MatchesTagExact(EctoplasmTag))
+		{
+			EctoplasmCount = static_cast<int32>(FMath::Min(
+				static_cast<int64>(EctoplasmCount) + Count, static_cast<int64>(MAX_int32)));
+		}
+	}
+
+	StockSubsystem->AddStock(EMeropiaCookingIngredientType::Vegetable, VegetableCount);
+	StockSubsystem->AddStock(EMeropiaCookingIngredientType::Meat, MeatCount);
+	StockSubsystem->AddStock(EMeropiaCookingIngredientType::Ectoplasm, EctoplasmCount);
+	for (UInv_InventoryItem* Item : Items)
+	{
+		PlayerInventoryComponent->RemoveItem(Item);
+	}
 }
 
 void AMeropiaCookingPlayerController::OpenCookingIngredientSelection(
@@ -94,7 +228,9 @@ void AMeropiaCookingPlayerController::CloseCookingIngredientSelection()
 
 	ActiveCookingStation = nullptr;
 	ActiveAcceptedIngredientTag = FGameplayTag::EmptyTag;
-	SetInputMode(FInputModeGameOnly());
+	FInputModeGameAndUI InputMode;
+	InputMode.SetHideCursorDuringCapture(false);
+	SetInputMode(InputMode);
 	bShowMouseCursor = true;
 }
 
@@ -199,7 +335,7 @@ UMetropiaAbilitySystemComponent* AMeropiaCookingPlayerController::GetPawnAbility
 	return Cast<UMetropiaAbilitySystemComponent>(AbilitySystemInterface->GetAbilitySystemComponent());
 }
 
-// 기본 움직임 함수. 방향 계산은 AMetropiaPlayerController::Move와 동일하게 유지한다.
+// 스폰 방향과 무관하게 실제 카메라의 수평 방향을 기준으로 이동한다.
 void AMeropiaCookingPlayerController::Move(const FInputActionValue& InputActionValue)
 {
 	// 전투 컨트롤러와 같은 이동 잠금. 전투 쪽은 UMetropiaAbilityInputComponent를 거치지만
@@ -211,7 +347,9 @@ void AMeropiaCookingPlayerController::Move(const FInputActionValue& InputActionV
 	}
 
 	const FVector2D InputAxisVector = InputActionValue.Get<FVector2D>();
-	const FRotator Rotation = GetControlRotation();
+	FVector ViewLocation;
+	FRotator Rotation;
+	GetPlayerViewPoint(ViewLocation, Rotation);
 	const FRotator YawRotation(0.0f, Rotation.Yaw, 0.0f);
 	const FVector ForwardDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
 	const FVector RightDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y);
@@ -225,6 +363,11 @@ void AMeropiaCookingPlayerController::Move(const FInputActionValue& InputActionV
 
 void AMeropiaCookingPlayerController::InputTagPressed(FGameplayTag InputTag)
 {
+	if (SystemWidgetController && SystemWidgetController->InputTagPressed(InputTag))
+	{
+		return;
+	}
+	
 	if (UMetropiaAbilitySystemComponent* AbilitySystemComponent = GetPawnAbilitySystemComponent())
 	{
 		AbilitySystemComponent->InputTagPressed(InputTag);
@@ -241,6 +384,11 @@ void AMeropiaCookingPlayerController::InputTagReleased(FGameplayTag InputTag)
 
 void AMeropiaCookingPlayerController::InputTagHeld(FGameplayTag InputTag)
 {
+	// 던지기는 누른 순간 한 번만 실행하고 도마의 연속 입력은 유지한다.
+	if (InputTag.MatchesTagExact(FMetropiaGameplayTags::Get().InputTag_Cooking_Throw))
+	{
+		return;
+	}
 	if (UMetropiaAbilitySystemComponent* AbilitySystemComponent = GetPawnAbilitySystemComponent())
 	{
 		AbilitySystemComponent->InputTagHeld(InputTag);
