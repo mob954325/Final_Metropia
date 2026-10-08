@@ -1083,18 +1083,48 @@ void AMetropiaEnemyCharacterBase::SetDeactiveEyeGlow(bool bIsVisible)
 AMetropiaLootableActor* AMetropiaEnemyCharacterBase::CreateLootableActor()
 {
 	UWorld* World = GetWorld();
-	if (!World)
+	if (!World || !LootableActorClass)
 	{
 		return nullptr;
 	}
-	
+
+	const FVector TraceStart = GetActorLocation();
+	const FVector TraceEnd = TraceStart - FVector(0.f, 0.f, 1000.f);
+
+	FHitResult HitResult;
+
+	FCollisionQueryParams QueryParams;
+	QueryParams.AddIgnoredActor(this);
+
+	const bool bHit = World->LineTraceSingleByChannel(
+		HitResult,
+		TraceStart,
+		TraceEnd,
+		ECC_Visibility,
+		QueryParams
+	);
+
 	FVector SpawnLocation = GetActorLocation();
-	SpawnLocation.Z -= 90.f; // 바닥에 설치하도록 강제 조정
-	FRotator SpawnRotation = GetActorRotation();
-	
-	// 본인 위치에 스폰하기
-	return World->SpawnActor<AMetropiaLootableActor>(LootableActorClass, SpawnLocation, SpawnRotation);	
+
+	if (bHit)
+	{
+		SpawnLocation = HitResult.ImpactPoint;
+	}
+	else
+	{
+		// 바닥을 찾지 못했을 경우 기존 방식으로 fallback
+		SpawnLocation.Z -= 90.f;
+	}
+
+	const FRotator SpawnRotation = GetActorRotation();
+
+	return World->SpawnActor<AMetropiaLootableActor>(
+		LootableActorClass,
+		SpawnLocation,
+		SpawnRotation
+	);
 }
+
 FVector AMetropiaEnemyCharacterBase::CalculateKnockBackVelocity(
 	const FVector& SelfLocation,
 	const FVector& AttackerLocation,

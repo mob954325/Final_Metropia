@@ -26,4 +26,7 @@ namespace MetropiaCookingSoundIds
 	extern METROPIA_API const FName SFX_CustomerArrive;
 	extern METROPIA_API const FName UI_IngredientSelect;
 	extern METROPIA_API const FName UI_DayEnd;
+	extern METROPIA_API const FName UI_Interaction;
+	extern METROPIA_API const FName UI_Select;
+	extern METROPIA_API const FName UI_Hover;
 }

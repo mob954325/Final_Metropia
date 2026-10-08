@@ -58,4 +58,8 @@ private:
 	int32 StockCount = 0;
 
 	bool bIsFocused = false;
+	
+	// 사운드
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Audio", meta=(AllowPrivateAccess=true))
+	FName InteractSoundID = NAME_None;
 };

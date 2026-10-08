@@ -21,6 +21,7 @@ public:
 protected:
 	virtual EBTNodeResult::Type ExecuteTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) override;
 	virtual void TickTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, float DeltaSeconds) override;
+	virtual EBTNodeResult::Type AbortTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) override;
 	virtual uint16 GetInstanceMemorySize() const override;
 
 	float GetDistanceToPlayer(UBlackboardComponent* blackBoard) const;
@@ -44,6 +45,14 @@ protected:
 	// 최대 접근 시간(초). 이 시간이 지나면 안전장치로 강제 종료.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SineApproach")
 	float MaxApproachTime = 6.f;
+	
+	// NavMesh 경로를 다시 계산하는 주기
+	UPROPERTY(EditAnywhere, Category = "Sine Approach|Navigation")
+	float MoveRequestInterval = 0.15f;
+
+	// Sine 목표점을 NavMesh에 투영할 때 검색할 범위
+	UPROPERTY(EditAnywhere, Category = "Sine Approach|Navigation")
+	float NavigationProjectionExtent = 150.f;
 
 	// 접근할 목표 위치가 저장된 Blackboard 벡터 키
 	UPROPERTY(EditAnywhere, Category = "Blackboard")

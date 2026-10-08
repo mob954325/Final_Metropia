@@ -104,7 +104,7 @@ void UMetropiaConversationWidget::Next()
 	++CurrentLineIndex;
 	if (ActiveLines.IsValidIndex(CurrentLineIndex))
 	{
-		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CoinGain, FVector::ZeroVector);
+		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::UI_Select, FVector::ZeroVector);
 		ShowCurrentLine();
 		return;
 	}

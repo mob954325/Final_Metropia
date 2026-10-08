@@ -89,9 +89,6 @@ void UMetropiaInteractionAbility::ActivateAbility(const FGameplayAbilitySpecHand
 		return;
 	}
 	
-	// 사운드 재생하기 (261006:강성근)
-	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_Throw, FVector::ZeroVector);
-	
 	CancelAimingAbility(AvatarActor);	
 	
 	const FMetropiaGameplayTags& GameplayTags = FMetropiaGameplayTags::Get();

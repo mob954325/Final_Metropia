@@ -1,6 +1,8 @@
 #include "MetropiaBTTask_SineApproach.h"
 
 #include "AIController.h"
+#include "NavigationPath.h"
+#include "NavigationSystem.h"
 #include "BehaviorTree/BlackboardComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -11,6 +13,7 @@ struct FMetropiaSineApproachMemory
 	// 사인파 위상 계산용 누적 시간.
 	// 전진/좌우 방향은 매 틱 현재 위치에서 다시 계산하므로 여기 저장하지 않는다.
 	float ElapsedTime = 0.f;
+	float MoveRequestElapsedTime = 0.f;
 };
 
 UMetropiaBTTask_SineApproach::UMetropiaBTTask_SineApproach()
@@ -26,7 +29,9 @@ UMetropiaBTTask_SineApproach::UMetropiaBTTask_SineApproach()
  *			전진/좌우 방향은 매 틱 현재 위치에서 목표를 향해 다시 계산하므로 여기서는 저장하지 않습니다.
  * @return 접근 가능하면 InProgress, 이미 도달 거리 안이면 Succeeded, 유효하지 않은 상태면 Failed를 반환합니다.
  */
-EBTNodeResult::Type UMetropiaBTTask_SineApproach::ExecuteTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
+EBTNodeResult::Type UMetropiaBTTask_SineApproach::ExecuteTask(
+	UBehaviorTreeComponent& OwnerComp,
+	uint8* NodeMemory)
 {
 	AAIController* AIController = OwnerComp.GetAIOwner();
 	if (!AIController)
@@ -34,45 +39,22 @@ EBTNodeResult::Type UMetropiaBTTask_SineApproach::ExecuteTask(UBehaviorTreeCompo
 		return EBTNodeResult::Failed;
 	}
 
-	APawn* Pawn = AIController->GetPawn();
-	if (!Pawn)
+	ACharacter* Character = Cast<ACharacter>(AIController->GetPawn());
+	if (!Character)
 	{
 		return EBTNodeResult::Failed;
 	}
 
-	UBlackboardComponent* BlackboardComp = OwnerComp.GetBlackboardComponent();
-	if (!BlackboardComp)
-	{
-		return EBTNodeResult::Failed;
-	}
+	// 실제 이동 속도는 CharacterMovement에서 관리한다.
+	Character->GetCharacterMovement()->MaxWalkSpeed = ApproachSpeed;
 
-	if (TargetLocationKey.SelectedKeyName.IsNone())
-	{
-		return EBTNodeResult::Failed;
-	}
+	FMetropiaSineApproachMemory* Memory =
+		reinterpret_cast<FMetropiaSineApproachMemory*>(NodeMemory);
 
-	if (ApproachSpeed <= KINDA_SMALL_NUMBER || MaxApproachTime <= KINDA_SMALL_NUMBER)
-	{
-		return EBTNodeResult::Failed;
-	}
-
-	if (GetDistanceToPlayer(BlackboardComp) <= ReachDistance)
-	{
-		return EBTNodeResult::Succeeded;
-	}
-
-	FMetropiaSineApproachMemory* Memory = reinterpret_cast<FMetropiaSineApproachMemory*>(NodeMemory);
 	Memory->ElapsedTime = 0.f;
 
-	AIController->StopMovement();
-
-	if (ACharacter* Character = Cast<ACharacter>(Pawn))
-	{
-		if (UCharacterMovementComponent* MovementComp = Character->GetCharacterMovement())
-		{
-			MovementComp->StopMovementImmediately();
-		}
-	}
+	// 첫 Tick에서 바로 경로를 계산하도록 초기화한다.
+	Memory->MoveRequestElapsedTime = MoveRequestInterval;
 
 	return EBTNodeResult::InProgress;
 }
@@ -87,8 +69,12 @@ EBTNodeResult::Type UMetropiaBTTask_SineApproach::ExecuteTask(UBehaviorTreeCompo
  * 4. 전진 이동량과 사인파 좌우 증분 이동량을 합성
  * 5. 스윕 이동 실행, BlockingHit 발생 시 접근 종료(Succeeded)
  * 6. 최대 접근 시간이 지나면 안전장치로 Succeeded 처리
+ * [261007] Navmesh 기준으로 방향을 정한다.
  */
-void UMetropiaBTTask_SineApproach::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, float DeltaSeconds)
+void UMetropiaBTTask_SineApproach::TickTask(
+	UBehaviorTreeComponent& OwnerComp,
+	uint8* NodeMemory,
+	float DeltaSeconds)
 {
 	AAIController* AIController = OwnerComp.GetAIOwner();
 	if (!AIController)
@@ -104,8 +90,6 @@ void UMetropiaBTTask_SineApproach::TickTask(UBehaviorTreeComponent& OwnerComp, u
 		return;
 	}
 
-	FMetropiaSineApproachMemory* Memory = reinterpret_cast<FMetropiaSineApproachMemory*>(NodeMemory);
-
 	UBlackboardComponent* BlackboardComp = OwnerComp.GetBlackboardComponent();
 	if (!BlackboardComp)
 	{
@@ -113,59 +97,170 @@ void UMetropiaBTTask_SineApproach::TickTask(UBehaviorTreeComponent& OwnerComp, u
 		return;
 	}
 
-	// 1.
-	const float PreviousElapsedTime = Memory->ElapsedTime;
-	Memory->ElapsedTime += DeltaSeconds;
+	FMetropiaSineApproachMemory* Memory =
+		reinterpret_cast<FMetropiaSineApproachMemory*>(NodeMemory);
 
-	// 2.
+	Memory->ElapsedTime += DeltaSeconds;
+	Memory->MoveRequestElapsedTime += DeltaSeconds;
+
+	// 플레이어에게 충분히 가까워졌으면 종료
 	if (GetDistanceToPlayer(BlackboardComp) <= ReachDistance)
 	{
-		FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
+		AIController->StopMovement();
+
+		FinishLatentTask(
+			OwnerComp,
+			EBTNodeResult::Succeeded
+		);
+
 		return;
 	}
 
-	// 3. 매 틱 현재 위치에서 목표를 향해 방향을 다시 계산한다(호밍).
-	//    ExecuteTask 시점 방향에 고정하면 목표를 지나쳐 오버슛/역주행이 발생하므로 반드시 갱신한다.
-	const FVector CurrentLocation = Pawn->GetActorLocation();
-	const FVector TargetLocation = BlackboardComp->GetValueAsVector(TargetLocationKey.SelectedKeyName);
-
-	FVector ToTarget = TargetLocation - CurrentLocation;
-	ToTarget.Z = 0.f; // 수평면에서만 지그재그로 접근한다.
-
-	const FVector ForwardDirection = ToTarget.GetSafeNormal();
-	const FVector RightDirection = FVector::CrossProduct(FVector::UpVector, ForwardDirection).GetSafeNormal();
-
-	// 4.
-	const float ForwardMoveDistance = ApproachSpeed * DeltaSeconds;
-
-	const float TwoPi = 2.f * PI;
-	const float PreviousLateralOffset = FMath::Sin(PreviousElapsedTime * Frequency * TwoPi) * Amplitude;
-	const float CurrentLateralOffset = FMath::Sin(Memory->ElapsedTime * Frequency * TwoPi) * Amplitude;
-	const float LateralDelta = CurrentLateralOffset - PreviousLateralOffset;
-
-	const FVector DeltaMove = ForwardDirection * ForwardMoveDistance + RightDirection * LateralDelta;
-
-	// 5.
-	FHitResult HitResult;
-	Pawn->AddActorWorldOffset(
-		DeltaMove,
-		true,
-		&HitResult,
-		ETeleportType::None
-	);
-	
-	if (HitResult.bBlockingHit)
-	{
-		FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
-		return;
-	}
-
-	// 6.
+	// 최대 이동 시간을 초과하면 종료
 	if (Memory->ElapsedTime >= MaxApproachTime)
 	{
-		FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
+		AIController->StopMovement();
+
+		FinishLatentTask(
+			OwnerComp,
+			EBTNodeResult::Succeeded
+		);
+
 		return;
 	}
+
+	// 매 Tick마다 PathFinding 하지 않고 일정 주기로 갱신한다.
+	if (Memory->MoveRequestElapsedTime < MoveRequestInterval)
+	{
+		return;
+	}
+
+	Memory->MoveRequestElapsedTime = 0.f;
+
+	const FVector CurrentLocation = Pawn->GetActorLocation();
+
+	const FVector TargetLocation =
+		BlackboardComp->GetValueAsVector(
+			TargetLocationKey.SelectedKeyName
+		);
+
+	UNavigationSystemV1* NavigationSystem =
+		FNavigationSystem::GetCurrent<UNavigationSystemV1>(
+			Pawn->GetWorld()
+		);
+
+	if (!NavigationSystem)
+	{
+		FinishLatentTask(
+			OwnerComp,
+			EBTNodeResult::Failed
+		);
+
+		return;
+	}
+
+	// 현재 위치에서 플레이어까지 NavMesh 경로를 계산한다.
+	UNavigationPath* NavigationPath =
+		NavigationSystem->FindPathToLocationSynchronously(
+			Pawn->GetWorld(),
+			CurrentLocation,
+			TargetLocation,
+			Pawn
+		);
+
+	if (!NavigationPath || NavigationPath->PathPoints.Num() < 2)
+	{
+		return;
+	}
+
+	// 현재 경로에서 다음으로 이동해야 할 지점을 가져온다.
+	const FVector NextPathPoint = NavigationPath->PathPoints[1];
+
+	FVector PathDirection = NextPathPoint - CurrentLocation;
+
+	PathDirection.Z = 0.f;
+
+	PathDirection = PathDirection.GetSafeNormal();
+
+	if (PathDirection.IsNearlyZero())
+	{
+		return;
+	}
+
+	// NavMesh 경로 진행 방향 기준 오른쪽 벡터를 구한다.
+	const FVector RightDirection =
+		FVector::CrossProduct(
+			FVector::UpVector,
+			PathDirection
+		).GetSafeNormal();
+
+	const float TwoPi = 2.f * PI;
+
+	// 현재 시간 기준 Sine 좌우 이동량
+	const float LateralOffset =
+		FMath::Sin(
+			Memory->ElapsedTime *
+			Frequency *
+			TwoPi
+		) * Amplitude;
+
+	/*
+	 * 다음 PathPoint를 기준으로 좌우 Offset을 준다.
+	 *
+	 * 즉,
+	 * 플레이어 방향 기준이 아니라
+	 * NavMesh 경로 진행 방향 기준으로 지그재그한다.
+	 */
+	FVector DesiredMoveTarget =
+		NextPathPoint +
+		RightDirection * LateralOffset;
+
+	// Offset으로 인해 NavMesh 밖으로 나갈 수 있으므로 다시 NavMesh 위로 투영한다.
+	FNavLocation ProjectedLocation;
+
+	const bool bProjected =
+		NavigationSystem->ProjectPointToNavigation(
+			DesiredMoveTarget,
+			ProjectedLocation,
+			FVector(
+				NavigationProjectionExtent,
+				NavigationProjectionExtent,
+				NavigationProjectionExtent
+			)
+		);
+
+	if (!bProjected)
+	{
+		// 투영 실패 시 원래 PathPoint를 사용한다.
+		DesiredMoveTarget = NextPathPoint;
+	}
+	else
+	{
+		DesiredMoveTarget = ProjectedLocation.Location;
+	}
+
+	// 실제 이동은 AIController와 PathFollowing에 맡긴다.
+	AIController->MoveToLocation(
+		DesiredMoveTarget,
+		5.f,
+		true,   // StopOnOverlap
+		true,   // UsePathfinding
+		true,   // ProjectDestinationToNavigation
+		true,   // CanStrafe
+		nullptr,
+		true    // AllowPartialPath
+	);
+}
+
+EBTNodeResult::Type UMetropiaBTTask_SineApproach::AbortTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
+{
+	if (AAIController* AIController = OwnerComp.GetAIOwner())
+	{
+		// Task가 중단되면 현재 MoveTo도 같이 중단한다.
+		AIController->StopMovement();
+	}
+
+	return EBTNodeResult::Aborted;
 }
 
 uint16 UMetropiaBTTask_SineApproach::GetInstanceMemorySize() const

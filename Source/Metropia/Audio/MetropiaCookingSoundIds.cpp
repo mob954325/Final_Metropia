@@ -19,4 +19,7 @@ namespace MetropiaCookingSoundIds
 	const FName SFX_CustomerArrive(TEXT("SFX_Cook_CustomerArrive"));
 	const FName UI_IngredientSelect(TEXT("UI_Cook_IngredientSelect"));
 	const FName UI_DayEnd(TEXT("UI_Cook_DayEnd"));
+	const FName UI_Interaction(TEXT("SFX_UI_Interaction"));
+	const FName UI_Select(TEXT("SFX_UI_Select"));
+	const FName UI_Hover(TEXT("SFX_UI_Hover"));
 }

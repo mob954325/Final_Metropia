@@ -97,7 +97,7 @@ void UMetropiaOrderEntryWidget::PlayPressedSound()
 		return;
 	}
 
-	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CoinGain, FVector::ZeroVector);
+	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::UI_Select, FVector::ZeroVector);
 }
 
 void UMetropiaOrderEntryWidget::SetHovered(bool bHovered)
@@ -112,7 +112,7 @@ void UMetropiaOrderEntryWidget::SetHovered(bool bHovered)
 	UpdateOrderButtonColor();
 	if (bHovered)
 	{
-		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_FridgeOpen, FVector::ZeroVector);
+		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::UI_Hover, FVector::ZeroVector);
 	}
 
 	if (IsValid(RetainerBox_Outline))

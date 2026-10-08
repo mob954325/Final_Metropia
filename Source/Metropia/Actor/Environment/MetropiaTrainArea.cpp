@@ -176,6 +176,7 @@ void AMetropiaTrainArea::MoveToButtonPoint()
 	if (!ButtonTargetPoint) return;
 
 	MoveTo(ButtonTargetPoint->GetActorLocation());
+	PlayTrainSound(TrainArrivedSoundID);
 	TrainPositionState = ETrainPositionState::Start;
 	bIsCallEndEvent = false;
 }

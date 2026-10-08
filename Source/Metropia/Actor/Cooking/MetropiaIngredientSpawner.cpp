@@ -7,6 +7,7 @@
 #include "Components/WidgetComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
+#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/UI/Cooking/MetropiaCookingStockIconWidget.h"
 
 void AMetropiaIngredientSpawner::GetLifetimeReplicatedProps(
@@ -64,7 +65,11 @@ bool AMetropiaIngredientSpawner::TryWorldInteract_Implementation(AActor* Interac
 {
 	if (IngredientType == EMeropiaCookingIngredientType::None)
 	{
-		return Super::TryWorldInteract_Implementation(Interactor);
+		bool isSuccessed = Super::TryWorldInteract_Implementation(Interactor);
+		if (isSuccessed)
+		{
+			UMetropiaSoundFunctionLibrary::PlaySFX(this, InteractSoundID, GetActorLocation());			
+		}
 	}
 	
 	UGameInstance* GameInstance = GetGameInstance();	

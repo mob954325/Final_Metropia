@@ -3,11 +3,13 @@
 * [260922] 맵 로드 후 저장된 마스터 볼륨을 사운드 믹스에 재적용
 * [260923] 음소거 중에도 BGM 재생을 유지하여 해제 시 소리가 돌아오도록 수정
 * [261003] 카테고리별 채널(동시성 그룹)을 만들어 동시 재생 수를 제한
+* [261007] BGM SoundWave 재생 시 반복을 활성화하여 곡 종료 후 재생 유지
 */
 // @date 2026-09-14
 // @date 2026-09-22
 // @date 2026-09-23
 // @date 2026-10-03
+// @date 2026-10-07
 #include "MetropiaSoundSubsystem.h"
 
 #include "AudioDevice.h"
@@ -23,6 +25,7 @@
 #include "Sound/SoundClass.h"
 #include "Sound/SoundConcurrency.h"
 #include "Sound/SoundMix.h"
+#include "Sound/SoundWave.h"
 #include "Sound/ReverbEffect.h"
 #include "TimerManager.h"
 #include "UObject/UObjectGlobals.h"
@@ -410,6 +413,12 @@ void UMetropiaSoundSubsystem::PlayManaged2D(
 
 	if (ExpectedCategory == EMetropiaSoundCategory::BGM)
 	{
+		// SoundWave를 직접 재생할 때는 에셋의 반복 설정이 필요하다.
+		if (USoundWave* SoundWave = Cast<USoundWave>(Entry->Sound.Get()))
+		{
+			SoundWave->bLooping = true;
+		}
+
 		// 마스터 볼륨이 0이어도 재생 위치를 유지해야 음소거 해제 후 BGM이 이어진다.
 		Entry->Sound->VirtualizationMode = EVirtualizationMode::PlayWhenSilent;
 	}

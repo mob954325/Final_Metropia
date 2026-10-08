@@ -102,6 +102,8 @@ bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* In
 	
 	StartSpawning();
 	SetActiveGuideWidget(false); // 상호작용 위젯 비활성화
+	UMetropiaSoundFunctionLibrary::PlaySFX(this, InteractSoundID, GetActorLocation());
+	
 	return true;
 }
 

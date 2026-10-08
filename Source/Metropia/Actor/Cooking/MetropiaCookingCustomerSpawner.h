@@ -170,4 +170,8 @@ private:
 	
 	UPROPERTY()
 	bool bIsActiveInteract = true;
+	
+	// 사운드 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Audio", meta=(AllowPrivateAccess=true))
+	FName InteractSoundID = NAME_None;
 };
