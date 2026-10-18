@@ -6,11 +6,18 @@
 * @date 2026-09-23
 * [261006] 상호작용 위젯 컨트롤러 컴포넌트 생성
 * @date 2026-10-06
+* [261013] 장사 라운드 중 A/D 레인 이동(정차 지점 자동 이동) 추가
+* @date 2026-10-13
 */
 
 #include "MeropiaCookingPlayerController.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Engine/GameInstance.h"
+#include "Engine/TargetPoint.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Pawn.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputMappingContext.h"
 #include "InputAction.h"
@@ -335,9 +342,25 @@ UMetropiaAbilitySystemComponent* AMeropiaCookingPlayerController::GetPawnAbility
 	return Cast<UMetropiaAbilitySystemComponent>(AbilitySystemInterface->GetAbilitySystemComponent());
 }
 
-// 스폰 방향과 무관하게 실제 카메라의 수평 방향을 기준으로 이동한다.
+// 카메라 시점의 수평 방향을 기준으로 이동한다. 캐릭터가 이동 방향으로 회전해도 기준 축은 변하지 않는다. ( 261013 )
+// 장사 중 A/D 레인 이동도 같은 기준을 쓴다.
+FRotator AMeropiaCookingPlayerController::GetMoveBasisRotation() const
+{
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	GetPlayerViewPoint(ViewLocation, ViewRotation);
+	return FRotator(0.0f, ViewRotation.Yaw, 0.0f);
+}
+
 void AMeropiaCookingPlayerController::Move(const FInputActionValue& InputActionValue)
 {
+	// 도마에서 썰기 중 등 캐릭터 이동이 잠긴 동안에는 일반 이동과 레인 이동 입력을 모두 무시한다. ( 261016 )
+	const AMeropiaCookingLevelCharacter* ControlledCharacter = GetPawn<AMeropiaCookingLevelCharacter>();
+	if (IsValid(ControlledCharacter) && ControlledCharacter->IsMovementLocked())
+	{
+		return;
+	}
+
 	// 전투 컨트롤러와 같은 이동 잠금. 전투 쪽은 UMetropiaAbilityInputComponent를 거치지만
 	// 그 컴포넌트의 HasMatchingGameplayTag()도 결국 폰 ASC로 위임하므로 직접 조회해도 동등하다.
 	const UMetropiaAbilitySystemComponent* AbilitySystemComponent = GetPawnAbilitySystemComponent();
@@ -346,11 +369,27 @@ void AMeropiaCookingPlayerController::Move(const FInputActionValue& InputActionV
 		return;
 	}
 
-	const FVector2D InputAxisVector = InputActionValue.Get<FVector2D>();
-	FVector ViewLocation;
-	FRotator Rotation;
-	GetPlayerViewPoint(ViewLocation, Rotation);
-	const FRotator YawRotation(0.0f, Rotation.Yaw, 0.0f);
+	FVector2D InputAxisVector = InputActionValue.Get<FVector2D>();
+	if (bInvertHorizontalMove)
+	{
+		InputAxisVector.X = -InputAxisVector.X;
+	}
+	if (bInvertVerticalMove)
+	{
+		InputAxisVector.Y = -InputAxisVector.Y;
+	}
+
+	// 장사 라운드 중에는 A/D만 정차 지점 간 자동 이동으로 처리하고 W/S는 무시한다. ( 261013 )
+	if (bLaneMoveActive)
+	{
+		HandleLaneMoveInput(InputAxisVector);
+		return;
+	}
+
+	// [261013] 카메라 기준 이동
+	const FRotator YawRotation = GetMoveBasisRotation();
+
+	// const FRotator YawRotation(0.0f, GetControlRotation().Yaw, 0.0f); // [261013] 스폰 방향 기준 회전 코드
 	const FVector ForwardDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X);
 	const FVector RightDirection = FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y);
 
@@ -359,6 +398,371 @@ void AMeropiaCookingPlayerController::Move(const FInputActionValue& InputActionV
 		ControlledPawn->AddMovementInput(ForwardDirection, InputAxisVector.Y);
 		ControlledPawn->AddMovementInput(RightDirection, InputAxisVector.X);
 	}
+}
+
+void AMeropiaCookingPlayerController::PlayerTick(float DeltaTime)
+{
+	// 입력 처리(Move)는 Super 안에서 일어나므로 그 전에 플래그를 내리고, 후에 입력이 없었으면 뗀 것으로 본다.
+	bLaneInputThisFrame = false;
+	Super::PlayerTick(DeltaTime);
+
+	if (!bLaneMoveActive)
+	{
+		return;
+	}
+
+	if (!bLaneInputThisFrame)
+	{
+		LaneHeldSign = 0;
+	}
+	TickLaneMove(DeltaTime);
+}
+
+void AMeropiaCookingPlayerController::BeginLaneMove(const TArray<ATargetPoint*>& Stops)
+{
+	TArray<ATargetPoint*> SortedStops;
+	for (ATargetPoint* Stop : Stops)
+	{
+		if (IsValid(Stop))
+		{
+			SortedStops.Add(Stop);
+		}
+	}
+
+	if (SortedStops.IsEmpty())
+	{
+		ResetLaneMoveState();
+		return;
+	}
+
+	SortLaneStopsLeftToRight(SortedStops, GetMoveBasisRotation());
+
+	ResetLaneMoveState();
+	for (ATargetPoint* Stop : SortedStops)
+	{
+		LaneStops.Add(Stop);
+	}
+	bLaneMoveActive = true;
+}
+
+void AMeropiaCookingPlayerController::EndLaneMove()
+{
+	ResetLaneMoveState();
+}
+
+void AMeropiaCookingPlayerController::ApplyLaneWalkSpeed()
+{
+	const ACharacter* ControlledCharacter = GetPawn<ACharacter>();
+	UCharacterMovementComponent* Movement = IsValid(ControlledCharacter) ? ControlledCharacter->GetCharacterMovement() : nullptr;
+	if (!IsValid(Movement) || LaneSpeedMovement.Get() == Movement)
+	{
+		return;
+	}
+
+	// 폰이 바뀌었다면 이전 무브먼트를 먼저 되돌린다.
+	RestoreLaneWalkSpeed();
+	LaneSavedWalkSpeed = Movement->MaxWalkSpeed;
+	Movement->MaxWalkSpeed = LaneSavedWalkSpeed * LaneWalkSpeedMultiplier;
+	LaneSpeedMovement = Movement;
+}
+
+void AMeropiaCookingPlayerController::RestoreLaneWalkSpeed()
+{
+	if (UCharacterMovementComponent* Movement = LaneSpeedMovement.Get())
+	{
+		Movement->MaxWalkSpeed = LaneSavedWalkSpeed;
+	}
+	LaneSpeedMovement.Reset();
+}
+
+void AMeropiaCookingPlayerController::ResetLaneMoveState()
+{
+	RestoreLaneWalkSpeed();
+	LaneStops.Reset();
+	bLaneMoveActive = false;
+	bLaneMoving = false;
+	LaneIndex = INDEX_NONE;
+	LaneTargetIndex = INDEX_NONE;
+	LaneHeldSign = 0;
+	LaneStartDirection = FVector2D::ZeroVector;
+	LaneStallTime = 0.f;
+	bLaneChainPausing = false;
+	LaneChainPauseRemaining = 0.f;
+	bLaneFacing = false;
+}
+
+void AMeropiaCookingPlayerController::BeginLaneFacing(const APawn* ControlledPawn)
+{
+	bLaneFacing = false;
+
+	// F키로 열리게 될 대상과 같은 기준으로 고르므로 바라보는 쪽이 곧 상호작용 대상이다.
+	const AMeropiaCookingLevelCharacter* CookingCharacter = Cast<AMeropiaCookingLevelCharacter>(ControlledPawn);
+	const AActor* Target = IsValid(CookingCharacter) ? CookingCharacter->FindClosestWorldInteractable() : nullptr;
+	if (!IsValid(Target))
+	{
+		return;
+	}
+
+	const FVector2D ToTarget(Target->GetActorLocation() - CookingCharacter->GetActorLocation());
+	if (ToTarget.IsNearlyZero())
+	{
+		return;
+	}
+
+	LaneFacingYaw = FMath::RadiansToDegrees(FMath::Atan2(ToTarget.Y, ToTarget.X));
+	bLaneFacing = true;
+}
+
+void AMeropiaCookingPlayerController::TickLaneFacing(const float DeltaTime)
+{
+	APawn* ControlledPawn = GetPawn<APawn>();
+	if (!IsValid(ControlledPawn))
+	{
+		bLaneFacing = false;
+		return;
+	}
+
+	const FRotator CurrentRotation = ControlledPawn->GetActorRotation();
+	const float NewYaw = LaneFaceInterpSpeed > 0.f
+		? FMath::FixedTurn(CurrentRotation.Yaw, LaneFacingYaw, LaneFaceInterpSpeed * DeltaTime)
+		: LaneFacingYaw;
+	ControlledPawn->SetActorRotation(FRotator(CurrentRotation.Pitch, NewYaw, CurrentRotation.Roll));
+
+	if (FMath::IsNearlyZero(FRotator::NormalizeAxis(NewYaw - LaneFacingYaw), 0.1f))
+	{
+		bLaneFacing = false;
+	}
+}
+
+void AMeropiaCookingPlayerController::SortLaneStopsLeftToRight(TArray<ATargetPoint*>& Stops, const FRotator& BasisRotation)
+{
+	// Move와 같은 기준(이동 기준 수평 방향의 오른쪽 축)이라 A는 항상 목록의 앞쪽으로 향한다.
+	const FVector Right = FRotationMatrix(FRotator(0.0f, BasisRotation.Yaw, 0.0f)).GetUnitAxis(EAxis::Y);
+	Stops.StableSort([&Right](const ATargetPoint& A, const ATargetPoint& B)
+	{
+		return FVector::DotProduct(A.GetActorLocation(), Right) < FVector::DotProduct(B.GetActorLocation(), Right);
+	});
+}
+
+int32 AMeropiaCookingPlayerController::ResolveLaneTarget(
+	const TArray<float>& StopOffsets, const int32 BaseIndex, const float PawnOffset, const int32 Direction, const float Tolerance)
+{
+	if (StopOffsets.IsEmpty() || Direction == 0)
+	{
+		return INDEX_NONE;
+	}
+
+	if (StopOffsets.IsValidIndex(BaseIndex))
+	{
+		// 양 끝에서는 더 가지 않고 멈춘다.
+		const int32 Target = FMath::Clamp(BaseIndex + Direction, 0, StopOffsets.Num() - 1);
+		return Target != BaseIndex ? Target : INDEX_NONE;
+	}
+
+	// 어느 정차 지점에도 서 있지 않으면(라운드 시작 직후 등) 누른 방향에서 가장 가까운 지점으로 간다.
+	int32 BestIndex = INDEX_NONE;
+	float BestDistance = TNumericLimits<float>::Max();
+	for (int32 Index = 0; Index < StopOffsets.Num(); ++Index)
+	{
+		const float Ahead = (StopOffsets[Index] - PawnOffset) * Direction;
+		if (Ahead > Tolerance && Ahead < BestDistance)
+		{
+			BestDistance = Ahead;
+			BestIndex = Index;
+		}
+	}
+	return BestIndex;
+}
+
+void AMeropiaCookingPlayerController::HandleLaneMoveInput(const FVector2D& InputAxisVector)
+{
+	bLaneInputThisFrame = true;
+
+	constexpr float PressThreshold = 0.3f;
+	const int32 Sign = InputAxisVector.X > PressThreshold ? 1 : (InputAxisVector.X < -PressThreshold ? -1 : 0);
+	if (Sign == 0)
+	{
+		LaneHeldSign = 0;
+		return;
+	}
+
+	// 같은 방향을 계속 누르고 있는 동안에는 새 이동을 시작하지 않는다.
+	if (Sign == LaneHeldSign)
+	{
+		return;
+	}
+	LaneHeldSign = Sign;
+
+	TryStartLaneMove(Sign);
+}
+
+int32 AMeropiaCookingPlayerController::ResolveNextLaneIndex(const int32 Direction) const
+{
+	const APawn* ControlledPawn = GetPawn();
+	if (!IsValid(ControlledPawn))
+	{
+		return INDEX_NONE;
+	}
+
+	const FVector Right = FRotationMatrix(GetMoveBasisRotation()).GetUnitAxis(EAxis::Y);
+	TArray<float> StopOffsets;
+	for (const TWeakObjectPtr<ATargetPoint>& Stop : LaneStops)
+	{
+		StopOffsets.Add(Stop.IsValid() ? FVector::DotProduct(Stop->GetActorLocation(), Right) : 0.0f);
+	}
+
+	// 걸어가는 중에 한 번 더 누르면 그 지점을 기준으로 다음 칸을 잡는다(반대로 누르면 되돌아간다).
+	const int32 BaseIndex = bLaneMoving ? LaneTargetIndex : LaneIndex;
+	const int32 TargetIndex = ResolveLaneTarget(StopOffsets, BaseIndex, FVector::DotProduct(ControlledPawn->GetActorLocation(), Right), Direction, LaneArrivalTolerance);
+	return LaneStops.IsValidIndex(TargetIndex) && LaneStops[TargetIndex].IsValid() ? TargetIndex : INDEX_NONE;
+}
+
+bool AMeropiaCookingPlayerController::TryStartLaneMove(const int32 Direction)
+{
+	const APawn* ControlledPawn = GetPawn();
+	const int32 TargetIndex = ResolveNextLaneIndex(Direction);
+	if (!IsValid(ControlledPawn) || TargetIndex == INDEX_NONE)
+	{
+		return false;
+	}
+
+	ApplyLaneWalkSpeed();
+	bLaneChainPausing = false; // 대기 중에 새로 눌렀다면 대기를 끝내고 바로 출발한다.
+	LaneTargetIndex = TargetIndex;
+	bLaneMoving = true;
+	bLaneFacing = false; // 새 이동이 시작되면 돌던 회전은 이동 방향 회전(CMC)에 맡긴다.
+	LaneStallTime = 0.f;
+	LaneStartDirection = FVector2D(LaneStops[TargetIndex]->GetActorLocation() - ControlledPawn->GetActorLocation()).GetSafeNormal();
+	return true;
+}
+
+void AMeropiaCookingPlayerController::TickLaneMove(const float DeltaTime)
+{
+	// 라운드 도중 레벨이 바뀌는 등 정차 지점이 사라졌다면 일반 이동으로 되돌린다.
+	for (const TWeakObjectPtr<ATargetPoint>& Stop : LaneStops)
+	{
+		if (!Stop.IsValid())
+		{
+			ResetLaneMoveState();
+			return;
+		}
+	}
+
+	if (bLaneFacing)
+	{
+		TickLaneFacing(DeltaTime);
+	}
+
+	// 도마에서 썰기 중 등으로 캐릭터 이동이 잠기면 걷던 자동 이동은 이어가지 않고 취소한다. ( 261016 )
+	// 걷는 도중이었다면 어느 정차 지점에도 서 있지 않으므로 LaneIndex를 비운다(정차 지점에 서 있던 경우는 유지).
+	const AMeropiaCookingLevelCharacter* LockedCharacter = GetPawn<AMeropiaCookingLevelCharacter>();
+	if (IsValid(LockedCharacter) && LockedCharacter->IsMovementLocked())
+	{
+		if (bLaneMoving)
+		{
+			bLaneMoving = false;
+			LaneIndex = INDEX_NONE;
+		}
+		bLaneChainPausing = false;
+		return;
+	}
+
+	// 꾹 누르고 지나가다 정차 지점에서 잠깐 멈춰 있는 동안. 이동 입력은 넣지 않고, 도착할 때 시작한 바라보기는 이어서 진행한다.
+	if (bLaneChainPausing)
+	{
+		APawn* PausedPawn = GetPawn<APawn>();
+		if (LaneHeldSign == 0 || !IsValid(PausedPawn))
+		{
+			// 키를 뗐으면 이 지점에서 그대로 멈춘다. 대상 쪽 바라보기는 도착할 때 이미 시작했다.
+			bLaneChainPausing = false;
+			return;
+		}
+
+		// 멈춤 시간이 지나도 대상 쪽으로 도는 중이면 다 돌 때까지 기다렸다가 출발한다.
+		LaneChainPauseRemaining -= DeltaTime;
+		if (LaneChainPauseRemaining > 0.f || bLaneFacing)
+		{
+			return;
+		}
+
+		bLaneChainPausing = false;
+		if (TryStartLaneMove(LaneHeldSign))
+		{
+			// 이 프레임에도 입력을 넣어 출발이 한 프레임 늦어지지 않게 한다.
+			const FVector2D ToNext(LaneStops[LaneTargetIndex]->GetActorLocation() - PausedPawn->GetActorLocation());
+			PausedPawn->AddMovementInput(FVector(ToNext.GetSafeNormal(), 0.0), 1.0f);
+		}
+		else
+		{
+			BeginLaneFacing(PausedPawn);
+		}
+		return;
+	}
+
+	if (!bLaneMoving)
+	{
+		return;
+	}
+
+	APawn* ControlledPawn = GetPawn<APawn>();
+	const ATargetPoint* Stop = LaneStops.IsValidIndex(LaneTargetIndex) ? LaneStops[LaneTargetIndex].Get() : nullptr;
+	if (!IsValid(ControlledPawn) || !IsValid(Stop))
+	{
+		bLaneMoving = false;
+		LaneIndex = INDEX_NONE;
+		return;
+	}
+
+	// 입력으로 이동이 잠기는 동안(F 연타 등)에는 일반 이동과 마찬가지로 자동 이동도 멈춘다.
+	const UMetropiaAbilitySystemComponent* AbilitySystemComponent = GetPawnAbilitySystemComponent();
+	if (AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().Player_InputPressed))
+	{
+		return;
+	}
+
+	const FVector2D ToStop(Stop->GetActorLocation() - ControlledPawn->GetActorLocation());
+	const bool bArrived = ToStop.Size() <= LaneArrivalTolerance;
+	// 프레임이 길어 목표를 지나쳐도 제자리에서 맴돌지 않도록 진행 방향이 뒤집히면 도착으로 본다.
+	const bool bPassed = FVector2D::DotProduct(ToStop, LaneStartDirection) <= 0.0f;
+	if (bArrived || bPassed)
+	{
+		bLaneMoving = false;
+		LaneIndex = LaneTargetIndex;
+
+		// 키를 누르고 있고 다음 정차 지점이 있으면 이어서 간다. 맨 끝이면 아래에서 평소처럼 멈추고 바라본다.
+		if (bLaneChainWhileHeld && LaneHeldSign != 0 && ResolveNextLaneIndex(LaneHeldSign) != INDEX_NONE)
+		{
+			if (LaneChainPauseTime > 0.f)
+			{
+				// 지점마다 대상 쪽을 바라보며 잠깐 멈췄다가 출발한다.
+				BeginLaneFacing(ControlledPawn);
+				bLaneChainPausing = true;
+				LaneChainPauseRemaining = LaneChainPauseTime;
+				return;
+			}
+
+			// 멈춤 없이 이어간다. 이 프레임에도 입력을 넣어 끊김을 막는다.
+			if (TryStartLaneMove(LaneHeldSign))
+			{
+				const FVector2D ToNext(LaneStops[LaneTargetIndex]->GetActorLocation() - ControlledPawn->GetActorLocation());
+				ControlledPawn->AddMovementInput(FVector(ToNext.GetSafeNormal(), 0.0), 1.0f);
+				return;
+			}
+		}
+
+		BeginLaneFacing(ControlledPawn);
+		return;
+	}
+
+	LaneStallTime = ControlledPawn->GetVelocity().SizeSquared2D() < FMath::Square(10.0f) ? LaneStallTime + DeltaTime : 0.f;
+	if (LaneStallTime >= LaneStallTimeout)
+	{
+		bLaneMoving = false;
+		LaneIndex = INDEX_NONE;
+		return;
+	}
+
+	ControlledPawn->AddMovementInput(FVector(ToStop.GetSafeNormal(), 0.0), 1.0f);
 }
 
 void AMeropiaCookingPlayerController::InputTagPressed(FGameplayTag InputTag)

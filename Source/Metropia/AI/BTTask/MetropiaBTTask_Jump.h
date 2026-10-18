@@ -5,6 +5,7 @@
 #include "MetropiaBTTask_Jump.generated.h"
 
 class AMetropiaEnemyMimicChest;
+struct FHitResult;
 
 /**
  * @brief Z축을 상승시켜 점프를 하는 테스크
@@ -50,7 +51,27 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Blackboard")
 	FBlackboardKeySelector TargetLocationKey;
 	
+	// 미믹은 지상 경로를 따라 수평 이동하고 다른 적은 기존 직선 이동을 유지한다.
+	UPROPERTY(EditAnywhere, Category = "Jump|Navigation")
+	bool bUseNavigationForMimic = true;
+
+	UPROPERTY(EditAnywhere, Category = "Jump|Navigation", meta = (ClampMin = "0.01"))
+	float NavigationUpdateInterval = 0.15f;
+
+	UPROPERTY(EditAnywhere, Category = "Jump|Navigation", meta = (ClampMin = "1.0"))
+	float NavigationProjectionExtent = 150.f;
+
+	// 선택하면 예고 전까지 플레이어 위치를 추적한다. 미선택 시 기존 벡터 키를 사용한다.
+	UPROPERTY(EditAnywhere, Category = "Blackboard")
+	FBlackboardKeySelector NavigationTargetActorKey;
+
 private:
+	// 태스크를 AI별로 인스턴싱하므로 경로 배열이 다른 미믹과 공유되지 않는다.
+	UPROPERTY(Transient)
+	TArray<FVector> JumpPathPoints;
+
+	bool UpdateNavigationPath(APawn* Pawn, const FVector& Goal, uint8* NodeMemory);
+	void FinishJump(UBehaviorTreeComponent& OwnerComp, APawn* Pawn, uint8* NodeMemory, EBTNodeResult::Type Result);
 	void RestoreMovementMode(APawn* Pawn, uint8* NodeMemory);
 	void PlayLandingEffects(AMetropiaEnemyMimicChest* Mimic, const FHitResult& LandingHit) const;
 	bool CheckGround(APawn* Pawn, FHitResult& OutHit);

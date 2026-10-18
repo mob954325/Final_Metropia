@@ -4,6 +4,9 @@
 #include "MetropiaGameplayAbility.h"
 #include "MetropiaInvisibleAbility.generated.h"
 
+class UCapsuleComponent;
+class UMaterialInstanceDynamic;
+
 /**
  * @brief 투명화 하는 어빌리티.
  * @author 이성호
@@ -12,6 +15,10 @@
  *			
  *			[260922]
  *			투명화 보간 처리 추가
+ *
+ *			[261014]
+ *			완전히 투명해진 구간(FadeIn 완료 ~ 복구 시작) 동안 아바타 캡슐의 ECC_Projectile 응답을
+ *			Ignore로 바꿔 총알이 통과하게 한다. 복구가 시작되면 원래 응답으로 되돌린다.
  */
 UCLASS()
 class METROPIA_API UMetropiaInvisibleAbility : public UMetropiaGameplayAbility
@@ -41,6 +48,9 @@ protected:
 	
 	void CreateShadowDecal(AActor* AvatarActor);
 	void CollectMeshOnce(AActor* AvatarActor);
+
+	// 완전 투명 구간 동안 총알(ECC_Projectile)이 캡슐을 통과하도록 응답을 바꾸거나 되돌린다.
+	void SetProjectileCollisionIgnored(bool bIgnore);
 	
 	UFUNCTION()
 	void OnDurationFinished();
@@ -70,8 +80,12 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Invisible")
 	bool bBlockDamageWhileInvisible = false;
 	
+	// 완전히 투명한 동안 총알 충돌을 무시할지 여부
 	UPROPERTY(EditDefaultsOnly, Category="Invisible")
-	bool bKeepMeshShadow = true;	
+	bool bIgnoreProjectileWhileInvisible = true;
+
+	UPROPERTY(EditDefaultsOnly, Category="Invisible")
+	bool bKeepMeshShadow = true;
 	
 	UPROPERTY(EditDefaultsOnly, Category="Invisible")
 	float InvisibleDuration = 3.f;
@@ -111,4 +125,13 @@ private:
 	
 	// 중복 복원 요청 방지
 	bool bIsRestoring = false;
+
+	// 총알 응답을 바꾼 캡슐. 복구 시 같은 캡슐에 되돌린다.
+	UPROPERTY(Transient)
+	TObjectPtr<UCapsuleComponent> ProjectileIgnoredCapsule = nullptr;
+
+	// 바꾸기 전 캡슐의 ECC_Projectile 응답
+	TEnumAsByte<ECollisionResponse> CachedProjectileResponse = ECR_Overlap;
+
+	bool bProjectileCollisionIgnored = false;
 };

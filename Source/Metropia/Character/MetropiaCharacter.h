@@ -20,6 +20,7 @@
 #include "GameFramework/Character.h"
 #include "Metropia/Interface/MetropiaNoiseReceiverInterface.h"
 #include "Metropia/GameInstance/MetropiaMathLibrary.h"
+#include "Curves/CurveFloat.h"
 #include "MetropiaCharacter.generated.h"
 
 struct FMetropiaCameraProfile;
@@ -143,7 +144,25 @@ public:
 
 	// 지금 이 순간의 마우스 조준점(몸통 회전·레이저와 같은 하이브리드 조준점). 로컬 플레이어가 아니면 false. ( KAN-787 )
 	// 탄이 발동 시점에 받아 둔 옛 조준점 대신 이것을 써서, 빠르게 돌리며 쏠 때도 레이저와 같은 방향으로 나가게 한다.
-	bool GetMouseAimTargetLocation(FVector& OutTargetLocation, float AimHeightOffset = 100.f) const;
+	// OutCursorLocation을 주면 커서가 실제로 가리키는 지점(보통 바닥)도 돌려준다. 근접 조준이 이것을 겨눈다. ( KAN-944 )
+	// OutUnpushedCursorDistance를 주면 MinAimDistance로 밀어내기 전 중심→커서 수평 거리(cm)를 돌려준다.
+	// 레이저가 이 값이 MinAimDistance 안이면 꺼진다.
+	bool GetMouseAimTargetLocation(FVector& OutTargetLocation, float AimHeightOffset = 100.f, FVector* OutCursorLocation = nullptr,
+		float* OutUnpushedCursorDistance = nullptr) const;
+
+	float GetMinAimDistance() const { return MinAimDistance; }
+
+	/**
+	 * 몸통이 수평으로 바라볼 지점. 몸통 회전(UMetropiaCombatMouseChasing)과 상체 yaw가 같이 쓴다. ( KAN-944 )
+	 *
+	 * 가슴 높이 조준점은 카메라→커서 광선을 가슴 높이에서 자른 점이라, 바닥 커서보다 카메라 쪽으로
+	 * 수십 cm 당겨져 있다. 멀면 상관없지만 가까우면 그 점이 몸 옆이나 뒤로 넘어가, 몸은 엉뚱한 쪽을 보고
+	 * 레이저는 커서로 가서 서로 갈라졌다. 가까울수록(숙임 비율만큼) 바닥 커서 쪽을 본다. 멀면 예전과 같다.
+	 */
+	bool GetMouseAimFacingLocation(FVector& OutFacingLocation) const;
+
+	// 가슴 높이 조준점과 바닥 커서 사이에서 수평 위치만 섞는다. NearWeight 1이면 커서, 0이면 조준점. 높이는 조준점. 월드 없이 테스트한다.
+	static FVector ComputeAimFacingLocation(const FVector& AimLocation, const FVector& CursorLocation, float NearWeight);
 
 	/**
 	 * 상체가 몸통보다 더 돌아야 하는 각도(도). ABP가 이 값만큼 스파인을 돌린다. ( KAN-698 )
@@ -188,6 +207,93 @@ public:
 
 	// 허리가 접혀 보이지 않도록 상한 안으로 자른다. 월드 없이 테스트하기 위해 분리했다.
 	static float ClampAimPitchOffset(float PitchOffset, float MaxOffsetDegrees);
+
+	/**
+	 * 지금 커서 조준점을 겨누려면 상체를 위아래로 몇 도 틀어야 하는지(도, 음수가 아래). ( KAN-944 )
+	 *
+	 * 커서가 가까울수록 조준점이 가슴보다 아래에 있어 아래로 숙여야 한다. 숙이지 않으면 레이저가
+	 * 커서가 아니라 정면으로 나간다. 상체(ABP의 UpperBodyAimRotation)와 근접 레이저/탄이 같은 값을 쓴다.
+	 * 피벗을 총구가 아니라 캐릭터 기준 고정점으로 두는 이유는, 총구는 상체를 숙이면 같이 움직여
+	 * 각도가 다시 바뀌는 되먹임으로 떨리기 때문이다. 보간하지 않으므로 레이저가 늦게 따라오지 않는다.
+	 * 로컬 플레이어가 아니거나 조준점이 없으면 0.
+	 */
+	float GetNearAimPitchDegrees() const;
+
+	/**
+	 * 총구가 겨눌 지점. 레이저/탄/상체가 모두 이 점을 쓴다. ( KAN-944 )
+	 *
+	 * 커서까지의 바닥 거리로 NearAimPitchCurve를 읽어 "총구가 얼마나 내려다볼지"를 정하고, 그 각도로
+	 * 카메라→커서 광선과 만나는 점을 돌려준다. 그래서 레이저는 화면상 정확히 커서에서 끝나고,
+	 * 숙이는 정도는 거리에 따라 곡선대로 천천히 바뀐다. 예전처럼 반경 경계에서 가슴 높이 점→바닥 점으로
+	 * 목표를 바꾸면 그 짧은 구간에서 상체가 확 숙였다. 로컬 플레이어가 아니거나 커서를 못 읽으면 false.
+	 */
+	bool GetCurvedMuzzleAimLocation(const FVector& MuzzleLocation, FVector& OutTarget) const;
+
+	/**
+	 * 캐릭터에 너무 가까운 커서는 겨누지 않는다. 커서(바닥)가 중심에서 MinDistance 안이면 두 조준점을
+	 * 같은 방향 원 가장자리로 민다. ( KAN-944 )
+	 *
+	 * 아주 가까이 겨누면 레이저가 발밑 땅에 꽂혀 어색했다. 방향은 커서를 따르므로 커서가 몸을 가로지르면
+	 * 몸통이 바로 뒤로 돈다(UMetropiaCombatMouseChasing의 90도 스냅). 높이는 그대로 두고, 가슴 높이 점이
+	 * 바닥 점에서 기울어 있던 만큼(카메라 광선 기울기)은 가장자리에서 그대로, 중심으로 갈수록 0으로 줄인다.
+	 * 그래야 경계에서 이어지고, 중심 근처에서 방향이 카메라 쪽으로 쏠리지 않는다.
+	 * FallbackDirection은 커서가 정확히 중심일 때 쓸 방향(보통 정면). MinDistance가 0 이하면 아무것도 안 한다.
+	 */
+	static void PushAimOutOfMinDistance(
+		const FVector& CenterLocation, const FVector& FallbackDirection, float MinDistance,
+		FVector& InOutAimLocation, FVector& InOutCursorLocation);
+
+	// 곡선 자리에 쓰는 기본 숙임 비율. 350cm에서 0으로 시작해 30cm에서 1이 되는 S자(smoothstep). 월드 없이 테스트한다.
+	static float ComputeDefaultNearAimPitchWeight(float Distance);
+
+	// 숙임 비율(0~1)로 총구 pitch를 정한다. 0이면 가슴 높이 조준점(FarPitch), 1이면 -MaxDegrees.
+	// 바닥 커서 지점(FloorPitch)보다 가파르면 레이저가 커서 앞 바닥에 꽂히므로 거기서 자른다.
+	static float ComputeCurvedAimPitch(float FarPitch, float FloorPitch, float MaxDegrees, float Weight);
+
+	// 거리별 숙임 상한(도). StartDistance 밖은 MaxDegrees, MinDistance 이하는 MaxDegrees + ExtraDegrees, 그 사이는 S자. 월드 없이 테스트한다.
+	static float ComputeNearAimMaxPitch(float MaxDegrees, float ExtraDegrees, float MinDistance, float StartDistance, float Distance);
+
+	// 피벗에서 조준점을 보는 pitch를 ±MaxDegrees로 자른다. MaxDegrees가 0 이하면 0. 월드 없이 테스트한다.
+	// 총구/스파인을 못 읽을 때의 대체 계산이다.
+	static float ComputeNearAimPitch(const FVector& PivotLocation, const FVector& AimLocation, float MaxDegrees);
+
+	/**
+	 * 근접 조준 자세 보정(pitch/yaw 공용)의 한 프레임 갱신. 월드 없이 테스트한다. ( KAN-967 )
+	 * bHoldPose(구르는 중)면 Current를 그대로 둔다 -- 뒹구는 총열을 잰 값은 쓰레기라 쌓이면 착지 뒤 상체가 젖혀진다.
+	 * 아니면 bRestart(조준을 막 시작)일 때 Measured로 바로 잡고, 그 외에는 Speed로 걸러 따라간다.
+	 */
+	static float StepNearAimCorrection(float Current, float Measured, bool bRestart, bool bHoldPose, float DeltaSeconds, float Speed);
+
+	/**
+	 * 근접 조준 보정을 멈춰야 하는지. 월드 없이 테스트한다. ( KAN-967 )
+	 * 구르기 어빌리티는 몽타주 블렌드 아웃이 "시작될 때" 끝나 State_Rolling이 먼저 빠진다. 그 뒤에도 화면은
+	 * 일어서는 자세라, 구르기 몽타주가 조금이라도 섞여 있는 동안(RollMontageWeight > 0)은 계속 멈춘다.
+	 */
+	static bool ShouldHoldNearAimCorrection(bool bHasRollingTag, float RollMontageWeight);
+
+	// 구르기 어빌리티가 지금 재생한 몽타주를 알린다. 블렌드 아웃까지 근접 조준 보정을 멈추는 데 쓴다. ( KAN-967 )
+	void SetRollMontageForAimHold(UAnimMontage* InRollMontage) { RollMontageForAimHold = InRollMontage; }
+
+	/**
+	 * 상체를 몇 도 돌려야 총열 연장선이 목표를 지나는지(도, 음수가 아래). ( KAN-944 )
+	 *
+	 * 상체는 스파인 본을 축으로 돈다. 총열은 그 축에서 떨어져 있고, 조준 자세가 총을 이미 아래로 들고 있기도 해서
+	 * 축→목표 각도만큼 돌리면 몸이 레이저보다 더 숙여 보였다(총열 위 대각선으로 레이저가 나감).
+	 * 축을 원점으로 한 수직 단면(앞, 위)에서 "돌리기 전 총열 직선(총구 위치 + 기울기)을 θ만큼 돌리면 목표를 지난다"를 풀면
+	 * θ = atan2(Up, Forward) - 총열기울기 - asin(c / 거리), c = 총열 직선이 축에서 떨어진 거리(부호 포함)다.
+	 * ±MaxDegrees로 자르고, MaxDegrees가 0 이하면 0.
+	 */
+	/**
+	 * 위에서 본 평면에서 상체를 몇 도 더 돌려야(yaw, 도) 총열 직선이 목표를 지나는지. ( KAN-944 )
+	 * ComputeBarrelAimPitch와 같은 풀이를 수평면(앞, 오른쪽)에서 한다. 셋 다 스파인 축 기준 벡터이고, 높이는 무시한다.
+	 * 총구가 몸 옆에 있고 조준 자세의 총 모델도 옆으로 틀어져 있어, 몸 중심만 돌리면 레이저가 총에서 옆으로 꺾였다.
+	 */
+	static float ComputeBarrelAimYaw(const FVector& PivotToTarget, const FVector& PivotToMuzzle, const FVector& BarrelForward);
+
+	static float ComputeBarrelAimPitch(
+		float TargetForward, float TargetUp,
+		float NeutralMuzzleForward, float NeutralMuzzleUp, float NeutralBarrelPitchDegrees,
+		float MaxDegrees);
 
 	// ABP가 조준 포즈를 켜야 하는지. 우클릭 조준, 사격 홀드, 스킬의 하늘 조준 중 하나라도
 	// 켜져 있으면 true. 상태가 없는 순수 함수라 월드 없이 테스트한다.
@@ -273,6 +379,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="Combat|Aim")
 	bool GetWeaponBarrelWorldYaw(float& OutYaw) const;
 
+	// 총열이 지금 향한 월드 방향(정규화, 무기마다 다른 소켓 부호를 바로잡은 값). 근접 pitch가 총 기울기를 잴 때 쓴다. ( KAN-944 )
+	bool GetWeaponBarrelWorldForward(FVector& OutForward) const;
+
 	/**
 	 * 몸통 yaw와 조준 yaw의 차를 상한 안으로 잘라 돌려준다. 월드 없이 테스트하기 위해 분리했다.
 	 * 각도 경계(0/360)를 넘어갈 때 먼 쪽으로 돌지 않도록 최단 회전각으로 계산한다.
@@ -281,6 +390,9 @@ public:
 
 	// 사격 순간 호출. 조준 포즈 홀드를 처음부터 다시 시작한다.
 	void BeginFireAimPose();
+
+	// 마지막 사격(BeginFireAimPose) 후 지난 시간(초). 쏜 적이 없으면 매우 큰 값. 레이저가 반동 중 깜빡이지 않게 쓴다. ( KAN-944 )
+	float GetSecondsSinceFire() const;
 
 	// ABP가 조준 포즈를 켜야 하는지. 우클릭 조준 중이거나 사격 홀드 중이면 true.
 	bool ShouldUseAimPose() const;
@@ -499,12 +611,100 @@ protected:
 
 	/**
 	 * 가까운 조준 반경(cm). 커서가 캐릭터 중심에서 이 거리 안이면 커서 지점 대신
-	 * 캐릭터→커서 방향으로 총구 높이에서 수평으로 쏜다. 레이저와 탄이 같이 따른다. ( 260930 : KAN-825 )
+	 * 커서가 실제로 가리키는 지점(보통 바닥)을 겨눠 쏜다. 상체도 그 지점을 보도록 숙인다. 레이저와 탄이 같이 따른다. ( 260930 : KAN-825, KAN-944 )
 	 * 키우면 가까운 조준이 더 넓은 범위에서 직선으로 나가고, 그만큼 레이저가 커서를 정확히 지나지 않는 범위도 넓어진다.
 	 * 0으로 두면 꺼진다(항상 커서 지점을 겨눈다).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0", UIMax="500.0", ForceUnits="cm"))
 	float CloseAimRadius = UMetropiaMathLibrary::DefaultCloseAimRadius;
+
+	/**
+	 * 커서까지의 바닥 거리(cm, X)에 따라 얼마나 숙일지(0~1, Y). 1이면 MaxNearAimPitchDegrees까지 숙인다. ( KAN-944 )
+	 * 커브 에디터에서 키와 탄젠트를 직접 만져 숙이는 속도를 맞춘다. 키가 없으면 기본 S자(350cm→30cm)를 쓴다.
+	 * 기울기가 가파른 구간이 "확 숙이는" 구간이다. 넓고 완만하게 둘수록 천천히 숙인다.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim")
+	FRuntimeFloatCurve NearAimPitchCurve;
+
+	// 상체 pitch가 도는 축 본. ABP의 Transform (Modify) Bone과 같은 본이어야 각도가 맞는다. ( KAN-944 )
+	// 이 스켈레톤은 _x 접미사를 쓴다. 본을 못 찾으면 아래 NearAimPitchPivotHeight 대체 계산으로 돌아간다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim")
+	FName UpperBodyAimPivotBoneName = TEXT("spine_01_x");
+
+	// 근접 조준 pitch 대체 계산의 피벗 높이(cm, 캐릭터 중심 기준). 총구나 축 본을 못 읽을 때만 쓴다. ( KAN-944 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(UIMin="-100.0", UIMax="150.0", ForceUnits="cm"))
+	float NearAimPitchPivotHeight = 40.f;
+
+	// 근접 조준으로 상체를 위아래로 트는 상한(도). 발밑을 찍어도 허리가 접히지 않게 한다. 0이면 꺼진다(예전처럼 수평). ( KAN-944 )
+	// 40도는 머리가 가슴에 파묻혀 인사하는 자세가 됐다. 덜 숙여도 레이저는 화면상 커서에서 끝난다(끝점이 바닥 위로 뜰 뿐).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", ClampMax="80.0", UIMin="0.0", UIMax="80.0"))
+	float MaxNearAimPitchDegrees = 25.f;
+
+	// 이 거리(cm, 캐릭터 중심→바닥 커서) 안의 커서는 겨누지 않고 같은 방향 가장자리로 민다. 0이면 꺼진다. ( KAN-944 )
+	// 커서가 이 안에 있는 동안 레이저는 꺼진다(아예 포인팅하지 않는다). 몸통은 커서 쪽으로 돈다.
+	// 키우면 가까이 겨눌 때 레이저가 땅에 꽂히는 일이 줄고, 커서가 몸을 지날 때 더 일찍 뒤로 돈다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0", UIMax="300.0", ForceUnits="cm"))
+	float MinAimDistance = 100.f;
+
+	// 마지막 순간(커서가 아주 가까움) 상한 위로 더 숙이는 각도(도). 0이면 꺼진다. ( KAN-944 )
+	// 레이저가 꺼지는 가까운 구역에서 25도로 멈추면 총은 거의 정면이라 발밑 커서를 겨누는 느낌이 안 났다.
+	// NearAimFinalLookDownDistance부터 S자로 붙어 MinAimDistance에서 전부 더해진다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", ClampMax="30.0", UIMin="0.0", UIMax="30.0"))
+	float NearAimFinalLookDownDegrees = 12.f;
+
+	// 위 추가 숙임이 시작되는 거리(cm, 캐릭터 중심→바닥 커서). MinAimDistance 이하면 추가 숙임이 꺼진다. ( KAN-944 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0", UIMax="400.0", ForceUnits="cm"))
+	float NearAimFinalLookDownDistance = 200.f;
+
+	// 숙임 비율(NearAimPitchCurve 결과)이 따라가는 속도(1/초). 가까이서 커서를 조금만 움직여도 거리가 크게 바뀌어
+	// 상체가 출렁였다. 비율만 거르므로 레이저 끝은 늦지 않고 늘 커서에 붙어 있다. 0이면 거르지 않는다. ( KAN-944 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0", UIMax="30.0"))
+	float NearAimPitchWeightSpeed = 8.f;
+
+	// 지난번 ABP에 넘긴 상체 pitch(반동 포함, 도). 지금 보이는 총은 이만큼 숙인 자세라,
+	// 근접 pitch는 여기에 "총열이 목표를 지나려면 더 돌릴 양"을 더해 구한다. ( KAN-944 )
+	mutable float LastAppliedUpperBodyPitch = 0.f;
+
+	// NearAimPitchCurve를 읽는다. 키가 없으면 ComputeDefaultNearAimPitchWeight.
+	float EvaluateNearAimPitchWeight(float Distance) const;
+
+	// 위 비율을 NearAimPitchWeightSpeed로 거른 값. 한 프레임에 여러 번(레이저/탄/상체) 불려도 한 번만 거른다. ( KAN-944 )
+	float GetSmoothedNearAimPitchWeight(float Distance) const;
+	mutable float SmoothedNearAimPitchWeight = 0.f;
+	mutable uint64 SmoothedNearAimPitchWeightFrame = 0;
+
+	// 이 거리에서 쓸 숙임 상한(도) = MaxNearAimPitchDegrees + 마지막 추가 숙임. 비율과 같은 속도로 걸러 출렁이지 않게 한다. ( KAN-944 )
+	float GetNearAimMaxPitchDegrees(float Distance) const;
+	mutable float SmoothedNearAimMaxPitch = 0.f;
+	mutable uint64 SmoothedNearAimMaxPitchFrame = 0;
+
+	// 지난번 ABP에 넘긴 상체 yaw 오프셋(도). 좌우 보정이 지금 보이는 총열 기준으로 더 돌릴 양을 더할 때 쓴다. ( KAN-944 )
+	mutable float LastAppliedUpperBodyYaw = 0.f;
+
+	// 상체 yaw = 몸 중심 기준 오프셋(GetAimYawOffset) + 이 좌우 보정(도). 실제 총열이 목표를 지나도록 매 프레임 측정해 거른 값. ( KAN-944 )
+	mutable float NearAimYawCorrection = 0.f;
+	mutable uint64 NearAimYawCorrectionFrame = 0;
+
+	// 위 좌우 보정을 구한다. 조준 자세에서만 부른다. 총/스파인/커서를 못 읽으면 0.
+	// AimYawOffset: 이번 프레임 GetAimYawOffset() 값(부르는 쪽이 한 번 구해 넘긴다).
+	float GetNearAimYawCorrection(float AimYawOffset) const;
+
+	// 구르기 자세가 화면에 남아 있는지(블렌드 아웃 포함). 근접 조준 보정이 구르기 모션의 총열을 재지 않도록 막는 데 쓴다. ( KAN-967 )
+	bool IsRollingForAimCorrection() const;
+
+	TWeakObjectPtr<UAnimMontage> RollMontageForAimHold;
+
+	// 좌우 보정의 상한(도). 조준 자세의 총 모델이 옆으로 틀어진 만큼을 덮되, 몸이 과하게 비틀려 보이지 않게 자른다. ( KAN-944 )
+	UPROPERTY(EditAnywhere, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0", UIMax="60.0"))
+	float MaxNearAimYawCorrectionDegrees = 25.f;
+
+	// 근접 pitch = 축→목표 각도 + 이 자세 보정(도). 실제 총열이 목표를 지나도록 매 프레임 측정해 거른 값. ( KAN-944 )
+	mutable float NearAimPoseCorrection = 0.f;
+	mutable uint64 NearAimPoseCorrectionFrame = 0;
+
+	// 위 자세 보정이 따라가는 속도(1/초). 낮을수록 사격 반동 애니메이션에 상체가 덜 움찔하고, 높을수록 몸과 레이저가 빨리 맞는다. ( KAN-944 )
+	UPROPERTY(EditAnywhere, Category="Combat|Aim", meta=(ClampMin="0.1", UIMin="0.1", UIMax="30.0"))
+	float NearAimPoseCorrectionSpeed = 8.f;
 
 	// 지금 적용 중인 상체 pitch 오프셋. SetSkyAimPitchOffset으로만 바뀐다.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Aim")
@@ -675,6 +875,9 @@ private:
 
 	// 남은 홀드 시간(초). 복제하지 않는다 — 권위와 예측 양쪽에서 각자 굴린다.
 	float FireAimPoseRemainingSeconds = 0.f;
+
+	// 마지막 사격 시각(월드 초). 음수면 아직 안 쐈다.
+	double LastFireWorldSeconds = -1.0;
 
 	// 사격 시점부터 조준 자세를 유지할 시간(초). 몽타주 길이(약 0.53초)를 포함한 총 유지 시간이며,
 	// 기본값 1초는 몽타주가 끝난 뒤 약 0.47초를 더 유지한다. 0이면 사격 조준 포즈가 사실상 꺼진다.

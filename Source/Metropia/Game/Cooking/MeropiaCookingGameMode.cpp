@@ -1,10 +1,13 @@
 /*
+* [261015] 영업 종료 시 금액 초기화 전에 설정된 상호작용 퀘스트 완료 통지
 * [261006] 요리 레벨 시작 BGM을 BGM_Cooking_Before로 변경
 * [261006] 요리 레벨에서도 DT_InteractionData가 적용되도록 상호작용 DT 초기화 컴포넌트 추가
 * @date 2026-10-06
 */
+// @date 2026-10-15
 
 #include "MeropiaCookingGameMode.h"
+#include "Metropia/Components/Cooking/MetropiaCookingCoinRewardComponent.h"
 
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
@@ -18,9 +21,11 @@
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
 #include "Metropia/Components/Interaction/MetropiaInteractionDataInitializerComponent.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingClockSubsystem.h"
 #include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
+#include "Metropia/Quest/MetropiaQuestSettings.h"
 
 namespace MeropiaCookingGameMode_Private
 {
@@ -30,6 +35,7 @@ namespace MeropiaCookingGameMode_Private
 
 AMeropiaCookingGameMode::AMeropiaCookingGameMode()
 {
+	CoinRewardComponent = CreateDefaultSubobject<UMetropiaCookingCoinRewardComponent>(TEXT("CoinRewardComponent"));
 	InteractionDataInitializerComponent = CreateDefaultSubobject<UMetropiaInteractionDataInitializerComponent>(
 		TEXT("InteractionDataInitializerComponent"));
 }
@@ -132,6 +138,7 @@ void AMeropiaCookingGameMode::BeginPlay()
 
 void AMeropiaCookingGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	CoinRewardComponent->FlushPendingRewards();
 	StopClock();
 
 	UMetropiaSoundFunctionLibrary::StopBGM(this);
@@ -231,7 +238,18 @@ UMetropiaGameProgressSubsystem* AMeropiaCookingGameMode::GetProgressSubsystem() 
 
 bool AMeropiaCookingGameMode::TryCompleteGameAfterBusiness()
 {
+	// 완료 판정과 소지금 초기화 전에 남은 확정 보상을 먼저 반영한다.
+	CoinRewardComponent->FlushPendingRewards();
 	UMetropiaGameProgressSubsystem* Progress = GetProgressSubsystem();
+	// 미달 영업도 완료를 통지해 반복 분기로 보낸다. 소지금 초기화보다 먼저 확정해야 한다.
+	if (IsValid(Progress))
+	{
+		// 비활성 ID는 SetQuestFinished가 무시하므로 목록 전체에 통지한다.
+		for (const FName BusinessQuestId : GetDefault<UMetropiaQuestSettings>()->BusinessFinishedQuestIds)
+		{
+			UMetropiaQuestFunctionLibrary::SetQuestFinished(this, BusinessQuestId, true);
+		}
+	}
 	if (!IsValid(Progress) || !Progress->TryCompleteGame(CompletionTargetMoney))
 	{
 		return false;

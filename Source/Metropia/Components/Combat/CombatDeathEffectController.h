@@ -24,6 +24,9 @@
 #include "CombatDeathEffectController.generated.h"
 
 class UCommonActivatableWidget;
+class ULevelSequence;
+class UAnimInstance;
+class UAnimMontage;
 class APlayerCameraManager;
 class UDeathCameraModifier;
 class UMetropiaVisionVignetteComponent;
@@ -53,6 +56,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="Combat|Result")
 	bool IsSuccessResultWidget(const UCommonActivatableWidget* ResultWidget) const;
 
+	// 사망 연출 시퀀스에 사망 애니메이션이 들어 있는지. 있으면 플레이어 메시 래그돌 대신 그 모션으로 쓰러진다. ( KAN-978 )
+	bool HasDeathAnimation() const;
+
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
 		FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -74,6 +80,18 @@ private:
 		float InTargetFOV, float InTargetInnerRadius, float InTargetRadius);
 	bool TickDeathPresentation(float DeltaTime);
 	void StopDeathPresentation();
+
+	// 시퀀스 곡선이 있으면 그 진행도, 없으면 예전 smoothstep(Alpha). ( KAN-978 )
+	float GetPresentationProgress(FName CurveName, double ElapsedSeconds, float LegacyAlpha) const;
+	void PlayDeathAnimation(APawn* Pawn);
+
+	/**
+	 * 사망 연출 시퀀스(LS_PlayerDeath). 여기에 사망 애니메이션과 연출 곡선(줌/캐릭터 바라보기/시야 좁힘/흑백/세상 멈춤)을 넣는다. ( KAN-978 )
+	 * 곡선은 진행도(0=죽은 순간, 1=아래 목표값)이고 시퀀스 끝에 실패 결과창이 뜬다. 시퀀스는 재생하지 않고 실제 시간으로 읽는다.
+	 * 비워 두면 예전 코드 연출(1초 감속 + 0.5초 뒤 결과창, 래그돌)을 그대로 쓴다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Death", meta=(AllowPrivateAccess="true", DisplayName="사망 연출 시퀀스"))
+	TObjectPtr<ULevelSequence> DeathPresentationSequence = nullptr;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Death", meta=(AllowPrivateAccess="true", ClampMin="0.01", UIMin="0.01"))
 	float DeathSlowdownDuration = 1.0f;
@@ -123,4 +141,7 @@ private:
 	float PresentationInitialRadius = 900.f;
 	float PresentationTargetRadius = 300.f;
 	float PresentationInitialGrayscaleIntensity = 0.f;
+	// 사망 모션. 세상 시간 정지와 상관없이 연출 티커가 실제 시간으로 위치를 정한다. ( KAN-978 )
+	TWeakObjectPtr<UAnimInstance> DeathAnimInstance;
+	TWeakObjectPtr<UAnimMontage> DeathMontage;
 };

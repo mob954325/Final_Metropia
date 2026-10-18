@@ -172,6 +172,18 @@ void UMetropiaAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		AimPoseBlendInSeconds,
 		AimPoseBlendOutSeconds);
 
+	// 죽으면 조준 자세와 상체 회전을 바로 끈다. 사망 애니메이션 위에 상체 비틀기가 얹히면 안 되고,
+	// 블렌드 아웃은 게임 시간이라 사망 감속 중에는 끝나지 않는다. ( KAN-978 )
+	if (IsValid(CombatCharacter) && IMetropiaCombatInterface::Execute_IsDead(CombatCharacter))
+	{
+		bIsRangedAiming = false;
+		bShouldUseAimPose = false;
+		AimPoseBlendAlpha = 0.f;
+		AimYawOffset = 0.f;
+		AimPitchOffset = 0.f;
+		UpperBodyAimRotation = FRotator::ZeroRotator;
+	}
+
 	// 재장전 상태가 바뀌는 순간에만 실제 적용된 값을 남긴다. 재생속도가 안 먹을 때 어느 단계가 끊겼는지 바로 보인다.
 	if (bIsReloading != bLoggedReloadState)
 	{

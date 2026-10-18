@@ -30,6 +30,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Combat")
 	void Die();
 
+	// false면 죽을 때 캐릭터 메시를 래그돌로 만들지 않는다(이동 정지·캡슐·무기 낙하는 그대로). ( KAN-978 )
+	// 플레이어가 사망 연출 시퀀스의 사망 애니메이션으로 쓰러질 때 Die() 전에 끈다. 적은 그대로 래그돌이다.
+	void SetMeshRagdollOnDeath(bool bInRagdoll) { bMeshRagdollOnDeath = bInRagdoll; }
+
 protected:
 	// 서버에서 확정된 죽음 상태
 	// OnRep_Dead를 통해 늦게 들어온 클라이언트도 죽음 처리를 적용합니다
@@ -51,7 +55,9 @@ private:
 	// 죽음 처리가 여러 번 실행되는 것을 막는 플래그입니다
 	// OnRep와 Multicast가 비슷한 시점에 들어와도 한 번만 처리합니다
 	bool bDeathHandled = false;
-	
+
+	bool bMeshRagdollOnDeath = true;
+
 	// 임시 추가 변수, 사망 시 SetLifeSpan 호출 여부 변수 ( 260614 : 이성호 )
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat", meta = (AllowPrivateAccess = true))	
 	bool bIsDestroyOnDead = true;

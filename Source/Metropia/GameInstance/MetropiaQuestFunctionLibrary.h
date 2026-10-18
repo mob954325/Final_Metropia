@@ -1,7 +1,12 @@
 /*
 * [261001] 퀘스트 발급·달성 카운트 조작용 정적 함수 라이브러리 추가
+* [261015] COUNT 전용 조작 안내 및 트리거 도달 알림 추가
+* [261015] 상호작용 퀘스트 완료 여부를 설정하는 SetQuestFinished 추가
+* [261015] UI·플로우 공용 현재 레벨 판별 및 플로우 서브시스템 조회 추가
+* [261015] 몬스터 처치 통지 NotifyMonsterKilled 추가
 */
 // @date 2026-10-01
+// @date 2026-10-15
 #pragma once
 
 #include "CoreMinimal.h"
@@ -10,6 +15,7 @@
 #include "MetropiaQuestFunctionLibrary.generated.h"
 
 class UMetropiaQuestSubsystem;
+class UMetropiaQuestFlowSubsystem;
 
 /**
  * @brief 퀘스트 발급과 달성 카운트 조작 함수가 모여있는 클래스
@@ -24,17 +30,40 @@ public:
 	UFUNCTION(BlueprintPure, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
 	static UMetropiaQuestSubsystem* GetMetropiaQuestSubsystem(const UObject* WorldContextObject);
 
+	UFUNCTION(BlueprintPure, Category="Metropia|Quest|Flow", meta=(WorldContext="WorldContextObject"))
+	static UMetropiaQuestFlowSubsystem* GetMetropiaQuestFlowSubsystem(const UObject* WorldContextObject);
+
+	// 현재 GameMode 종류로 Dungeon/Cooking을 판별한다. 다른 레벨 또는 초기화 전이면 거짓.
+	UFUNCTION(BlueprintPure, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
+	static bool TryGetCurrentQuestDisplayLevel(const UObject* WorldContextObject, EMetropiaQuestDisplayLevel& OutLevel);
+
 	// 퀘스트를 발급한다. DT에 없거나 이미 진행 중이면 거짓.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
 	static bool IssueQuest(const UObject* WorldContextObject, FName QuestId);
 
 	// 달성 카운트를 Amount만큼 더한다. 진행 중이 아니면 거짓.
+	// [261015] COUNT 타입에만 적용하며 비COUNT도 거짓을 반환한다.
+	// [261015] ITEM_COUNT·KILL_COUNT에 적용한다. 그 외 타입은 거짓.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
 	static bool AddQuestProgress(const UObject* WorldContextObject, FName QuestId, int32 Amount = 1);
 
 	// 달성 카운트를 직접 지정한다. 진행 중이 아니면 거짓.
+	// [261015] COUNT 타입에만 적용하며 비COUNT도 거짓을 반환한다.
+	// [261015] ITEM_COUNT·KILL_COUNT에 적용한다. 그 외 타입은 거짓.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
 	static bool SetQuestProgress(const UObject* WorldContextObject, FName QuestId, int32 NewCount);
+
+	// 처치한 몬스터의 태그를 전달한다. 갱신한 KILL_COUNT 퀘스트 개수를 반환한다.
+	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
+	static int32 NotifyMonsterKilled(const UObject* WorldContextObject, FGameplayTag MonsterTag);
+
+	// 활성 INTERACT 퀘스트를 완료(true)/미완료(false)로 설정한다. 반환값은 요청 처리 성공 여부다.
+	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
+	static bool SetQuestFinished(const UObject* WorldContextObject, FName QuestId, bool bFinished);
+
+	// 플레이어가 도달한 트리거 고유명을 전달한다. 새로 완료한 퀘스트 개수를 반환한다.
+	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
+	static int32 NotifyQuestTriggerReached(const UObject* WorldContextObject, FName TriggerId);
 
 	// 진행 목록에서 퀘스트를 제거한다. 진행 중이 아니면 거짓.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))

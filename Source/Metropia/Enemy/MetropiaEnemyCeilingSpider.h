@@ -7,6 +7,8 @@
 class AMetropiaCharacter;
 class AMetropiaSpiderWebTriggerActor;
 class UPrimitiveComponent;
+class UCableComponent;
+class UMetropiaSpiderDescentComponent;
 
 /**
  * @brief 적 거미가 사용하는 스크립트
@@ -24,7 +26,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Spider")
 	void ActivateSpider(AMetropiaCharacter* Player);
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Spider|Ceiling")
+	TObjectPtr<UMetropiaSpiderDescentComponent> SpiderDescentComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Spider|Ceiling")
+	TObjectPtr<UCableComponent> WebCable;
+
 protected:
+	virtual void BeginPlay() override;
 	virtual void OnHit_Implementation(AActor* SourceActor, AActor* TargetActor) override;
 	virtual void Die_Implementation(AActor* SourceActor) override;
 

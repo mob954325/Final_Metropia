@@ -1,4 +1,6 @@
 /*
+* [261015] 퀘스트 아이템 보유 수량 집계용 플레이어 인벤토리 등록
+* [261008] Nakama 로그인·UID 등록 기능 제거
 * [260929] 사망 연출 컴포넌트 생성 타입을 CombatDeathEffectController로 변경
 * [260929] 새 Pawn 소유 시 이전 사망 연출의 시간 배율과 카메라 복구
 * [260929] 사망 연출 CombatDeathEffectController를 기본 컴포넌트로 등록
@@ -14,6 +16,8 @@
 // @date 2026-09-21
 // @date 2026-09-22
 // @date 2026-09-28
+// @date 2026-10-08
+// @date 2026-10-15
 
 /**
  * @class : 블루프린트로 만들어 관리하기 위한 플레이어 컨트롤러 클래스입니다
@@ -24,10 +28,10 @@
 #include "MetropiaPlayerController.h"
 
 #include "Metropia/GameInstance/MetropiaGameInstance.h"
+#include "Metropia/Player/MetropiaPlayerCameraManager.h"
 #include "Metropia/Player/MetropiaPlayerState.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/DataTable.h"
-#include "Dungeon/MetropiaDungeonPlayerState.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Items/Inv_InventoryItem.h"
@@ -43,14 +47,18 @@
 #include "Metropia/Components/UI/Combat/MetropiaCombatSystemWidgetController.h"
 #include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
+#include "Metropia/Quest/MetropiaQuestSubsystem.h"
 #include "Metropia/Components/Cheat/MetropiaCheatControllerComponent.h"
 #include "Metropia/Components/Combat/CombatDeathEffectController.h"
-#include "NakamaSubsystem.h"
 #include "Metropia/Components/UI/Common/Interaction/MetropiaInteractionWidgetController.h"
 #include "UObject/ConstructorHelpers.h"
 
 AMetropiaPlayerController::AMetropiaPlayerController()
 {
+	// 커서 조준이 카메라 셰이크에 흔들리지 않도록 셰이크 전 시점을 남기는 매니저를 쓴다. ( KAN-944 )
+	PlayerCameraManagerClass = AMetropiaPlayerCameraManager::StaticClass();
+
 	// AbilityInput 추가 (20260514 : 이창진)
 	AbilityInputComponent = CreateDefaultSubobject<UMetropiaAbilityInputComponent>("AbilityInputComponent");
 	// InventoryComponent 추가 (20260514 : 이창진)
@@ -115,7 +123,12 @@ void AMetropiaPlayerController::BeginPlay()
 	BindInventoryEquipmentEvents();
 	TryEquipInitialWeapon();
 
-	LoginToNakama();
+	// 던전 플레이어 인벤토리의 보유 수량으로 ITEM_COUNT 퀘스트를 판정한다.
+	UMetropiaQuestSubsystem* QuestSubsystem = UMetropiaQuestFunctionLibrary::GetMetropiaQuestSubsystem(this);
+	if (IsLocalController() && IsValid(QuestSubsystem))
+	{
+		QuestSubsystem->SetItemCountInventory(PlayerInventoryComponent);
+	}
 }
 
 void AMetropiaPlayerController::OnPossess(APawn* InPawn)
@@ -130,19 +143,6 @@ void AMetropiaPlayerController::OnPossess(APawn* InPawn)
 	BindInventoryEquipmentEvents();
 	RefreshEquippedWeaponVisual();
 	TryEquipInitialWeapon();
-}
-
-void AMetropiaPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
-{
-	if (UGameInstance* GameInstance = GetGameInstance())
-	{
-		if (UNakamaSubsystem* Nakama = GameInstance->GetSubsystem<UNakamaSubsystem>())
-		{
-			Nakama->OnNakamaAuthSucceeded.RemoveDynamic(this, &ThisClass::HandleNakamaAuthSucceeded);
-		}
-	}
-
-	Super::EndPlay(EndPlayReason);
 }
 
 // OnRep은 클라이언트서만 실행해서 리슨서버용으로 따로 만듬
@@ -199,23 +199,6 @@ void AMetropiaPlayerController::ClientPlayNodemapMoveSound_Implementation()
 void AMetropiaPlayerController::ClientPlaySFX_Implementation(FName SoundId)
 {
 	UMetropiaSoundFunctionLibrary::PlaySFX(this, SoundId, FVector::ZeroVector);
-}
-
-/**
- * @brief Nakama 계정 등록 서버 함수
- * @author 이성호
- * @param InUserId 등록 유저 아이디
- */
-void AMetropiaPlayerController::ServerSetNakamaUserId_Implementation(const FString& InUserId)
-{
-	AMetropiaDungeonPlayerState* PS = GetPlayerState<AMetropiaDungeonPlayerState>();
-	if (!PS)
-	{
-		return;
-	}
-
-	PS->SetNakamaUserId(InUserId);
-	UE_LOG(LogTemp, Warning, TEXT("[Nakama] SetNakamaUserId: %s"), *InUserId);
 }
 
 // 기본 움직임 함수
@@ -468,44 +451,6 @@ void AMetropiaPlayerController::HandleInventoryItemEquipped(UInv_InventoryItem* 
 void AMetropiaPlayerController::HandleInventoryItemUnequipped(UInv_InventoryItem* UnequippedItem)
 {
 	RefreshEquippedWeaponVisual();
-}
-
-void AMetropiaPlayerController::HandleNakamaAuthSucceeded(const FString& NakamaUserId)
-{
-	if (!IsLocalController() || NakamaUserId.IsEmpty())
-	{
-		return;
-	}
-
-	ServerSetNakamaUserId(NakamaUserId);
-}
-
-/**
- * @brief Nakama로 로그인하는 함수
- * @author 이성호
- * @note TAG : 나카마 로그인 시작 - 플레이어한테 UID를 부여한다.
- */
-void AMetropiaPlayerController::LoginToNakama()
-{
-	// Nakama Player
-	if (IsLocalController())
-	{
-		if (UNakamaSubsystem* Nakama = GetGameInstance()->GetSubsystem<UNakamaSubsystem>())
-		{
-			Nakama->OnNakamaAuthSucceeded.AddUniqueDynamic(this, &ThisClass::HandleNakamaAuthSucceeded);
-
-			if (Nakama->IsLoggedIn())
-			{
-				HandleNakamaAuthSucceeded(Nakama->GetNakamaUserId());
-				return;
-			}
-
-			if (!Nakama->RestoreCachedSession())
-			{
-				Nakama->LoginAsGuest();
-			}
-		}
-	}
 }
 
 void AMetropiaPlayerController::GameStateReadyBroadcast()

@@ -1,4 +1,8 @@
-﻿#include "MetropiaEnemyCharacterBase.h"
+﻿/*
+* [261015] 플레이어 처치 시 몬스터 태그로 퀘스트 처치 수 통지
+*/
+// @date 2026-10-15
+#include "MetropiaEnemyCharacterBase.h"
 
 #include "Metropia/Vision/MetropiaVisibilityGatedComponent.h"
 #include "Metropia/AI/MetropiaEnemyAIControllerBase.h"
@@ -21,6 +25,7 @@
 #include "Metropia/Components/GAS/MetropiaCombatComponent.h"
 #include "Metropia/Components/GAS/MetropiaLifeStateComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 
@@ -613,6 +618,7 @@ void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 			{
 				SetRandomDropOnDead();
 			}
+			NotifyQuestKilledByPlayer(SourceActor);
 			GetWorldTimerManager().SetTimer(
 				CapsuleLocationSyncTimerHandle,
 				this,
@@ -649,6 +655,20 @@ void AMetropiaEnemyCharacterBase::SetChaseBlocked(bool bBlocked)
 	bBlockChase = bBlocked;
 }
 
+FGameplayTag AMetropiaEnemyCharacterBase::GetMonsterTag() const
+{
+	return GetClass()->GetDefaultObject<AMetropiaEnemyCharacterBase>()->MonsterTag;
+}
+
+void AMetropiaEnemyCharacterBase::NotifyQuestKilledByPlayer(const AActor* SourceActor) const
+{
+	const APawn* SourcePawn = Cast<APawn>(SourceActor);
+	if (IsValid(SourcePawn) && SourcePawn->IsPlayerControlled())
+	{
+		UMetropiaQuestFunctionLibrary::NotifyMonsterKilled(this, GetMonsterTag());
+	}
+}
+
 /**
  * @brief 아이템 드랍 없이 사망시킨다.
  * @details bSkipDropOnDead를 Die 호출 동안만 켠다. 하위 클래스의 Die_Implementation이 일찍 반환해도
@@ -678,7 +698,11 @@ void AMetropiaEnemyCharacterBase::OnHit_Implementation(AActor* SourceActor, AAct
 			blackBoard->SetValueAsVector("TargetPosition", SourceActor->GetActorLocation());
 		}
 
-		SetState(EEnemyState::Hurt);
+		// bBlockHurtState가 켜진 적은 맞아도 현재 상태를 유지한다.
+		if (!bBlockHurtState)
+		{
+			SetState(EEnemyState::Hurt);
+		}
 	}
 
 	// 상태 전이만으로는 맞는 느낌이 나지 않아 물리적 반응을 함께 준다. ( 260908 : KAN-590 )
@@ -687,14 +711,18 @@ void AMetropiaEnemyCharacterBase::OnHit_Implementation(AActor* SourceActor, AAct
 		HitStopComponent->TriggerHitStop();
 	}
 
-	// RPG/수류탄은 제자리에서 밀리는 대신 공중으로 떠서 날아간다. 이미 떠 있는 중이면 처음 상태를 유지한다.
-	if (!bInAirKnockBack)
+	// bBlockHitKnockBack이 켜진 적은 일반/공중 넉백을 모두 건너뛴다. 사망 래그돌 임펄스는 Die에서 따로 준다.
+	if (!bBlockHitKnockBack)
 	{
-		StateBeforeAirKnockBack = StateBeforeHit;
-	}
-	if (!TryLaunchAirKnockBack(SourceActor))
-	{
-		LaunchKnockBackFromAttacker(SourceActor);
+		// RPG/수류탄은 제자리에서 밀리는 대신 공중으로 떠서 날아간다. 이미 떠 있는 중이면 처음 상태를 유지한다.
+		if (!bInAirKnockBack)
+		{
+			StateBeforeAirKnockBack = StateBeforeHit;
+		}
+		if (!TryLaunchAirKnockBack(SourceActor))
+		{
+			LaunchKnockBackFromAttacker(SourceActor);
+		}
 	}
 	MulticastPlayHitOverlay();
 }

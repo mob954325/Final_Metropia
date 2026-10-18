@@ -1,4 +1,8 @@
-﻿#pragma once
+﻿/*
+* [261015] 퀘스트 처치 집계용 몬스터 식별 GameplayTag 추가
+*/
+// @date 2026-10-15
+#pragma once
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
@@ -6,6 +10,7 @@
 #include "Metropia/Interface/MetropiaCombatInterface.h"
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "GameFramework/Character.h"
+#include "Curves/CurveFloat.h" // FRuntimeFloatCurve (DissolveCurve)
 #include "MetropiaEnemyDatas.h"
 #include "MetropiaEnemyStatsDataAsset.h"
 #include "Metropia/MetropiaAbilityTypes.h"
@@ -99,6 +104,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="AI")
 	bool IsChaseBlocked() const { return bBlockChase; }
+
+	// 몬스터 식별 태그. 시작 후 DT로 덮어쓴 CDO 값을 반환하므로 인스턴스 생성 시점과 무관하다.
+	UFUNCTION(BlueprintPure, Category="Quest")
+	FGameplayTag GetMonsterTag() const;
 
 protected:
 	// 서버를 제외한 모든 클라이언트한테 몽타주 실행 요청
@@ -200,6 +209,16 @@ protected:
 	// 생존 피격 넉백 세기. 사망 래그돌용 KnockBackPower와 단위도 목적도 달라서 따로 둔다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Combat", meta=(ClampMin="0.0"))
 	float HitKnockBackPower = 260.f;
+
+	// true면 피격당해도 Hurt 상태로 전환하지 않는다. 멧돼지처럼 공격 준비 중 끊기면 안 되는 적에 켠다.
+	// 기본값은 false(기존 동작 유지). 사망 처리에는 영향이 없다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Hit Reaction")
+	bool bBlockHurtState = false;
+
+	// true면 살아있는 적이 피격당해도 밀려나지 않는다. 일반 넉백과 공중 넉백을 모두 막는다.
+	// 기본값은 false(기존 동작 유지). 사망 래그돌 임펄스에는 영향이 없다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Hit Reaction")
+	bool bBlockHitKnockBack = false;
 
 	// Skeletal mesh overlay used for a brief hit flash. Assign in enemy Blueprint defaults.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Hit Reaction")
@@ -319,4 +338,13 @@ private:
 	
 	// === Debug ===
 	void DrawAttackRangeDebug() const;
+
+	friend class UMetropiaMonsterInfoSubsystem;
+
+	// 몬스터 식별 태그. DT_MonsterInfo에 행이 있으면 시작 시 이 BP의 CDO 값이 DT 값으로 바뀐다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Quest", meta = (AllowPrivateAccess = true, Categories = "Monster"))
+	FGameplayTag MonsterTag;
+
+	// 플레이어가 처치했을 때만 퀘스트 처치 수를 알린다. 열차·자폭 등 SourceActor가 플레이어 폰이 아니면 제외한다.
+	void NotifyQuestKilledByPlayer(const AActor* SourceActor) const;
 };

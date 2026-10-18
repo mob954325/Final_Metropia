@@ -1,11 +1,17 @@
 /*
 * [261006] 퀘스트 목록 ListView 아이템용 데이터 객체 추가
+* [261013] 퀘스트 설명과 목표 표시 문구를 분리하여 전달
+* [261015] 완료타입·Count·완료 여부 전달 및 TargetCount 제거
+* [261015] 완료타입 기본값을 ITEM_COUNT로 변경
 */
 // @date 2026-10-06
+// @date 2026-10-13
+// @date 2026-10-15
 #pragma once
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "Metropia/Quest/MetropiaQuestTypes.h"
 #include "MetropiaQuestEntryData.generated.h"
 
 /**
@@ -23,6 +29,10 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
 	FText Title;
 
+	// 퀘스트 설명
+	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
+	FText Description;
+
 	// 퀘스트 목표 내용
 	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
 	FText Objective;
@@ -31,7 +41,17 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
 	int32 CurrentCount = 0;
 
-	// 목표 달성 카운트
+	// 퀘스트 완료타입
 	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
-	int32 TargetCount = 0;
+	EMetropiaQuestCompleteType CompleteType = EMetropiaQuestCompleteType::ITEM_COUNT;
+
+	// 목표 달성 카운트
+	// [261015] COUNT 조건의 Count를 전달한다.
+	// [261015] ITEM_COUNT·KILL_COUNT의 Count를 전달한다.
+	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
+	int32 Count = 1;
+
+	// 서브시스템에서 판정한 완료 여부
+	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
+	bool bCompleted = false;
 };

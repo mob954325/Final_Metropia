@@ -146,7 +146,9 @@ void UMetropiaLifeStateComponent::HandleDeath()
 		}
 	}
 
-	if (USkeletalMeshComponent* MeshComponent = Character->GetMesh())
+	// 사망 애니메이션으로 쓰러지는 플레이어는 메시를 애님에 맡긴다. ( KAN-978 )
+	USkeletalMeshComponent* MeshComponent = bMeshRagdollOnDeath ? Character->GetMesh() : nullptr;
+	if (MeshComponent)
 	{
 		MeshComponent->SetSimulatePhysics(true);
 		MeshComponent->SetEnableGravity(true);

@@ -47,6 +47,7 @@
 #include "MetropiaTrainArea.generated.h"
 
 class UArrowComponent;
+class AMeropiaScreenDoorActor;
 class AMetropiaEnemySpawnerActor;
 class ATargetPoint;
 class ATriggerBox;
@@ -234,9 +235,6 @@ private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USplineComponent> moveSpline;
 	
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UBoxComponent> moveSplineTriggerBox; // (미사용) 구 이동 트리거. 출발은 OnBackEntryDelayCompleted 후 타이머로 대체됨. BP 에셋 호환을 위해 컴포넌트만 유지
-
 	// 레벨에 배치된 별도의 라이트 액터를 TrainArea 인스턴스에서 지정한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<AActor> lightActorA;
@@ -340,9 +338,38 @@ private:
 	void OnFrontExitTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
 		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
 
-	// 현재 상태(Entry 안에 있고 Exit 안에 없는가)에 맞춰 타이머를 시작/유지/취소한다.
+	// 승차 / 하차 조건을 다시 평가해 Back / Front 문 타이머를 시작/유지/취소한다. (볼륨 오버랩, 점유 변화, 상태 전환 시 호출)
+	void RefreshDoorTimers();
+
+	// 각 문 타이머. 문이 승차 문이면 승차 조건, 하차 문이면 하차 조건을 따른다. (정방향 = Back 승차 / Front 하차)
 	void UpdateBackEntryTimer();
 	void UpdateFrontEntryTimer();
+
+	// 승차 조건 : 승차 문이 열려 있고(출발 전), 승차 Entry 트리거와 CheckInsideTriggerVolume 안에 있으며, 승차 문턱(Exit)에는 없다.
+	bool IsBoardingConditionMet() const;
+
+	// 하차 조건 : 종점 도착 후, 하차 Entry 트리거를 지나갔고(래치), CheckInsideTriggerVolume 안에 없으며, 하차 문턱(Exit)에도 없다.
+	bool IsAlightingConditionMet() const;
+
+	// 하차 Entry 트리거 통과 래치 갱신. (AlightingScreenDoors가 지정되지 않은 열차의 폴백 경로)
+	// 하차 대기 중 하차 Entry 볼륨에 닿으면 켠다. 열차 안으로 다시 들어오면 UpdateInsideOccupancy에서 끈다.
+	void UpdateAlightingPassedLatch();
+
+	// 유효한 하차 스크린도어가 하나라도 지정되어 있는지 여부. 지정된 열차는 스크린도어 접촉으로 하차를 판정한다.
+	bool HasAlightingScreenDoors() const;
+
+	// 하차 스크린도어들의 접촉 트리거를 켜거나 끈다. (종점 도착 후 켜고, 하차 완료 후 끈다.)
+	void SetAlightingScreenDoorTriggersEnabled(bool bEnabled);
+
+	// 하차 스크린도어 접촉 시 호출. 하차 대기 중이면 하차 래치를 켠다.
+	UFUNCTION()
+	void OnAlightingScreenDoorTouched(AMeropiaScreenDoorActor* ScreenDoor);
+
+	// 플레이어가 CheckInsideTriggerVolume 안에 있는지 판정한다. (플레이어 Pawn 위치가 볼륨 안에 있는지로 판정. 충돌 채널 설정과 무관)
+	bool IsPlayerInsideTrainVolume() const;
+
+	// 점유 상태(bInsideTrain)를 갱신하고, 바뀌었으면 타이머를 다시 평가한다.
+	void UpdateInsideOccupancy();
 
 	// 타이머 만료 시 BP 이벤트 호출
 	void OnBackEntryTimerEnd();
@@ -379,6 +406,22 @@ private:
 	bool bInFrontEntry = false;
 	bool bInFrontExit = false;
 
+	// 플레이어가 CheckInsideTriggerVolume(열차 내부) 안에 있는지 여부
+	bool bInsideTrain = false;
+
+	// 종점에서 하차하는 쪽 승강장의 스크린도어들. (레벨에 배치한 AMeropiaScreenDoorActor를 인스턴스에서 지정한다.)
+	// 지정하면 종점 도착 후 이 스크린도어의 접촉 트리거에 플레이어가 닿는 것으로 하차를 판정하고,
+	// 하차 Entry 역할 볼륨(정방향 = FrontCharacterTriggerVolume, 역방향 = BackExitTriggerVolume)은 충돌을 끈다.
+	// 비워두면 기존처럼 하차 Entry 역할 볼륨 통과로 판정한다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true"))
+	TArray<TObjectPtr<AMeropiaScreenDoorActor>> AlightingScreenDoors;
+
+	// 승차 문이 닫히기 시작했는지 여부. 한 번 닫힌 뒤에는 Back/Front 트리거에 다시 닿아도 승차 문 닫기 이벤트를 반복 호출하지 않는다.
+	bool bBoardingDone = false;
+
+	// 종점 도착 후 하차 Entry 트리거를 지나갔는지 여부 (래치). 열차 안으로 다시 들어오면 해제된다.
+	bool bAlightingPassed = false;
+
 	// 종점 도착 후 하차 대기 중인지 여부. OnAlightingDelayCompleted를 도착 전/중복으로 호출하지 않기 위한 플래그
 	bool bWaitingForAlighting = false;
 
@@ -390,7 +433,8 @@ public:
 	void PlayTrainSound(FName SoundId);
 	void PlayCameraShake(TSubclassOf<UCameraShakeBase> CameraShakeClass);
 	void StartTrainRideCameraShake();
-	void StopTrainRideCameraShake();
+	// bImmediately가 false면 쉐이크의 복귀 시간 동안 원래 자리로 돌아온다. 액터가 사라질 때만 true로 끊는다. ( KAN-968 )
+	void StopTrainRideCameraShake(bool bImmediately = false);
 	TWeakObjectPtr<UCameraShakeBase> ActiveTrainRideCameraShake;
 	
 	// 열차 출발 할 때 소리 ID

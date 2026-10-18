@@ -1,4 +1,8 @@
 /*
+* [261014] EnemyBase 초기 탐색 및 생성/종료 이벤트 기반 미니맵 아이콘 등록으로 변경
+*/
+// @date 2026-10-14
+/*
 * [261005] 미니맵 캡처 좌표 기준 플레이어 아이콘 회전 함수 추가
 */
 // @date 2026-10-05
@@ -14,11 +18,13 @@
  * 자세한 요구사항은 TeachAgent/260513_1509_MinimapPawn생명주기설계.md 확인하기.
  * 현재는 프로토타입이 우선이라 생각함. 작업은 후순위
  */
+// [261014] 위 TODO는 이전 플레이어 등록 구조의 기록입니다. 현재는 적 액터의 생명주기에 맞춰 등록/제거합니다.
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Engine/EngineTypes.h"
 #include "MetropiaWorldMinimapWidget.generated.h"
 
 class UCanvasPanelSlot;
@@ -27,6 +33,9 @@ class UImage;
 class UBorder;
 class USceneCaptureComponent2D;
 class UTextureRenderTarget2D;
+class AMetropiaEnemyCharacterBase;
+class ULevel;
+class UWorld;
 
 USTRUCT()
 struct FMinimapPlayerIconEntry
@@ -50,10 +59,11 @@ public:
 	virtual void NativeDestruct() override;
 	
 	// 변수
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PlayerIcon")
+	// 기존 블루프린트에 저장된 아이콘 설정을 적 아이콘으로 재사용합니다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EnemyIcon", meta=(DisplayName="Enemy Icon"))
 	TSubclassOf<UUserWidget> OtherPlayerIcon;
 	
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PlayerIcon")
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "EnemyIcon", meta=(DisplayName="Enemy Icon Size"))
 	FVector2D OtherPlayerIconSize{32.0f, 32.0f};
 	
 	// 바인드 위젯
@@ -71,8 +81,12 @@ public:
 	
 public:
 	// 블루프린트 호출가능함수
+	// 기존 블루프린트 호출을 유지하며, 내부에서는 적 위치를 갱신합니다.
 	UFUNCTION(BlueprintCallable)
 	void UpdateOtherPlayerLocation(const USceneCaptureComponent2D* CaptureComponent);
+
+	UFUNCTION(BlueprintCallable, Category = "EnemyIcon")
+	void UpdateEnemyLocation(const USceneCaptureComponent2D* CaptureComponent);
 
 	UFUNCTION(BlueprintCallable)
 	void SetRenderTargetTexture(UTextureRenderTarget2D* RenderTarget2D);
@@ -80,33 +94,32 @@ public:
 private:
 	// Private 변수들
 	UPROPERTY()
-	TMap<TObjectPtr<APlayerState>, FMinimapPlayerIconEntry> PlayerIconMap;
+	TMap<TWeakObjectPtr<AMetropiaEnemyCharacterBase>, FMinimapPlayerIconEntry> EnemyIconMap;
+
+	TWeakObjectPtr<UWorld> RegisteredEnemyWorld;
+	FDelegateHandle EnemySpawnedHandle;
+	FDelegateHandle LevelAddedHandle;
 	
 	UPROPERTY()
 	FAnchors OtherPlayerIconAnchors{0.5f, 0.5f, 0.5f, 0.5f};
 private:
-	UCanvasPanelSlot* AddPlayerIcon(const FVector2D& Size, const FAnchors& Anchors);
+	UCanvasPanelSlot* AddEnemyIcon(const FVector2D& Size, const FAnchors& Anchors);
 	
-	void BindPlayerChangeEvents(AGameStateBase* GameStateBase);
-	void UnBindPlayerChangeEvents(AGameStateBase* GameStateBase);
+	void RegisterEnemies();
+	void ClearEnemyIcons();
+	void RegisterEnemy(AMetropiaEnemyCharacterBase* Enemy);
+	void HandleActorSpawned(AActor* SpawnedActor);
+	void HandleLevelAdded(ULevel* Level, UWorld* World);
 	void MoveToCanvasLocation(const FAnchors& Anchors, UCanvasPanelSlot* CanvasPanelSlot, const FVector2D& Position);
 	bool TryProjectPawnToMinimap(const APawn* PlayerPawn, const USceneCaptureComponent2D* CaptureComponent, FVector2D& OutNDCPosition) const;
 	void UpdatePlayerIconRotation(const APawn* PlayerPawn, const USceneCaptureComponent2D* CaptureComponent, UWidget* IconWidget) const;
 	
 	// 델리게이트 바인딩용 함수들
 	UFUNCTION()
-	void AssignPlayerStates(APlayerState* PlayerState, AGameStateBase* GameStateBase);
-	UFUNCTION()
-	void DeAssignPlayerStates();
-	
-	UFUNCTION()
-	void OnPlayerAdd(APlayerState* PlayerState);
-	
-	UFUNCTION()
-	void OnPlayerRemove(APlayerState* PlayerState);
+	void OnEnemyEndPlay(AActor* EnemyActor, EEndPlayReason::Type EndPlayReason);
 	
 	// Validation 함수
-	bool IsValidPlayerIcon(APlayerState* PlayerState, const FMinimapPlayerIconEntry& IconEntry, APawn* PlayerPawn);
+	bool IsValidEnemyIcon(const AMetropiaEnemyCharacterBase* Enemy, const FMinimapPlayerIconEntry& IconEntry);
 	void LogMinimapWarning(const FString& Message) const;
 	
 };

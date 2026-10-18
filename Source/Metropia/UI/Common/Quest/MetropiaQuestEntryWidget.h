@@ -2,8 +2,10 @@
 * [261006] 퀘스트 목록 엔트리 위젯 베이스 클래스 추가 (IUserObjectListEntry 구현)
 * [261006] 리스트 아이템 데이터를 받아 제목/목표/카운트 텍스트 표시
 * [261006] 퀘스트 완료 시 색상 비활성화, Image_Check 표시, Image_Icon 숨김 처리
+* [261013] Text_Description 바인딩 추가 및 설명/목표 문구 분리 표시
 */
 // @date 2026-10-06
+// @date 2026-10-13
 #pragma once
 
 #include "CoreMinimal.h"
@@ -19,6 +21,7 @@ class UTextBlock;
  * @details ListView의 EntryWidgetClass로 쓰려면 IUserObjectListEntry 구현이 필요하다.
  *			WBP_QuestEntryWidget의 부모 클래스로 지정한다.
  *			아이템(UMetropiaQuestEntryData)의 제목, 목표 내용, "( 현재 / 목표 )" 카운트를 텍스트로 표시한다.
+ *			퀘스트 설명은 Text_Description에, 목표 표시 문구는 Text_Objective에 각각 표시한다.
  *			퀘스트가 완료(현재 카운트 >= 목표 카운트)되면 텍스트와 Image_Icon을 비활성 색상으로 바꾸고,
  *			Image_Check를 Visible, Image_Icon을 Hidden으로 바꾼다. 미완료면 활성 색상, Image_Check Hidden, Image_Icon Visible이다.
  */
@@ -34,6 +37,10 @@ protected:
 	// 퀘스트 제목
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
 	TObjectPtr<UTextBlock> Text_Title;
+
+	// 퀘스트 설명
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	TObjectPtr<UTextBlock> Text_Description;
 
 	// 퀘스트 목표 내용
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))

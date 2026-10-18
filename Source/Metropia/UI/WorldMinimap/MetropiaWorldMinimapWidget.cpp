@@ -1,4 +1,9 @@
 /*
+* [261014] PlayerState 대신 EnemyBase를 등록하고 생성/종료 및 스트리밍에 맞춰 아이콘 갱신
+* [261014] 사망 상태인 적은 등록을 제외하고 갱신 시 아이콘 및 종료 이벤트 바인딩 제거
+*/
+// @date 2026-10-14
+/*
 * [261005] 플레이어 방향을 미니맵 캡처 좌표로 변환하여 본인 및 다른 플레이어 아이콘 회전 반영
 */
 // @date 2026-10-05
@@ -11,27 +16,30 @@
 #include "Kismet/KismetSystemLibrary.h"
 
 #include "Engine/TextureRenderTarget2D.h"
-#include "GameFramework/PlayerState.h"
-#include "Kismet/GameplayStatics.h"
-#include "Metropia/Game/Dungeon/MetropiaDungeonGameState.h"
-#include "Metropia/Player/MetropiaPlayerController.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
+#include "Metropia/Interface/MetropiaCombatInterface.h"
 
 #include "Components/SceneCaptureComponent2D.h"
 #include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 
 // 다른 플레이어 아이콘을 Minimap의 캔버스에 추가하는 함수
-UCanvasPanelSlot* UMetropiaWorldMinimapWidget::AddPlayerIcon(const FVector2D& Size, const FAnchors& Anchors)
+// [261014] 기존 아이콘 클래스를 적 아이콘으로 재사용합니다.
+UCanvasPanelSlot* UMetropiaWorldMinimapWidget::AddEnemyIcon(const FVector2D& Size, const FAnchors& Anchors)
 {
 	// UCanvasPanelSlot 생성실패시
 	if (!MinimapCanvas)
 	{
-		LogMinimapWarning(TEXT("AddPlayerIcon : MinimapCanvas Is Null!!"));
+		LogMinimapWarning(TEXT("AddEnemyIcon : MinimapCanvas Is Null!!"));
 		return nullptr;
 	}
 
 	if (!OtherPlayerIcon)
 	{
-		LogMinimapWarning(TEXT("AddPlayerIcon : OtherPlayerIcon Class Is Null!!"));
+		LogMinimapWarning(TEXT("AddEnemyIcon : Enemy Icon Class Is Null!!"));
 		return nullptr;
 	}
 	
@@ -44,12 +52,13 @@ UCanvasPanelSlot* UMetropiaWorldMinimapWidget::AddPlayerIcon(const FVector2D& Si
 			CanvasPanelSlot->SetSize(Size);
 			CanvasPanelSlot->SetAnchors(Anchors);
 			CanvasPanelSlot->SetAlignment(FVector2D(0.5f, 0.5f));
+			IconWidget->SetVisibility(ESlateVisibility::Collapsed);
 		}
 
 		return CanvasPanelSlot;
 	}
 	
-	LogMinimapWarning(TEXT("AddPlayerIcon : Icon Widget Create Failed!!"));
+	LogMinimapWarning(TEXT("AddEnemyIcon : Icon Widget Create Failed!!"));
 	return nullptr;
 }
 
@@ -58,23 +67,15 @@ void UMetropiaWorldMinimapWidget::NativeConstruct()
 	Super::NativeConstruct();
 	
 	// PC 델리게이트에 초기화함수 바인드
-	if (AMetropiaPlayerController* PC = Cast<AMetropiaPlayerController>(GetOwningPlayer()))
-	{
-		PC->OnLocalPlayerStateReady.AddDynamic(this, &UMetropiaWorldMinimapWidget::AssignPlayerStates);
-		
-		// PlayerState 변경 이벤트 바인딩
-		BindPlayerChangeEvents(UGameplayStatics::GetGameState(GetWorld()));
-	}
-	else
-	{
-		LogMinimapWarning(TEXT("NativeConstruct : PlayerController Cast Failed!!"));
-	}
+	// PlayerState 변경 이벤트 바인딩
+	// [261014] 위 초기화/이벤트 경로를 적 액터 탐색 및 생성 이벤트로 교체합니다.
+	RegisterEnemies();
 }
 
 void UMetropiaWorldMinimapWidget::NativeDestruct()
 {
 	// 언바인드
-	DeAssignPlayerStates();
+	ClearEnemyIcons();
 	
 	Super::NativeDestruct();
 }
@@ -124,38 +125,58 @@ void UMetropiaWorldMinimapWidget::MoveToCanvasLocation(const FAnchors& Anchors, 
 
 void UMetropiaWorldMinimapWidget::UpdateOtherPlayerLocation(const USceneCaptureComponent2D* CaptureComponent)
 {
+	UpdateEnemyLocation(CaptureComponent);
+}
+
+void UMetropiaWorldMinimapWidget::UpdateEnemyLocation(const USceneCaptureComponent2D* CaptureComponent)
+{
 	if (!CaptureComponent)
 	{
-		LogMinimapWarning(TEXT("UpdateOtherPlayerLocation : CaptureComponent Is Null!!"));
+		LogMinimapWarning(TEXT("UpdateEnemyLocation : CaptureComponent Is Null!!"));
 		return;
 	}
 
 	// Ortho 아니면 작동안시킬것임
 	if (CaptureComponent->ProjectionType != ECameraProjectionMode::Orthographic)
 	{
-		LogMinimapWarning(TEXT("UpdateOtherPlayerLocation : ProjectionType Is Not Orthographic!!"));
+		LogMinimapWarning(TEXT("UpdateEnemyLocation : ProjectionType Is Not Orthographic!!"));
 		return;
 	}
 	
 	// 텍스쳐타겟 없으면 스킵
 	if (!CaptureComponent->TextureTarget)
 	{
-		LogMinimapWarning(TEXT("UpdateOtherPlayerLocation : TextureTarget Is Null!!"));
+		LogMinimapWarning(TEXT("UpdateEnemyLocation : TextureTarget Is Null!!"));
 		return;
 	}
 
 	// 본인 아이콘도 다른 플레이어와 같은 캡처 기준으로 회전시킵니다.
+	// [261014] 적 아이콘도 동일한 캡처 좌표 기준을 사용합니다.
 	UpdatePlayerIconRotation(GetOwningPlayerPawn(), CaptureComponent, PlayerIconBorder);
 
 	// TMap 돌면서 NDC 좌표 계산
-	for (TPair<TObjectPtr<APlayerState>, FMinimapPlayerIconEntry>& PlayerIconPair : PlayerIconMap)
+	for (auto It = EnemyIconMap.CreateIterator(); It; ++It)
 	{
-		APlayerState* PlayerState = PlayerIconPair.Key;
-		FMinimapPlayerIconEntry& IconEntry = PlayerIconPair.Value;
-		APawn* PlayerPawn = IsValid(PlayerState) ? PlayerState->GetPawn() : nullptr;
+		AMetropiaEnemyCharacterBase* Enemy = It.Key().Get();
+		FMinimapPlayerIconEntry& IconEntry = It.Value();
+		// 사망 상태와 생명 상태 중 먼저 복제된 값을 기준으로 시체 아이콘을 제거합니다.
+		if (!IsValid(Enemy) || Enemy->IsActorBeingDestroyed() ||
+			Enemy->GetState() == EEnemyState::Dead || IMetropiaCombatInterface::Execute_IsDead(Enemy))
+		{
+			if (IsValid(Enemy))
+			{
+				Enemy->OnEndPlay.RemoveDynamic(this, &ThisClass::OnEnemyEndPlay);
+			}
+			if (IsValid(IconEntry.IconWidget))
+			{
+				IconEntry.IconWidget->RemoveFromParent();
+			}
+			It.RemoveCurrent();
+			continue;
+		}
 		
 		// Valid 체크
-		if (!IsValidPlayerIcon(PlayerState, IconEntry, PlayerPawn))
+		if (!IsValidEnemyIcon(Enemy, IconEntry))
 		{
 			// 안보이게 숨김처리
 			if (IsValid(IconEntry.IconWidget))
@@ -167,8 +188,9 @@ void UMetropiaWorldMinimapWidget::UpdateOtherPlayerLocation(const USceneCaptureC
 		}
 
 		FVector2D NDCPosition;
-		if (!TryProjectPawnToMinimap(PlayerPawn, CaptureComponent, NDCPosition))
+		if (!TryProjectPawnToMinimap(Enemy, CaptureComponent, NDCPosition))
 		{
+			IconEntry.IconWidget->SetVisibility(ESlateVisibility::Collapsed);
 			continue;
 		}
 
@@ -186,7 +208,7 @@ void UMetropiaWorldMinimapWidget::UpdateOtherPlayerLocation(const USceneCaptureC
 		{
 			IconEntry.IconWidget->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 			MoveToCanvasLocation(OtherPlayerIconAnchors, IconEntry.CanvasPanelSlot, NDCPosition);
-			UpdatePlayerIconRotation(PlayerPawn, CaptureComponent, IconEntry.IconWidget);
+			UpdatePlayerIconRotation(Enemy, CaptureComponent, IconEntry.IconWidget);
 		}
 	}
 }
@@ -212,39 +234,26 @@ void UMetropiaWorldMinimapWidget::SetRenderTargetTexture(UTextureRenderTarget2D*
 	}
 }
 
-void UMetropiaWorldMinimapWidget::BindPlayerChangeEvents(AGameStateBase* GameStateBase)
+void UMetropiaWorldMinimapWidget::RegisterEnemies()
 {
-	if (!GameStateBase)
+	ClearEnemyIcons();
+	UWorld* World = GetWorld();
+	if (!World)
 	{
-		LogMinimapWarning(TEXT("BindPlayerChangeEvents : GameStateBase Is Null!!"));
+		LogMinimapWarning(TEXT("RegisterEnemies : World Is Null!!"));
 		return;
 	}
 	
 	// GameState 델리게이트 바인딩
-	if (AMetropiaDungeonGameState* GS = Cast<AMetropiaDungeonGameState>(GameStateBase))
-	{
-		GS->OnPlayerStateAddedDelegate.AddDynamic(this, &UMetropiaWorldMinimapWidget::OnPlayerAdd);
-		GS->OnPlayerStateRemovedDelegate.AddDynamic(this, &UMetropiaWorldMinimapWidget::OnPlayerRemove);
-	}
-	else
-	{
-		UE_LOG(LogTemp, Error, TEXT("UMetropiaWorldMinimapWidget::BindPlayerChangeEvents : GameState Cast Failed !!"));
-	}
-}
+	// [261014] GameState 대신 현재 월드의 적 생성 및 레벨 추가 이벤트를 구독합니다.
+	RegisteredEnemyWorld = World;
+	EnemySpawnedHandle = World->AddOnActorSpawnedHandler(
+		FOnActorSpawned::FDelegate::CreateUObject(this, &ThisClass::HandleActorSpawned));
+	LevelAddedHandle = FWorldDelegates::LevelAddedToWorld.AddUObject(this, &ThisClass::HandleLevelAdded);
 
-void UMetropiaWorldMinimapWidget::UnBindPlayerChangeEvents(AGameStateBase* GameStateBase)
-{
-	if (!GameStateBase)
+	for (TActorIterator<AMetropiaEnemyCharacterBase> It(World); It; ++It)
 	{
-		LogMinimapWarning(TEXT("UnBindPlayerChangeEvents : GameStateBase Is Null!!"));
-		return;
-	}
-	
-	// GameState 델리게이트 언바인딩
-	if (AMetropiaDungeonGameState* GS = Cast<AMetropiaDungeonGameState>(GameStateBase))
-	{
-		GS->OnPlayerStateAddedDelegate.RemoveDynamic(this, &UMetropiaWorldMinimapWidget::OnPlayerAdd);
-		GS->OnPlayerStateRemovedDelegate.RemoveDynamic(this, &UMetropiaWorldMinimapWidget::OnPlayerRemove);
+		RegisterEnemy(*It);
 	}
 }
 
@@ -254,80 +263,105 @@ void UMetropiaWorldMinimapWidget::UnBindPlayerChangeEvents(AGameStateBase* GameS
  * 근데 난 PlayerState로 본인캐릭터 구분을 함. 끄아악.
  * 그래서 PS가 준비됐을떄 초기화시키려고 Construct에 델리게이트만 바인딩하는거임
 */ 
-void UMetropiaWorldMinimapWidget::AssignPlayerStates(APlayerState* PlayerState, AGameStateBase* GameStateBase)
-{
-	if (!PlayerState)
-	{
-		LogMinimapWarning(TEXT("AssignPlayerStates : PlayerState Is Null!!"));
-		return;
-	}
-	
-	if (!GameStateBase)
-	{
-		LogMinimapWarning(TEXT("AssignPlayerStates : GameStateBase Is Null!!"));
-		return;
-	}
-	
-	// TMap에 플레이어 등록
-	for (const auto& player : GameStateBase->PlayerArray)
-	{
-		OnPlayerAdd(player);
-	}
-}
-
-void UMetropiaWorldMinimapWidget::DeAssignPlayerStates()
+// [261014] 위 주석은 이전 초기화 방식의 기록입니다. 적 등록은 PlayerState 준비 여부와 무관합니다.
+void UMetropiaWorldMinimapWidget::ClearEnemyIcons()
 {
 	// 이벤트 언바인딩
-	UnBindPlayerChangeEvents(UGameplayStatics::GetGameState(GetWorld()));
+	// GameState 델리게이트 언바인딩
+	// [261014] 현재는 월드 이벤트와 각 적의 종료 이벤트를 해제합니다.
+	if (UWorld* World = RegisteredEnemyWorld.Get())
+	{
+		if (EnemySpawnedHandle.IsValid())
+		{
+			World->RemoveOnActorSpawnedHandler(EnemySpawnedHandle);
+		}
+	}
+	EnemySpawnedHandle.Reset();
+	FWorldDelegates::LevelAddedToWorld.Remove(LevelAddedHandle);
+	LevelAddedHandle.Reset();
+	RegisteredEnemyWorld.Reset();
+
+	for (auto& EnemyIconPair : EnemyIconMap)
+	{
+		if (AMetropiaEnemyCharacterBase* Enemy = EnemyIconPair.Key.Get())
+		{
+			Enemy->OnEndPlay.RemoveDynamic(this, &ThisClass::OnEnemyEndPlay);
+		}
+		if (IsValid(EnemyIconPair.Value.IconWidget))
+		{
+			EnemyIconPair.Value.IconWidget->RemoveFromParent();
+		}
+	}
 	
 	// 플레이어 TMap 초기화
 	// 그냥 비워버리면 내용물은 GC가 알아서 삭제해주겠지? 위험한 생각인가
-	PlayerIconMap.Empty();
+	// [261014] 적 TMap을 비우기 전에 실제 캔버스 아이콘과 바인딩도 제거합니다.
+	EnemyIconMap.Empty();
 }
 
-void UMetropiaWorldMinimapWidget::OnPlayerAdd(APlayerState* PlayerState)
+void UMetropiaWorldMinimapWidget::RegisterEnemy(AMetropiaEnemyCharacterBase* Enemy)
 {
-	if (!PlayerState)
+	if (!IsValid(Enemy) || Enemy->IsActorBeingDestroyed() || Enemy->GetWorld() != RegisteredEnemyWorld.Get() ||
+		Enemy->GetState() == EEnemyState::Dead || IMetropiaCombatInterface::Execute_IsDead(Enemy))
 		return;
 		
 	// 포함중이면 무시
-	if (PlayerIconMap.Contains(PlayerState))
+	const TWeakObjectPtr<AMetropiaEnemyCharacterBase> EnemyKey(Enemy);
+	if (EnemyIconMap.Contains(EnemyKey))
 		return;
 	
 	// 본인 PlayerState가 입력값과 같으면 무시
-	if (APlayerController* PC = GetOwningPlayer())
-	{
-		if (PlayerState == PC->PlayerState)
-		{
-			LogMinimapWarning(TEXT("OnPlayerAdd : Same Player Added!!"));
-			return;
-		}
-	}
+	// [261014] EnemyBase만 전달받으므로 PlayerState 비교가 필요하지 않습니다.
 	
 	// TMap에 추가
-	if (UCanvasPanelSlot* PlayerIconSlot = AddPlayerIcon(OtherPlayerIconSize, OtherPlayerIconAnchors))
+	// TMap에 플레이어 등록
+	// [261014] 등록 키는 플레이어가 아닌 적 액터의 약한 참조입니다.
+	if (UCanvasPanelSlot* EnemyIconSlot = AddEnemyIcon(OtherPlayerIconSize, OtherPlayerIconAnchors))
 	{
 		FMinimapPlayerIconEntry IconEntry;
-		IconEntry.CanvasPanelSlot = PlayerIconSlot;
-		IconEntry.IconWidget = PlayerIconSlot->GetContent();
-		PlayerIconMap.Add(PlayerState, IconEntry);
+		IconEntry.CanvasPanelSlot = EnemyIconSlot;
+		IconEntry.IconWidget = EnemyIconSlot->GetContent();
+		EnemyIconMap.Add(EnemyKey, IconEntry);
+		Enemy->OnEndPlay.AddUniqueDynamic(this, &ThisClass::OnEnemyEndPlay);
 	}
 }
 
-void UMetropiaWorldMinimapWidget::OnPlayerRemove(APlayerState* PlayerState)
+void UMetropiaWorldMinimapWidget::HandleActorSpawned(AActor* SpawnedActor)
 {
-	if (!PlayerState)
+	RegisterEnemy(Cast<AMetropiaEnemyCharacterBase>(SpawnedActor));
+}
+
+void UMetropiaWorldMinimapWidget::HandleLevelAdded(ULevel* Level, UWorld* World)
+{
+	if (!Level || World != RegisteredEnemyWorld.Get())
+	{
+		return;
+	}
+
+	// 스트리밍으로 추가된 레벨의 배치 적도 등록합니다.
+	for (AActor* Actor : Level->Actors)
+	{
+		RegisterEnemy(Cast<AMetropiaEnemyCharacterBase>(Actor));
+	}
+}
+
+void UMetropiaWorldMinimapWidget::OnEnemyEndPlay(AActor* EnemyActor, EEndPlayReason::Type EndPlayReason)
+{
+	AMetropiaEnemyCharacterBase* Enemy = Cast<AMetropiaEnemyCharacterBase>(EnemyActor);
+	if (!Enemy)
 		return;
 	
 	// 이 로컬에서 캐싱중인지 확인 -> 삭제
-	if (FMinimapPlayerIconEntry* IconEntry = PlayerIconMap.Find(PlayerState))
+	const TWeakObjectPtr<AMetropiaEnemyCharacterBase> EnemyKey(Enemy);
+	if (FMinimapPlayerIconEntry* IconEntry = EnemyIconMap.Find(EnemyKey))
 	{
-		if (MinimapCanvas && IconEntry->IconWidget)
+		if (IsValid(IconEntry->IconWidget))
 		{
-			MinimapCanvas->RemoveChild(IconEntry->IconWidget);
+			IconEntry->IconWidget->RemoveFromParent();
 		}
-		PlayerIconMap.Remove(PlayerState);
+		EnemyIconMap.Remove(EnemyKey);
 	}
+	Enemy->OnEndPlay.RemoveDynamic(this, &ThisClass::OnEnemyEndPlay);
 }
 
 bool UMetropiaWorldMinimapWidget::TryProjectPawnToMinimap(const APawn* PlayerPawn, const USceneCaptureComponent2D* CaptureComponent,
@@ -409,34 +443,30 @@ void UMetropiaWorldMinimapWidget::LogMinimapWarning(const FString& Message) cons
 	UE_LOG(LogTemp, Warning, TEXT("%s"), *LogMessage);
 }
 
-bool UMetropiaWorldMinimapWidget::IsValidPlayerIcon(APlayerState* PlayerState, const FMinimapPlayerIconEntry& IconEntry, APawn* PlayerPawn)
+bool UMetropiaWorldMinimapWidget::IsValidEnemyIcon(const AMetropiaEnemyCharacterBase* Enemy, const FMinimapPlayerIconEntry& IconEntry)
 {
-	if (!PlayerState)
+	if (!IsValid(Enemy))
 	{
-		LogMinimapWarning(TEXT("UpdateOtherPlayerLocation : PlayerState Is Null!!"));
 		return false;
 	}
 
-	if (!IconEntry.CanvasPanelSlot)
+	if (!IsValid(IconEntry.CanvasPanelSlot))
 	{
-		LogMinimapWarning(TEXT("UpdateOtherPlayerLocation : CanvasPanelSlot Is Null!!"));
-		return false;
-	}
-
-		
-	if (!IconEntry.IconWidget)
-	{
-		LogMinimapWarning(TEXT("UpdateOtherPlayerLocation : IconWidget Is Null!!"));
+		LogMinimapWarning(TEXT("UpdateEnemyLocation : CanvasPanelSlot Is Null!!"));
 		return false;
 	}
 
 		
-	if (!PlayerPawn)
+	if (!IsValid(IconEntry.IconWidget))
 	{
-		// Log 스팸을 막기위한 조치
-		// LogMinimapWarning(TEXT("UpdateOtherPlayerLocation : PlayerPawn Is Null!!"));
+		LogMinimapWarning(TEXT("UpdateEnemyLocation : IconWidget Is Null!!"));
 		return false;
 	}
+
+		
+	// Log 스팸을 막기위한 조치
+	// LogMinimapWarning(TEXT("UpdateOtherPlayerLocation : PlayerPawn Is Null!!"));
+	// [261014] 유효하지 않은 적은 위치 갱신에서 제거하며 반복 로그를 남기지 않습니다.
 	
 	// 정상
 	return true;

@@ -1,4 +1,8 @@
 /*
+* [261014] 디자이너 컴포넌트를 갖춘 위젯 블루프린트 지정 필수로 변경
+* @date 2026-10-14
+* [261013] 호출 성공·도착·실패에 탈출 타이머 위젯 연결 및 실제 남은 시간 조회 추가
+* @date 2026-10-13
 * [261006] 엘리베이터 호출 경고와 탈출 준비 안내 문구 및 효과 행 설정 추가
 * [261006] 안내 문구 직접 보유를 문구 DT RowName 지정으로 변경
 * @date 2026-10-06
@@ -13,6 +17,7 @@
 class ALevelSequenceActor;
 class ULevelSequencePlayer;
 class AMetropiaEnemySpawnerActor;
+class UMetropiaEscapeTimerWidget;
 
 UENUM(BlueprintType)
 enum class EMetropiaExitCompletionCondition : uint8
@@ -32,6 +37,17 @@ public:
 	AMetropiaExitCallButtonActor();
 
 	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
+
+	UFUNCTION(BlueprintPure, Category="Exit|Timer")
+	double GetExitCallRemainingTime() const;
+
+	UFUNCTION(BlueprintPure, Category="Exit|Timer")
+	bool HasExitCallTimeLimit() const;
+
+	// [261013 이전 방식] 비어 있으면 기본 C++ 위젯을 사용한다. 블루프린트에서 폰트와 리소스를 변경할 수 있다.
+	// [261014] 디자이너에서 배치한 BindWidget 컴포넌트를 가진 WBP를 지정한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Exit|Timer")
+	TSubclassOf<UMetropiaEscapeTimerWidget> EscapeTimerWidgetClass;
 
 	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "Exit|Wave")
 	TObjectPtr<AMetropiaEnemySpawnerActor> WaveSpawner;
@@ -81,6 +97,14 @@ protected:
 	FName InteractionSFXID = NAME_None;
 
 private:
+	void ShowEscapeTimer(AActor* Interactor);
+	void RemoveEscapeTimer();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMetropiaEscapeTimerWidget> EscapeTimerWidget;
+
+	double ExitCallEndTime = 0.0;
+
 	void StartWaitingSequence();
 	void StopWaitingSequence();
 

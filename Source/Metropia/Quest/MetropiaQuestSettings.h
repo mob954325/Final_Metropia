@@ -1,7 +1,11 @@
 /*
 * [261001] 퀘스트 DataTable과 진행 DataAsset을 지정하는 프로젝트 세팅 추가
+* [261015] 카테고리별 순서·금액 분기 FlowDataAsset 설정 추가
+* [261015] 영업 종료 버튼에서 완료할 상호작용 퀘스트 ID 목록 설정 추가
+* [261015] 던전 결과창(탈출 성공·실패) 표시 시 완료할 상호작용 퀘스트 ID 목록 설정 추가
 */
 // @date 2026-10-01
+// @date 2026-10-15
 #pragma once
 
 #include "CoreMinimal.h"
@@ -10,6 +14,7 @@
 
 class UDataTable;
 class UMetropiaQuestProgressDataAsset;
+class UMetropiaQuestFlowDataAsset;
 
 /**
  * @brief 퀘스트 세팅 클래스
@@ -28,4 +33,16 @@ public:
 	// 현재 진행 중인 퀘스트와 달성 카운트를 기록할 DataAsset
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest")
 	TSoftObjectPtr<UMetropiaQuestProgressDataAsset> ProgressDataAsset;
+
+	// 카테고리별 진행 순서와 금액 반복 분기. 미지정이면 자동 플로우를 시작하지 않는다.
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest")
+	TSoftObjectPtr<UMetropiaQuestFlowDataAsset> FlowDataAsset;
+
+	// 영업 종료 버튼을 누르면 이 중 활성인 INTERACT 퀘스트를 완료한다. 비어 있으면 통지하지 않는다.
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest|Cooking")
+	TArray<FName> BusinessFinishedQuestIds;
+
+	// 던전 결과창(탈출 성공·실패 모두)이 뜨면 이 중 활성인 INTERACT 퀘스트를 완료한다. 비어 있으면 통지하지 않는다.
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest|Dungeon")
+	TArray<FName> EscapeFinishedQuestIds;
 };

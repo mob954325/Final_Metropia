@@ -7,11 +7,45 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
 #include "TimerManager.h"
+#include "CableComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Metropia/Components/Character/Enemy/MetropiaSpiderDescentComponent.h"
 
 AMetropiaEnemyCeilingSpider::AMetropiaEnemyCeilingSpider()
 {
 	AIControllerClass = AMetropiaEnemyCeilingSpiderAIController::StaticClass();
 	bBlockChase = true; // 피격/거미줄로 활성화되기 전에는 Idle로 대기하며 추격하지 않는다.
+
+	WebCable = CreateDefaultSubobject<UCableComponent>(TEXT("WebCable"));
+	WebCable->SetupAttachment(GetRootComponent());
+	WebCable->SetAbsolute(true, true, true);
+	WebCable->CableWidth = 1.2f;
+	WebCable->NumSegments = 24;
+	WebCable->SolverIterations = 12;
+	WebCable->CableGravityScale = 0.08f;
+	WebCable->bEnableStiffness = true;
+	WebCable->bEnableCollision = false;
+	WebCable->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	WebCable->SetCanEverAffectNavigation(false);
+	WebCable->SetVisibility(false);
+	WebCable->PrimaryComponentTick.bStartWithTickEnabled = false;
+	WebCable->ComponentTags.Add(TEXT("IgnoreVisibilityGating"));
+	SpiderDescentComponent = CreateDefaultSubobject<UMetropiaSpiderDescentComponent>(TEXT("SpiderDescentComponent"));
+	SpiderDescentComponent->OnDescentFinished.AddUObject(this, &ThisClass::CompleteSpiderActivation);
+}
+
+void AMetropiaEnemyCeilingSpider::BeginPlay()
+{
+	Super::BeginPlay();
+	// 기존 BP에서도 원형이 아닌 실제 인스턴스의 컴포넌트를 사용한다.
+	SpiderDescentComponent = FindComponentByClass<UMetropiaSpiderDescentComponent>();
+	WebCable = FindComponentByClass<UCableComponent>();
+	if (SpiderDescentComponent)
+	{
+		SpiderDescentComponent->OnDescentFinished.RemoveAll(this);
+		SpiderDescentComponent->OnDescentFinished.AddUObject(this, &ThisClass::CompleteSpiderActivation);
+		SpiderDescentComponent->InitializeFadeMaterials();
+	}
 }
 
 void AMetropiaEnemyCeilingSpider::ActivateSpider(AMetropiaCharacter* Player)
@@ -25,6 +59,18 @@ void AMetropiaEnemyCeilingSpider::ActivateSpider(AMetropiaCharacter* Player)
 
 	bIsActivationPending = true;
 	PendingActivationPlayer = Player;
+	if (SpiderDescentComponent && SpiderDescentComponent->bUseCeilingDescent &&
+		(SpiderDescentComponent->GetPhase() == EMetropiaSpiderDescentPhase::Disabled ||
+		 SpiderDescentComponent->GetPhase() == EMetropiaSpiderDescentPhase::Hanging))
+	{
+		// BT와 추격은 하강 및 착지 대기가 끝난 콜백에서만 활성화한다.
+		if (!SpiderDescentComponent->StartDescent(ActivationDelay))
+		{
+			bIsActivationPending = false;
+			PendingActivationPlayer.Reset();
+		}
+		return;
+	}
 	CompleteSpiderActivation();
 }
 
@@ -66,6 +112,14 @@ void AMetropiaEnemyCeilingSpider::OnHit_Implementation(AActor* SourceActor, AAct
 		return;
 	}
 
+	if (SpiderDescentComponent && SpiderDescentComponent->IsSuspended())
+	{
+		// 피격 이펙트는 유지하면서 천장/하강 중의 넉백만 제거한다.
+		GetCharacterMovement()->ClearAccumulatedForces();
+		GetCharacterMovement()->StopMovementImmediately();
+		GetCharacterMovement()->DisableMovement();
+	}
+
 	if (bIsActivated)
 	{
 		if (AMetropiaEnemyCeilingSpiderAIController* SpiderController =
@@ -83,6 +137,10 @@ void AMetropiaEnemyCeilingSpider::Die_Implementation(AActor* SourceActor)
 {
 	bIsActivationPending = false;
 	PendingActivationPlayer.Reset();
+	if (SpiderDescentComponent)
+	{
+		SpiderDescentComponent->CancelDescent();
+	}
 	Super::Die_Implementation(SourceActor);
 }
 void AMetropiaEnemyCeilingSpider::OnSpiderWebTriggered(AMetropiaCharacter* Player)

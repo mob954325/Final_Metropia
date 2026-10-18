@@ -1,14 +1,43 @@
 /*
 * [261001] 퀘스트 DataTable 행 구조체와 진행 중 퀘스트 구조체 추가
 * [261006] 퀘스트 DataTable 행에 퀘스트 제목(Title) 추가
+* [261013] 퀘스트 설명과 별도로 목표 표시 문구(ObjectiveText) 추가
+* [261015] 완료조건 타입·대상 추가 및 TargetCount를 Count로 통합
+* [261015] 외부에서 완료 여부를 설정하는 상호작용 타입 추가
+* [261015] 퀘스트 UI 표시 레벨(Dungeon/Cooking) 설정 추가
+* [261015] 플로우의 완료 유지 중 상태 변경 방지용 잠금 추가
+* [261015] COUNT를 아이템 보유(ITEM_COUNT)·몬스터 처치(KILL_COUNT)로 분리하고 대상 태그 추가
 */
 // @date 2026-10-01
 // @date 2026-10-06
+// @date 2026-10-13
+// @date 2026-10-15
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Engine/DataTable.h"
+#include "GameplayTagContainer.h"
 #include "MetropiaQuestTypes.generated.h"
+
+// 퀘스트를 UI에 표시할 레벨 종류. 완료조건의 목적지 레벨과는 별도 설정이다.
+UENUM(BlueprintType)
+enum class EMetropiaQuestDisplayLevel : uint8
+{
+	Dungeon UMETA(DisplayName="Dungeon"),
+	Cooking UMETA(DisplayName="Cooking")
+};
+
+// 퀘스트 완료조건
+// [261015] COUNT를 ITEM_COUNT·KILL_COUNT로 분리했다. 기존 COUNT 값은 CoreRedirects로 ITEM_COUNT가 된다.
+UENUM(BlueprintType)
+enum class EMetropiaQuestCompleteType : uint8
+{
+	ITEM_COUNT UMETA(DisplayName="아이템 보유"),
+	KILL_COUNT UMETA(DisplayName="몬스터 처치"),
+	REACH_POSITION UMETA(DisplayName="트리거 도달"),
+	SCENE_CHANGE UMETA(DisplayName="레벨 전환"),
+	INTERACT UMETA(DisplayName="상호작용")
+};
 
 /**
  * @brief 퀘스트 정의 DataTable의 행
@@ -27,9 +56,38 @@ struct METROPIA_API FMetropiaQuestTableRow : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FText Description;
 
+	// 퀘스트 목표 표시 문구
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FText Objective;
+
+	// 퀘스트를 UI 목록에 표시할 레벨 종류
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Display")
+	EMetropiaQuestDisplayLevel DisplayLevel = EMetropiaQuestDisplayLevel::Dungeon;
+
+	// 퀘스트 완료조건
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Completion")
+	EMetropiaQuestCompleteType CompleteType = EMetropiaQuestCompleteType::ITEM_COUNT;
+
 	// 퀘스트 완료에 필요한 달성 카운트
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1"))
-	int32 TargetCount = 1;
+	// [261015] ITEM_COUNT·KILL_COUNT 공용 목표 수량이다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Completion", meta=(ClampMin="1", EditCondition="CompleteType == EMetropiaQuestCompleteType::ITEM_COUNT || CompleteType == EMetropiaQuestCompleteType::KILL_COUNT", EditConditionHides))
+	int32 Count = 1;
+
+	// 보유 수량을 합산할 아이템 종류(ItemType). 계층 일치로 비교하며, 비어 있으면 인벤토리의 모든 아이템을 합산한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Completion", meta=(Categories="GameItems", EditCondition="CompleteType == EMetropiaQuestCompleteType::ITEM_COUNT", EditConditionHides))
+	FGameplayTagContainer TargetItemTags;
+
+	// 처치 대상 몬스터 태그. 계층 일치로 비교하며, 비어 있으면 플레이어가 처치한 모든 몬스터를 센다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Completion", meta=(Categories="Monster", EditCondition="CompleteType == EMetropiaQuestCompleteType::KILL_COUNT", EditConditionHides))
+	FGameplayTag TargetMonsterTag;
+
+	// 도달을 알리는 트리거 액터에 별도로 설정한 고유명
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Completion", meta=(EditCondition="CompleteType == EMetropiaQuestCompleteType::REACH_POSITION", EditConditionHides))
+	FName TargetTriggerId;
+
+	// 전환 목적지 레벨의 이름. 에셋 경로와 PIE 접두사는 입력하지 않는다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Completion", meta=(EditCondition="CompleteType == EMetropiaQuestCompleteType::SCENE_CHANGE", EditConditionHides))
+	FName TargetLevelName;
 };
 
 /**
@@ -45,4 +103,8 @@ struct METROPIA_API FMetropiaActiveQuest
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	int32 CurrentCount = 0;
+
+	// 플로우가 완료 후 제거를 기다리는 동안에는 진행값과 완료 상태를 고정한다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
+	bool bCompletionLocked = false;
 };

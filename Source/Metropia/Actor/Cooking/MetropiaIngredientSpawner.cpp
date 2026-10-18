@@ -1,12 +1,15 @@
 /*
 * [261006] 보유 재고 개수 복제 및 아이콘 위젯 개수 표시 추가
+* [261016] 완성 음식을 들고 있으면 재고 차감 전에 재료 집기를 막음
 */
 #include "MetropiaIngredientSpawner.h"
 
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
+#include "Engine/GameInstance.h"
 #include "Net/UnrealNetwork.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
+#include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/UI/Cooking/MetropiaCookingStockIconWidget.h"
 
@@ -81,6 +84,13 @@ bool AMetropiaIngredientSpawner::TryWorldInteract_Implementation(AActor* Interac
 		return false;
 	}
 
+	// 완성 음식을 들고 있으면 재료를 집을 수 없다. 재고를 차감했다 되돌리지 않도록 차감 전에 확인한다.
+	const UMeropiaCookingHeldItemComponent* HeldItemComponent = IsValid(Interactor)
+		? Interactor->FindComponentByClass<UMeropiaCookingHeldItemComponent>() : nullptr;
+	if (IsValid(HeldItemComponent) && !HeldItemComponent->CanHoldTogetherWithItemClass(ItemActorClass))
+	{
+		return false;
+	}
 
 	if (!IsValid(StockSubsystem) || !StockSubsystem->TryConsumeStock(IngredientType))
 	{

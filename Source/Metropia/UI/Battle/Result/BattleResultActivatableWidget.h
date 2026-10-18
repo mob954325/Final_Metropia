@@ -38,6 +38,7 @@ class METROPIA_API UBattleResultActivatableWidget : public UCommonActivatableWid
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 
 	// 계속하기 버튼
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
@@ -58,6 +59,17 @@ protected:
 private:
 	// 실제 결과 BP의 성공 여부 기록을 검증한다.
 	friend class FMetropiaBattleStockResultRecordingTest;
+
+	/**
+	 * 결과창이 떠 있는 동안 어빌리티 입력을 막는 태그를 켜고 끈다. ( 261016 : KAN-992 )
+	 *
+	 * 결과창이 떠도 총과 수류탄이 그대로 발사됐다. 위젯 쪽에서 CommonUI의 입력 설정으로
+	 * 막으려 해도, 성공 결과창은 BP_Exit가 CreateWidget으로 만들어 CommonUI 컨테이너
+	 * 밖에 있기 때문에 걸리지 않는다. 그래서 상태 태그를 켜고 입력이 모이는 쪽에서 막는다.
+	 *
+	 * @param bOpen true면 켜고 false면 끈다.
+	 */
+	void SetBattleResultInputBlocked(bool bOpen);
 
 	// 성공/실패에 맞는 탐험 경로 영상을 컨트롤러에서 받아 한 번 재생한다. 영상이 지정되지 않았거나 열기에 실패하면 화면에 오류를 출력한다.
 	void PlayPathHistoryVideo();

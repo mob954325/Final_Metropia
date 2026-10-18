@@ -4,6 +4,9 @@
 * [261005] 재고로 만들 수 있는 주문만 손님에게 배정하도록 주문 선택 조건 추가
 * [261006] 영업 종료 시점을 알리는 OnCustomerSpawnEndSignature 델리게이트 추가
 *          가이드 위젯 추가
+* [261013] 에디터 PIE 테스트용 bSkipFirstVisitRestriction 디버그 플래그 추가
+* [261013] 영업 라운드 중 A/D 이동에 쓸 MoveStopPoints 추가
+* [261014] 손님 스폰 간격을 랜덤으로 조절하는 SpawnDelayMin/SpawnDelayMax, bSpawnFirstCustomerImmediately 추가
 */
 
 #pragma once
@@ -92,7 +95,28 @@ public:
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TObjectPtr<AMetropiaTrainTrailActor> WaitSplineActor; // 대기줄로 사용할 재사용 액터
-	
+
+	// 영업 라운드 중 플레이어가 A/D로 오갈 정차 지점(재료 상자 앞, 도마 앞). 월드에서 지정한다.
+	// 컨트롤 로테이션 기준 좌→우로 자동 정렬되므로 순서는 상관없다. 비어 있으면 기존 WASD 이동을 유지한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Movement")
+	TArray<TObjectPtr<ATargetPoint>> MoveStopPoints;
+
+	// true면 영업 시작 즉시 첫 손님을 스폰하고, false면 첫 손님도 랜덤 딜레이 후에 스폰한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	bool bSpawnFirstCustomerImmediately = true;
+
+	// 손님 사이 스폰 딜레이(초)의 최솟값. 스폰 때마다 [SpawnDelayMin, SpawnDelayMax] 사이에서 랜덤으로 정한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
+	float SpawnDelayMin = 2.0f;
+
+	// 손님 사이 스폰 딜레이(초)의 최댓값
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
+	float SpawnDelayMax = 5.0f;
+
+	// 에디터 PIE에서 바로 장사를 테스트하기 위한 디버그용. 첫 방문 튜토리얼 제한을 건너뛴다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Debug")
+	bool bSkipFirstVisitRestriction = false;
+
 private:
 	// 자동화 테스트에서 실제 퇴장 지점 선택과 손님 생성 흐름에 접근한다.
 	friend class FMetropiaCookingCustomerEndPointFallbackTest;
@@ -101,6 +125,8 @@ private:
 	
 	void SpawnNextCustomer();
 	void ScheduleNextSpawn();
+	// [SpawnDelayMin, SpawnDelayMax] 사이의 랜덤 스폰 딜레이(초). 0초 타이머는 등록되지 않으므로 항상 0보다 크다.
+	float GetRandomSpawnDelay() const;
 	bool TryGetRandomOrder(FMetropiaCookingOrderDef& OutOrder) const;
 	// 대기 중인 손님들이 아직 서빙받지 못한 주문들이 요구하는 재고 합계
 	TMap<EMeropiaCookingIngredientType, int32> CollectOutstandingStockDemand() const;
@@ -112,7 +138,9 @@ private:
 	void ClearTable();
 	void ClearScores();
 	void SetRoundBlockingEnabled(bool bEnabled);
-	
+	// 라운드 시작/종료를 플레이어 컨트롤러에 알려 A/D 레인 이동을 켜고 끈다.
+	void NotifyLaneMove(bool bBegin);
+
 	UFUNCTION()
 	void OnCustomerDestroyed(AMetropiaCookingCustomerCharacter* character);
 	

@@ -8,7 +8,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "CommonUserWidget.h"
 #include "MetropiaButton.generated.h"
 
 class UButton;
@@ -17,7 +17,7 @@ class UButton;
  * @details WBP_Button의 컴포넌트를 C++로 노출시키기 위한 클래스입니다.
  */
 UCLASS()
-class METROPIA_API UMetropiaButton : public UUserWidget
+class METROPIA_API UMetropiaButton : public UCommonUserWidget
 {
 	GENERATED_BODY()
 public:

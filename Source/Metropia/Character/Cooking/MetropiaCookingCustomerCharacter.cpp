@@ -1,4 +1,6 @@
 /*
+* [261014] 모자(Crowd_Cap)를 HatSpawnChance 확률로만 머리 소켓에 붙이고, 탈락하면 모자와 아웃라인을 제거
+* @date 2026-10-14
 * [261001] 주문 표시·숨김을 위젯 애니메이션에 연결하고 Exit 완료 후 컴포넌트 숨김
 * @date 2026-10-01
 * [260923] 손님 테이블 도착 시 주문 정보를 델리게이트로 전달
@@ -118,13 +120,21 @@ void AMetropiaCookingCustomerCharacter::BeginPlay()
 		CharacterOutline->SetLeaderPoseComponent(GetMesh(), true);
 	}
 	
-	// 블루프린트에 등록된 모자를 머리 소켓에 붙이고 하위 아웃라인은 모자를 따라가게 한다.
+	// 블루프린트에 등록된 모자를 HatSpawnChance 확률로 머리 소켓에 붙이고 하위 아웃라인은 모자를 따라가게 한다.
+	// 확률에서 탈락하면 모자와 그 하위 아웃라인 컴포넌트를 함께 제거한다.
+	const bool bWearHat = FMath::FRand() < HatSpawnChance;
 	const FName HatSocketName(TEXT("hat_Socket"));
 	const FName CapMeshName(TEXT("Crowd_Cap"));
 	TArray<USkeletalMeshComponent*> MeshComponents;
 	GetComponents<USkeletalMeshComponent>(MeshComponents);
 	for (USkeletalMeshComponent* MeshComponent : MeshComponents)
 	{
+		// 앞선 모자의 하위로 이미 제거된 컴포넌트는 건너뛴다.
+		if (!IsValid(MeshComponent))
+		{
+			continue;
+		}
+
 		USkeletalMesh* CapMesh = MeshComponent->GetSkeletalMeshAsset();
 		if (!CapMesh || CapMesh->GetFName() != CapMeshName)
 		{
@@ -134,6 +144,19 @@ void AMetropiaCookingCustomerCharacter::BeginPlay()
 		const USkeletalMeshComponent* ParentMesh = Cast<USkeletalMeshComponent>(MeshComponent->GetAttachParent());
 		if (ParentMesh && ParentMesh->GetSkeletalMeshAsset() == CapMesh)
 		{
+			continue;
+		}
+
+		if (!bWearHat)
+		{
+			// 하위 컴포넌트는 부모 제거 시 파괴되지 않고 상위로 재부착되므로 자식부터 지운다.
+			TArray<USceneComponent*> ChildComponents;
+			MeshComponent->GetChildrenComponents(true, ChildComponents);
+			for (USceneComponent* ChildComponent : ChildComponents)
+			{
+				ChildComponent->DestroyComponent();
+			}
+			MeshComponent->DestroyComponent();
 			continue;
 		}
 
@@ -189,6 +212,13 @@ bool AMetropiaCookingCustomerCharacter::TryReceiveItem_Implementation(AActor* It
 	}
 
 	return IMeropiaCookingItemReceiverInterface::Execute_TryReceiveItem(Table, ItemActor);
+}
+
+int32 AMetropiaCookingCustomerCharacter::GetRandomRewardCoinCount() const
+{
+	const int32 Min = FMath::Clamp(FMath::Min(MinCoinCount, MaxCoinCount), 0, 200);
+	const int32 Max = FMath::Clamp(FMath::Max(MinCoinCount, MaxCoinCount), 0, 200);
+	return FMath::RandRange(Min, Max);
 }
 
 bool AMetropiaCookingCustomerCharacter::TryServeHeldFood(AActor* Interactor)

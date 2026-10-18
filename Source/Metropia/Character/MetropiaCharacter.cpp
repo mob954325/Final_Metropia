@@ -61,11 +61,26 @@
 #include "Components/WidgetComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "HAL/IConsoleManager.h"
 
 namespace MetropiaCharacterWeapon
 {
 	const FName DefaultWeaponSocketName(TEXT("WeaponHandSocket"));
 }
+
+// 성능 측정용. 1이면 로컬 플레이어가 우클릭 없이 계속 조준 상태다(자동 측정에서 조준 중 비용을 잰다). ( 261016 )
+static TAutoConsoleVariable<int32> CVarMetropiaForceRangedAim(
+	TEXT("Metropia.Debug.ForceRangedAim"),
+	0,
+	TEXT("1이면 로컬 플레이어가 우클릭 없이 계속 조준 상태를 유지한다. 성능 측정용."));
+
+// 조준한 채 구를 때 상체 각도가 어떻게 흘러가는지 프레임마다 남긴다. 착지 때 상체가 젖혀지는 문제를 다시 볼 때 켠다. ( KAN-967 )
+static TAutoConsoleVariable<int32> CVarMetropiaRollAimLog(
+	TEXT("Metropia.Debug.RollAimLog"),
+	0,
+	TEXT("1이면 조준 자세 동안 프레임마다 상체 pitch/yaw와 근접 조준 보정, 구르기 보류 여부를 로그로 남긴다."));
 
 AMetropiaCharacter::AMetropiaCharacter()
 {
@@ -117,6 +132,19 @@ AMetropiaCharacter::AMetropiaCharacter()
 	MouseAimPlaneComponent->SetCanEverAffectNavigation(false);
 	MouseAimPlaneComponent->SetHiddenInGame(true);
 	MouseAimPlaneComponent->SetUsingAbsoluteRotation(true);
+
+	// 근접 조준 숙임 곡선 기본값: 350cm에서 0, 30cm에서 1. 양 끝 탄젠트가 평평한 S자라 시작과 끝이 부드럽다. ( KAN-944 )
+	if (FRichCurve* PitchCurve = NearAimPitchCurve.GetRichCurve())
+	{
+		for (const FVector2f& Key : { FVector2f(30.f, 1.f), FVector2f(350.f, 0.f) })
+		{
+			const FKeyHandle Handle = PitchCurve->AddKey(Key.X, Key.Y);
+			PitchCurve->SetKeyInterpMode(Handle, RCIM_Cubic);
+			PitchCurve->SetKeyTangentMode(Handle, RCTM_User);
+			PitchCurve->GetKey(Handle).ArriveTangent = 0.f;
+			PitchCurve->GetKey(Handle).LeaveTangent = 0.f;
+		}
+	}
 	CameraDeadZoneComponent = CreateDefaultSubobject<UMetropiaCameraDeadZoneComponent>("CameraDeadZoneComponent"); // ( 260918 : KAN-723 )
 	RoutingRangeComponent = CreateDefaultSubobject<UMetropiaRoutingRangeComponent>("RoutingRangeComponent");
 	VisionVignetteComponent = CreateDefaultSubobject<UMetropiaVisionVignetteComponent>("VisionVignetteComponent");
@@ -303,6 +331,12 @@ void AMetropiaCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
+	// 성능 측정용: 우클릭 없이 조준 상태를 유지한다. 자동 측정에서 조준 중 비용을 재기 위해 둔다. ( 261016 )
+	if (CVarMetropiaForceRangedAim.GetValueOnGameThread() != 0 && IsLocallyControlled() && !bIsRangedAiming)
+	{
+		SetRangedAiming(true);
+	}
+
 	UpdateRangedAimCameraOffset(DeltaTime);
 	UpdateCameraProfile(DeltaTime);
 	UpdateStamina(DeltaTime);
@@ -460,8 +494,25 @@ void AMetropiaCharacter::SetRangedAiming(bool bInRangedAiming)
 	}
 }
 
+float AMetropiaCharacter::GetSecondsSinceFire() const
+{
+	const UWorld* World = GetWorld();
+	if (!World || LastFireWorldSeconds < 0.0)
+	{
+		return TNumericLimits<float>::Max();
+	}
+
+	return static_cast<float>(World->GetTimeSeconds() - LastFireWorldSeconds);
+}
+
 void AMetropiaCharacter::BeginFireAimPose()
 {
+	// 홀드 기능을 꺼도 사격 시각은 남긴다. 레이저가 반동 구간을 알아야 한다. ( KAN-944 )
+	if (const UWorld* World = GetWorld())
+	{
+		LastFireWorldSeconds = World->GetTimeSeconds();
+	}
+
 	// FireAimPoseHoldSeconds <= 0은 문서화된 비상 꺼짐 스위치다. 코드나 ABP를 건드리지 않고
 	// 사격 조준 포즈 기능 전체를 끌 수 있어야 하므로, 상태를 건드리기 전에 조기 반환한다.
 	if (FireAimPoseHoldSeconds <= 0.f)
@@ -679,7 +730,12 @@ void AMetropiaCharacter::UpdateStamina(float DeltaTime)
 	}
 
 	const float NewStamina = ApplyStaminaRegen(AttributeSet->GetStamina(), AttributeSet->GetMaxStamina(), DeltaTime, StaminaRegenPerSecond);
-	AttributeSet->SetStamina(NewStamina);
+	// 가득 찬 동안에도 매 프레임 같은 값을 쓰면 GAS가 변경 알림을 보내 스태미나 바가 텍스트를 다시 만든다.
+	// 바는 현재 값만 보고 그리므로, 값이 같을 때 건너뛰어도 화면은 같다. ( 261016 )
+	if (NewStamina != AttributeSet->GetStamina() || !UMetropiaMathLibrary::ArePlayerOptimizationsEnabled())
+	{
+		AttributeSet->SetStamina(NewStamina);
+	}
 
 	if (bRunReentryLocked && ShouldUnlockRunReentry(NewStamina, AttributeSet->GetMaxStamina(), RunReentryStaminaPercentThreshold))
 	{
@@ -957,6 +1013,25 @@ float AMetropiaCharacter::GetAimYawOffset() const
 
 bool AMetropiaCharacter::GetWeaponBarrelWorldYaw(float& OutYaw) const
 {
+	FVector BarrelForward = FVector::ZeroVector;
+	if (!GetWeaponBarrelWorldForward(BarrelForward))
+	{
+		return false;
+	}
+
+	// 총열이 수직에 가까우면 수평 방향을 정할 수 없다.
+	if (FVector2D(BarrelForward.X, BarrelForward.Y).IsNearlyZero())
+	{
+		return false;
+	}
+
+	OutYaw = FMath::RadiansToDegrees(FMath::Atan2(BarrelForward.Y, BarrelForward.X));
+
+	return true;
+}
+
+bool AMetropiaCharacter::GetWeaponBarrelWorldForward(FVector& OutForward) const
+{
 	// 소켓 이름은 UMetropiaMouseBeam::MuzzleSocketName / MetropiaAnimNotify_PlaySocketEffect와 같아야 한다.
 	static const FName MuzzleSocketName(TEXT("MuzzleSocket"));
 
@@ -978,15 +1053,8 @@ bool AMetropiaCharacter::GetWeaponBarrelWorldYaw(float& OutYaw) const
 		BarrelForward = -BarrelForward;
 	}
 
-	// 총열이 수직에 가까우면 수평 방향을 정할 수 없다.
-	if (FVector2D(BarrelForward.X, BarrelForward.Y).IsNearlyZero())
-	{
-		return false;
-	}
-
-	OutYaw = FMath::RadiansToDegrees(FMath::Atan2(BarrelForward.Y, BarrelForward.X));
-
-	return true;
+	OutForward = BarrelForward.GetSafeNormal();
+	return !OutForward.IsNearlyZero();
 }
 
 float AMetropiaCharacter::ClampAimPitchOffset(float PitchOffset, float MaxOffsetDegrees)
@@ -998,6 +1066,353 @@ float AMetropiaCharacter::ClampAimPitchOffset(float PitchOffset, float MaxOffset
 	}
 
 	return FMath::Clamp(PitchOffset, -MaxOffsetDegrees, MaxOffsetDegrees);
+}
+
+float AMetropiaCharacter::ComputeNearAimPitch(const FVector& PivotLocation, const FVector& AimLocation, const float MaxDegrees)
+{
+	if (MaxDegrees <= 0.f)
+	{
+		return 0.f;
+	}
+
+	const float HorizontalDistance = FVector::Dist2D(PivotLocation, AimLocation);
+	const float Pitch = FMath::RadiansToDegrees(FMath::Atan2(AimLocation.Z - PivotLocation.Z, HorizontalDistance));
+	return FMath::Clamp(Pitch, -MaxDegrees, MaxDegrees);
+}
+
+float AMetropiaCharacter::ComputeBarrelAimYaw(const FVector& PivotToTarget, const FVector& PivotToMuzzle, const FVector& BarrelForward)
+{
+	// 수평면 좌표: 앞 = 축→목표 방향, 옆 = 그것을 yaw +90도 돌린 방향(오른쪽). 양의 회전이 양의 yaw다.
+	FVector Forward(PivotToTarget.X, PivotToTarget.Y, 0.f);
+	if (!Forward.Normalize())
+	{
+		return 0.f;
+	}
+	const FVector Side(-Forward.Y, Forward.X, 0.f);
+
+	constexpr float Unclamped = 180.f;
+	return ComputeBarrelAimPitch(
+		FVector::DotProduct(PivotToTarget, Forward), FVector::DotProduct(PivotToTarget, Side),
+		FVector::DotProduct(PivotToMuzzle, Forward), FVector::DotProduct(PivotToMuzzle, Side),
+		FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(BarrelForward, Side), FVector::DotProduct(BarrelForward, Forward))),
+		Unclamped);
+}
+
+float AMetropiaCharacter::ComputeBarrelAimPitch(
+	const float TargetForward, const float TargetUp,
+	const float NeutralMuzzleForward, const float NeutralMuzzleUp, const float NeutralBarrelPitchDegrees,
+	const float MaxDegrees)
+{
+	if (MaxDegrees <= 0.f)
+	{
+		return 0.f;
+	}
+
+	const float Distance = FMath::Sqrt(FMath::Square(TargetForward) + FMath::Square(TargetUp));
+	if (Distance <= KINDA_SMALL_NUMBER)
+	{
+		return 0.f;
+	}
+
+	// 총열 직선이 축에서 떨어진 거리(부호 포함) = cross(총열 방향, 총구 위치).
+	const float BarrelRadians = FMath::DegreesToRadians(NeutralBarrelPitchDegrees);
+	const float BarrelLineOffset = FMath::Cos(BarrelRadians) * NeutralMuzzleUp - FMath::Sin(BarrelRadians) * NeutralMuzzleForward;
+
+	// 목표가 그 거리 원 안쪽이면 총열로 지날 수 없다. 가장 가까운 각도로 자른 뒤 상한이 막는다.
+	const float TargetAngle = FMath::Atan2(TargetUp, TargetForward);
+	const float LineOffsetAngle = FMath::Asin(FMath::Clamp(BarrelLineOffset / Distance, -1.f, 1.f));
+	return FMath::Clamp(FMath::RadiansToDegrees(TargetAngle - LineOffsetAngle) - NeutralBarrelPitchDegrees, -MaxDegrees, MaxDegrees);
+}
+
+float AMetropiaCharacter::GetNearAimYawCorrection(const float AimYawOffset) const
+{
+	// 소켓 이름은 GetWeaponBarrelWorldYaw / UMetropiaMouseBeam::MuzzleSocketName과 같아야 한다.
+	static const FName MuzzleSocketName(TEXT("MuzzleSocket"));
+	const USkeletalMeshComponent* MeshComponent = GetMesh();
+	FVector BarrelForward = FVector::ZeroVector;
+	FVector Target = FVector::ZeroVector;
+	if (!MeshComponent || MeshComponent->GetBoneIndex(UpperBodyAimPivotBoneName) == INDEX_NONE
+		|| !GetWeaponBarrelWorldForward(BarrelForward))
+	{
+		return 0.f;
+	}
+
+	const FVector MuzzleLocation = Weapon->GetSocketLocation(MuzzleSocketName);
+	if (!GetCurvedMuzzleAimLocation(MuzzleLocation, Target))
+	{
+		return 0.f;
+	}
+
+	// 지금 보이는 총열(이미 지난번 yaw만큼 돈 자세)이 목표를 지나려면 더 돌릴 양을 구해 지난번 값에 더한다.
+	// 몸 중심 기준 몫(GetAimYawOffset)은 커서를 즉시 따라가고, 나머지 보정만 거른다. pitch 보정과 같은 구조다.
+	const FVector PivotLocation = MeshComponent->GetBoneLocation(UpperBodyAimPivotBoneName);
+	const float Delta = ComputeBarrelAimYaw(Target - PivotLocation, MuzzleLocation - PivotLocation, BarrelForward);
+	const float CenterYaw = AimYawOffset + SkyAimRecoilYaw;
+	const float MaxCorrection = FMath::Max(MaxNearAimYawCorrectionDegrees, 0.f);
+	const float MeasuredCorrection = FMath::Clamp(LastAppliedUpperBodyYaw + Delta - CenterYaw, -MaxCorrection, MaxCorrection);
+
+	const UWorld* World = GetWorld();
+	const float DeltaSeconds = World ? World->GetDeltaSeconds() : 0.f;
+	if (NearAimYawCorrectionFrame != GFrameCounter)
+	{
+		NearAimYawCorrection = StepNearAimCorrection(NearAimYawCorrection, MeasuredCorrection,
+			NearAimYawCorrectionFrame + 1 < GFrameCounter, IsRollingForAimCorrection(), DeltaSeconds, NearAimPoseCorrectionSpeed);
+	}
+	NearAimYawCorrectionFrame = GFrameCounter;
+
+	return NearAimYawCorrection;
+}
+
+float AMetropiaCharacter::ComputeDefaultNearAimPitchWeight(const float Distance)
+{
+	constexpr float NearDistance = 30.f;
+	constexpr float FarDistance = 350.f;
+	return FMath::SmoothStep(0.f, 1.f, FMath::Clamp((FarDistance - Distance) / (FarDistance - NearDistance), 0.f, 1.f));
+}
+
+float AMetropiaCharacter::ComputeCurvedAimPitch(const float FarPitch, const float FloorPitch, const float MaxDegrees, const float Weight)
+{
+	const float CurvedPitch = FMath::Lerp(FarPitch, -FMath::Max(MaxDegrees, 0.f), FMath::Clamp(Weight, 0.f, 1.f));
+	return FMath::Max(CurvedPitch, FloorPitch);
+}
+
+float AMetropiaCharacter::ComputeNearAimMaxPitch(
+	const float MaxDegrees, const float ExtraDegrees, const float MinDistance, const float StartDistance, const float Distance)
+{
+	const float Max = FMath::Max(MaxDegrees, 0.f);
+	if (ExtraDegrees <= 0.f || StartDistance <= MinDistance)
+	{
+		return Max;
+	}
+
+	return Max + ExtraDegrees * (1.f - FMath::SmoothStep(MinDistance, StartDistance, Distance));
+}
+
+float AMetropiaCharacter::GetNearAimMaxPitchDegrees(const float Distance) const
+{
+	const float TargetMax = ComputeNearAimMaxPitch(
+		MaxNearAimPitchDegrees, NearAimFinalLookDownDegrees, MinAimDistance, NearAimFinalLookDownDistance, Distance);
+
+	// 숙임 비율과 같은 방식으로 거른다. 한동안 안 불렸으면 바로 잡고, 같은 프레임 두 번째 호출은 그대로 돌려준다.
+	if (NearAimPitchWeightSpeed <= 0.f || SmoothedNearAimMaxPitchFrame + 1 < GFrameCounter)
+	{
+		SmoothedNearAimMaxPitch = TargetMax;
+	}
+	else if (SmoothedNearAimMaxPitchFrame != GFrameCounter)
+	{
+		const UWorld* World = GetWorld();
+		SmoothedNearAimMaxPitch = FMath::FInterpTo(
+			SmoothedNearAimMaxPitch, TargetMax, World ? World->GetDeltaSeconds() : 0.f, NearAimPitchWeightSpeed);
+	}
+	SmoothedNearAimMaxPitchFrame = GFrameCounter;
+
+	return SmoothedNearAimMaxPitch;
+}
+
+float AMetropiaCharacter::EvaluateNearAimPitchWeight(const float Distance) const
+{
+	const FRichCurve* PitchCurve = NearAimPitchCurve.GetRichCurveConst();
+	if (PitchCurve && PitchCurve->GetNumKeys() > 0)
+	{
+		return FMath::Clamp(PitchCurve->Eval(Distance), 0.f, 1.f);
+	}
+
+	return ComputeDefaultNearAimPitchWeight(Distance);
+}
+
+float AMetropiaCharacter::GetSmoothedNearAimPitchWeight(const float Distance) const
+{
+	const float TargetWeight = EvaluateNearAimPitchWeight(Distance);
+
+	// 한동안 안 불렸으면(조준을 막 시작) 거르지 않고 바로 잡는다. 같은 프레임 두 번째 호출은 그대로 돌려준다.
+	if (NearAimPitchWeightSpeed <= 0.f || SmoothedNearAimPitchWeightFrame + 1 < GFrameCounter)
+	{
+		SmoothedNearAimPitchWeight = TargetWeight;
+	}
+	else if (SmoothedNearAimPitchWeightFrame != GFrameCounter)
+	{
+		const UWorld* World = GetWorld();
+		SmoothedNearAimPitchWeight = FMath::FInterpTo(
+			SmoothedNearAimPitchWeight, TargetWeight, World ? World->GetDeltaSeconds() : 0.f, NearAimPitchWeightSpeed);
+	}
+	SmoothedNearAimPitchWeightFrame = GFrameCounter;
+
+	return SmoothedNearAimPitchWeight;
+}
+
+bool AMetropiaCharacter::GetCurvedMuzzleAimLocation(const FVector& MuzzleLocation, FVector& OutTarget) const
+{
+	FVector AimLocation = FVector::ZeroVector;
+	FVector CursorLocation = FVector::ZeroVector;
+	if (!GetMouseAimTargetLocation(AimLocation, UMetropiaMathLibrary::DefaultAimHeightOffset, &CursorLocation))
+	{
+		return false;
+	}
+
+	OutTarget = AimLocation;
+	const float CursorDistance = FVector::Dist2D(GetActorLocation(), CursorLocation);
+	const float Weight = GetSmoothedNearAimPitchWeight(CursorDistance);
+	// 매 프레임 불러 거른 값이 이어지게 한다. 멀면 상한 그대로라 결과에 영향이 없다.
+	const float MaxPitch = GetNearAimMaxPitchDegrees(CursorDistance);
+	if (Weight <= 0.f || FMath::IsNearlyEqual(AimLocation.Z, CursorLocation.Z))
+	{
+		// 멀거나 커서 광선을 모르면(두 점이 같은 높이) 가슴 높이 조준점 그대로.
+		return true;
+	}
+
+	// 마지막 순간에는 상한이 커져 조금 더 숙인다. 바닥 커서보다 가파르게는 안 가므로 레이저가 땅을 뚫지 않는다. ( KAN-944 )
+	const float DesiredPitch = ComputeCurvedAimPitch(
+		UMetropiaMathLibrary::PitchToward(MuzzleLocation, AimLocation),
+		UMetropiaMathLibrary::PitchToward(MuzzleLocation, CursorLocation),
+		MaxPitch,
+		Weight);
+
+	// 가슴 높이 조준점과 바닥 커서 지점은 같은 카메라→커서 광선 위에 있다. 그 직선을 총구 높이까지 늘려
+	// 위쪽 끝으로 삼는다(그 점은 pitch 0). 둘 중 더 위를 보는 쪽까지 찾으면 원하는 각도가 항상 범위 안이다.
+	const FVector MuzzleHeightPoint = CursorLocation
+		+ (AimLocation - CursorLocation) * ((MuzzleLocation.Z - CursorLocation.Z) / (AimLocation.Z - CursorLocation.Z));
+	const FVector HighPoint = UMetropiaMathLibrary::PitchToward(MuzzleLocation, AimLocation) >= 0.f ? AimLocation : MuzzleHeightPoint;
+
+	// 목표는 늘 카메라→커서 광선 위에 있다. 그래서 레이저 끝은 화면상 항상 커서다. 이 성질을 깨는 보정을 여기 얹지 않는다.
+	// (예전에 가까우면 몸과 평행하게 꺾던 보정은 끝점을 광선 밖으로 빼 레이저가 엉뚱한 곳을 가리켰다.) ( KAN-944 )
+	UMetropiaMathLibrary::FindPointOnSegmentAtPitch(MuzzleLocation, CursorLocation, HighPoint, DesiredPitch, OutTarget);
+	return true;
+}
+
+bool AMetropiaCharacter::GetMouseAimFacingLocation(FVector& OutFacingLocation) const
+{
+	FVector AimLocation = FVector::ZeroVector;
+	FVector CursorLocation = FVector::ZeroVector;
+	if (!GetMouseAimTargetLocation(AimLocation, UMetropiaMathLibrary::DefaultAimHeightOffset, &CursorLocation))
+	{
+		return false;
+	}
+
+	// 숙임 곡선과 같은 비율을 쓴다. 곡선이 0이 되는 거리부터는 예전과 똑같이 가슴 높이 조준점을 본다.
+	// 거르지 않은 값을 쓴다. 몸통 방향이 프레임 순서에 따라 달라지지 않게 한다.
+	const float NearWeight = EvaluateNearAimPitchWeight(FVector::Dist2D(GetActorLocation(), CursorLocation));
+	OutFacingLocation = ComputeAimFacingLocation(AimLocation, CursorLocation, NearWeight);
+	return true;
+}
+
+FVector AMetropiaCharacter::ComputeAimFacingLocation(const FVector& AimLocation, const FVector& CursorLocation, const float NearWeight)
+{
+	const float Weight = FMath::Clamp(NearWeight, 0.f, 1.f);
+	return FVector(
+		FMath::Lerp(AimLocation.X, CursorLocation.X, Weight),
+		FMath::Lerp(AimLocation.Y, CursorLocation.Y, Weight),
+		AimLocation.Z);
+}
+
+float AMetropiaCharacter::GetNearAimPitchDegrees() const
+{
+	FVector AimLocation = FVector::ZeroVector;
+	FVector CursorLocation = FVector::ZeroVector;
+	if (!GetMouseAimTargetLocation(AimLocation, UMetropiaMathLibrary::DefaultAimHeightOffset, &CursorLocation))
+	{
+		return 0.f;
+	}
+
+	// 상체가 실제로 도는 축(스파인)과 총구로 계산해야 몸 각도와 레이저 각도가 맞는다.
+	// 소켓 이름은 GetWeaponBarrelWorldYaw / UMetropiaMouseBeam::MuzzleSocketName과 같아야 한다.
+	static const FName MuzzleSocketName(TEXT("MuzzleSocket"));
+	const USkeletalMeshComponent* MeshComponent = GetMesh();
+	FVector BarrelForward = FVector::ZeroVector;
+	FVector LookLocation = AimLocation;
+	FVector MuzzleLocation = FVector::ZeroVector;
+	bool bHasBarrel = MeshComponent && MeshComponent->GetBoneIndex(UpperBodyAimPivotBoneName) != INDEX_NONE
+		&& GetWeaponBarrelWorldForward(BarrelForward);
+	if (bHasBarrel)
+	{
+		// 총구 위치는 이 함수 안에서 두 번 쓴다. 그 사이 자세가 안 바뀌므로 한 번만 읽는다. ( 261016 )
+		MuzzleLocation = Weapon->GetSocketLocation(MuzzleSocketName);
+		// 레이저/탄과 똑같은 점(곡선이 정한 각도로 커서 광선과 만나는 점)을 본다. 다른 점을 보면 총과 레이저가 갈라진다.
+		bHasBarrel = GetCurvedMuzzleAimLocation(MuzzleLocation, LookLocation);
+	}
+	if (bHasBarrel)
+	{
+		const FVector PivotLocation = MeshComponent->GetBoneLocation(UpperBodyAimPivotBoneName);
+		FVector AimForward = LookLocation - PivotLocation;
+		AimForward.Z = 0.f;
+		if (AimForward.Normalize())
+		{
+			// 지금 화면에 보이는 총열 직선(총구 위치, 총열 기울기)을 그대로 잰다. 이미 지난번 pitch만큼 숙인 자세다.
+			// 이 직선이 목표를 지나려면 "얼마나 더" 돌려야 하는지(Delta)를 구해 지난번 값에 더한다.
+			// 회전을 되돌려 "숙이기 전" 자세를 추정하면 안 된다. ABP가 spine_01_x에 준 회전이 Layered blend per bone
+			// (블렌드 깊이 3)을 거치며 척추 위로 나뉘어 들어가, 축과 각도가 넘긴 값과 달라진다. 그 추정이 틀려
+			// 몸이 레이저보다 더 숙였다. 지금 자세를 기준으로 더 돌릴 양만 구하면 그 가정 없이 "총열이 목표를 지나는" 곳에 수렴한다.
+			const FVector PivotToMuzzle = MuzzleLocation - PivotLocation;
+			const FVector PivotToLook = LookLocation - PivotLocation;
+			const float LookForward = FVector::DotProduct(PivotToLook, AimForward);
+			const float CurrentBarrelPitch = FMath::RadiansToDegrees(
+				FMath::Atan2(BarrelForward.Z, FVector::DotProduct(BarrelForward, AimForward)));
+			constexpr float Unclamped = 180.f;
+			const float Delta = ComputeBarrelAimPitch(
+				LookForward, PivotToLook.Z,
+				FVector::DotProduct(PivotToMuzzle, AimForward), PivotToMuzzle.Z, CurrentBarrelPitch,
+				Unclamped);
+
+			// 결과를 "축→목표 각도(빠름) + 자세 보정(느림)"으로 나눠, 보정만 거른다.
+			// 축→목표 각도는 커서를 즉시 따라가므로 레이저와 몸이 늦게 맞춰지지 않는다.
+			// 보정은 자세가 정하는 값이라, 거르면 사격 반동 애니메이션이 총을 튕길 때 상체가 따라 움찔하지 않는다.
+			const float LookPitch = FMath::RadiansToDegrees(FMath::Atan2(PivotToLook.Z, LookForward));
+			constexpr float MaxPoseCorrection = 60.f;
+			const float MeasuredCorrection = FMath::Clamp(LastAppliedUpperBodyPitch + Delta - LookPitch, -MaxPoseCorrection, MaxPoseCorrection);
+
+			// 조준을 막 시작했으면(지난 프레임에 안 쟀으면) 거르지 않고 바로 잡는다. 한 프레임에 두 번 불려도 한 번만 거른다.
+			// 구르는 동안은 총열이 구르기 모션대로 뒹굴어 측정이 무의미하므로 구르기 전 값을 지킨다. ( KAN-967 )
+			const UWorld* World = GetWorld();
+			const float DeltaSeconds = World ? World->GetDeltaSeconds() : 0.f;
+			if (NearAimPoseCorrectionFrame != GFrameCounter)
+			{
+				NearAimPoseCorrection = StepNearAimCorrection(NearAimPoseCorrection, MeasuredCorrection,
+					NearAimPoseCorrectionFrame + 1 < GFrameCounter, IsRollingForAimCorrection(), DeltaSeconds, NearAimPoseCorrectionSpeed);
+			}
+			NearAimPoseCorrectionFrame = GFrameCounter;
+
+			// 상한은 목표점을 정할 때 쓴 것과 같은 값이다(마지막 순간 추가 숙임 포함). 이미 이번 프레임에 걸렀으므로 그대로 읽힌다.
+			const float MaxPitch = GetNearAimMaxPitchDegrees(FVector::Dist2D(GetActorLocation(), CursorLocation));
+			return FMath::Clamp(LookPitch + NearAimPoseCorrection, -MaxPitch, MaxPitch);
+		}
+	}
+
+	const FVector FallbackPivotLocation = GetActorLocation() + FVector(0.f, 0.f, NearAimPitchPivotHeight);
+	return ComputeNearAimPitch(FallbackPivotLocation, LookLocation, MaxNearAimPitchDegrees);
+}
+
+float AMetropiaCharacter::StepNearAimCorrection(
+	const float Current, const float Measured, const bool bRestart, const bool bHoldPose, const float DeltaSeconds, const float Speed)
+{
+	if (bHoldPose)
+	{
+		return Current;
+	}
+
+	return bRestart ? Measured : FMath::FInterpTo(Current, Measured, DeltaSeconds, Speed);
+}
+
+bool AMetropiaCharacter::ShouldHoldNearAimCorrection(const bool bHasRollingTag, const float RollMontageWeight)
+{
+	return bHasRollingTag || RollMontageWeight > 0.f;
+}
+
+bool AMetropiaCharacter::IsRollingForAimCorrection() const
+{
+	const bool bHasRollingTag = AbilitySystemComponent
+		&& AbilitySystemComponent->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Rolling);
+
+	// Montage_IsActive / Montage_IsPlaying은 블렌드 아웃이 시작되면 false라 쓸 수 없다. 인스턴스의 가중치를 직접 본다.
+	float RollMontageWeight = 0.f;
+	const UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (AnimInstance && RollMontageForAimHold.IsValid())
+	{
+		if (const FAnimMontageInstance* MontageInstance = AnimInstance->GetInstanceForMontage(RollMontageForAimHold.Get()))
+		{
+			RollMontageWeight = MontageInstance->GetWeight();
+		}
+	}
+
+	return ShouldHoldNearAimCorrection(bHasRollingTag, RollMontageWeight);
 }
 
 FRotator AMetropiaCharacter::ComputeUpperBodyAimRotation(
@@ -1023,11 +1438,33 @@ FRotator AMetropiaCharacter::GetUpperBodyAimRotation() const
 	const FRotator MeshRelativeRotation =
 		MeshComponent ? MeshComponent->GetRelativeRotation() : FRotator::ZeroRotator;
 
+	// 스킬의 하늘 조준이 걸려 있으면 그것이 우선이다. 아니면 조준 자세 동안 커서 높이를 따라 숙인다. ( KAN-944 )
+	// 조준 자세가 아닐 때는 팔이 내려가 있어 상체를 숙이면 허리만 굽어 보이므로 틀지 않는다.
+	const float BasePitch = !FMath::IsNearlyZero(AimPitchOffset)
+		? AimPitchOffset
+		: (ShouldUseAimPose() ? GetNearAimPitchDegrees() : 0.f);
+
+	// 좌우도 같은 방식으로 실제 총열이 목표를 지나게 보정한다. 하늘 조준 스킬 중에는 하지 않는다. ( KAN-944 )
+	// 몸 중심 기준 yaw는 보정 계산과 최종 값에 똑같이 쓴다. 그 사이 몸 방향/커서가 안 바뀌므로 한 번만 구한다. ( 261016 )
+	const float CenterAimYaw = GetAimYawOffset();
+	const float YawCorrection = FMath::IsNearlyZero(AimPitchOffset) && ShouldUseAimPose() ? GetNearAimYawCorrection(CenterAimYaw) : 0.f;
+
 	// 반동은 조준 각도 위에 얹는다. 쏘지 않는 동안에는 둘 다 0이라 영향이 없다.
+	// ABP가 이번 프레임 이 값으로 스파인을 돌린다. 다음 근접 보정 계산이 이 값에 "더 돌릴 양"을 더한다.
+	LastAppliedUpperBodyPitch = BasePitch + SkyAimRecoilPitch;
+	LastAppliedUpperBodyYaw = CenterAimYaw + SkyAimRecoilYaw + YawCorrection;
+
+	if (CVarMetropiaRollAimLog.GetValueOnGameThread() != 0 && ShouldUseAimPose())
+	{
+		UE_LOG(LogTemp, Log, TEXT("[RollAim] frame=%llu hold=%d pitch=%.1f yaw=%.1f pitchCorr=%.1f yawCorr=%.1f"),
+			GFrameCounter, IsRollingForAimCorrection() ? 1 : 0, LastAppliedUpperBodyPitch, LastAppliedUpperBodyYaw,
+			NearAimPoseCorrection, NearAimYawCorrection);
+	}
+
 	return ComputeUpperBodyAimRotation(
 		MeshRelativeRotation,
-		GetAimYawOffset() + SkyAimRecoilYaw,
-		AimPitchOffset + SkyAimRecoilPitch);
+		LastAppliedUpperBodyYaw,
+		LastAppliedUpperBodyPitch);
 }
 
 float AMetropiaCharacter::DecayRecoil(const float Current, const float DeltaSeconds, const float RecoverySpeed)
@@ -1133,7 +1570,8 @@ float AMetropiaCharacter::ClampAimYawToVisual(float DesiredAimYaw) const
 	return ActorYaw + ComputeAimYawOffset(ActorYaw, DesiredAimYaw, MaxAimYawOffsetDegrees);
 }
 
-bool AMetropiaCharacter::GetMouseAimTargetLocation(FVector& OutTargetLocation, float AimHeightOffset) const
+bool AMetropiaCharacter::GetMouseAimTargetLocation(
+	FVector& OutTargetLocation, float AimHeightOffset, FVector* OutCursorLocation, float* OutUnpushedCursorDistance) const
 {
 	OutTargetLocation = FVector::ZeroVector;
 
@@ -1149,25 +1587,31 @@ bool AMetropiaCharacter::GetMouseAimTargetLocation(FVector& OutTargetLocation, f
 	}
 
 	FVector TargetLocation = FVector::ZeroVector;
+	FVector CursorLocation = FVector::ZeroVector;
 	FHitResult CursorHit;
-	bool bHasTargetLocation = PlayerController->GetHitResultUnderCursor(RangedAimCameraTraceChannel.GetValue(), true, CursorHit);
+	// 카메라 셰이크를 뺀 시점으로 커서를 읽는다. 사격 셰이크마다 상체/탄이 떨리지 않게 한다. ( KAN-944 )
+	bool bHasTargetLocation = UMetropiaMathLibrary::GetCursorHitWithoutCameraShake(PlayerController, RangedAimCameraTraceChannel.GetValue(), CursorHit);
 	if (bHasTargetLocation)
 	{
 		// 몸통 회전(UMetropiaCombatMouseChasing)·탄·레이저와 똑같은 조준점을 써야 한다.
 		// 생 ImpactPoint를 쓰면 같은 커서인데도 상체만 다른 곳을 겨눠 총이 빗나가 보인다. ( 260917 )
 		TargetLocation = UMetropiaMathLibrary::CalculateHybridAimPosition(CursorHit, GetActorLocation().Z, AimHeightOffset);
+
+		// 근접 조준은 커서가 실제로 가리키는 지점을 겨눈다. 레이저가 그 지점에서 끝나야 한다. ( KAN-944 )
+		CursorLocation = CursorHit.ImpactPoint;
 	}
 	else
 	{
 		FVector MouseWorldLocation = FVector::ZeroVector;
 		FVector MouseWorldDirection = FVector::ZeroVector;
-		if (PlayerController->DeprojectMousePositionToWorld(MouseWorldLocation, MouseWorldDirection)
+		if (UMetropiaMathLibrary::DeprojectCursorWithoutCameraShake(PlayerController, MouseWorldLocation, MouseWorldDirection)
 			&& !FMath::IsNearlyZero(MouseWorldDirection.Z))
 		{
 			const float DistanceToActorPlane = (GetActorLocation().Z - MouseWorldLocation.Z) / MouseWorldDirection.Z;
 			if (DistanceToActorPlane > 0.f)
 			{
 				TargetLocation = MouseWorldLocation + MouseWorldDirection * DistanceToActorPlane;
+				CursorLocation = TargetLocation;
 				bHasTargetLocation = true;
 			}
 		}
@@ -1178,16 +1622,60 @@ bool AMetropiaCharacter::GetMouseAimTargetLocation(FVector& OutTargetLocation, f
 		return false;
 	}
 
+	// 너무 가까운 커서는 겨누지 않는다. 몸통 회전/레이저/탄/상체가 모두 이 함수를 거치므로 한 곳에서 민다. ( KAN-944 )
+	if (OutUnpushedCursorDistance)
+	{
+		*OutUnpushedCursorDistance = FVector::Dist2D(GetActorLocation(), CursorLocation);
+	}
+	PushAimOutOfMinDistance(GetActorLocation(), GetActorForwardVector(), MinAimDistance, TargetLocation, CursorLocation);
+
 	OutTargetLocation = TargetLocation;
+	if (OutCursorLocation)
+	{
+		*OutCursorLocation = CursorLocation;
+	}
 	return true;
+}
+
+void AMetropiaCharacter::PushAimOutOfMinDistance(
+	const FVector& CenterLocation, const FVector& FallbackDirection, const float MinDistance,
+	FVector& InOutAimLocation, FVector& InOutCursorLocation)
+{
+	if (MinDistance <= 0.f)
+	{
+		return;
+	}
+
+	const FVector CenterToCursor(InOutCursorLocation.X - CenterLocation.X, InOutCursorLocation.Y - CenterLocation.Y, 0.f);
+	const float Distance = CenterToCursor.Size();
+	if (Distance >= MinDistance)
+	{
+		return;
+	}
+
+	FVector Direction = Distance > KINDA_SMALL_NUMBER
+		? CenterToCursor / Distance
+		: FVector(FallbackDirection.X, FallbackDirection.Y, 0.f).GetSafeNormal();
+	if (Direction.IsNearlyZero())
+	{
+		Direction = FVector::ForwardVector;
+	}
+
+	const FVector Edge = CenterLocation + Direction * MinDistance;
+	const FVector2D Slant = FVector2D(InOutAimLocation.X - InOutCursorLocation.X, InOutAimLocation.Y - InOutCursorLocation.Y)
+		* (Distance / MinDistance);
+
+	InOutCursorLocation = FVector(Edge.X, Edge.Y, InOutCursorLocation.Z);
+	InOutAimLocation = FVector(Edge.X + Slant.X, Edge.Y + Slant.Y, InOutAimLocation.Z);
 }
 
 bool AMetropiaCharacter::GetRangedAimWorldDirection(FVector& OutDirection) const
 {
 	OutDirection = FVector::ZeroVector;
 
+	// 몸통 회전과 같은 점을 본다. 가까울 때 가슴 높이 조준점이 몸 뒤로 넘어가 상체가 엉뚱한 쪽으로 돌던 것을 막는다. ( KAN-944 )
 	FVector TargetLocation = FVector::ZeroVector;
-	const bool bHasTargetLocation = GetMouseAimTargetLocation(TargetLocation);
+	const bool bHasTargetLocation = GetMouseAimFacingLocation(TargetLocation);
 
 	if (!bHasTargetLocation)
 	{
@@ -1321,16 +1809,17 @@ void AMetropiaCharacter::Die_Implementation(AActor* SourceActor)
 		return;
 	}
 
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	UCombatDeathEffectController* DeathController =
+		PlayerController ? PlayerController->FindComponentByClass<UCombatDeathEffectController>() : nullptr;
+
+	// 사망 연출 시퀀스에 사망 애니메이션이 있으면 래그돌 대신 그 모션으로 쓰러진다. ( KAN-978 )
+	LifeStateComponent->SetMeshRagdollOnDeath(!(DeathController && DeathController->HasDeathAnimation()));
+
 	LifeStateComponent->Die();
-	if (LifeStateComponent->IsDead())
+	if (LifeStateComponent->IsDead() && DeathController)
 	{
-		if (APlayerController* PlayerController = Cast<APlayerController>(GetController()))
-		{
-			if (UCombatDeathEffectController* DeathController = PlayerController->FindComponentByClass<UCombatDeathEffectController>())
-			{
-				DeathController->StartDeathSlowdown();
-			}
-		}
+		DeathController->StartDeathSlowdown();
 	}
 }
 

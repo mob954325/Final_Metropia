@@ -1,4 +1,5 @@
 #include "MeropiaCookingLevelCharacter.h"
+#include "Metropia/Components/Cooking/MetropiaCookingCoinAbsorberComponent.h"
 
 #include "Components/WidgetComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -21,6 +22,7 @@
 
 AMeropiaCookingLevelCharacter::AMeropiaCookingLevelCharacter()
 {
+	CoinAbsorberComponent = CreateDefaultSubobject<UMetropiaCookingCoinAbsorberComponent>(TEXT("CoinAbsorberComponent"));
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.TickInterval = InteractionFocusUpdateInterval; // 현재는 상호작용 확인용으로만 쓰임 (260921 : 이성호)
 
@@ -61,6 +63,18 @@ AMeropiaCookingLevelCharacter::AMeropiaCookingLevelCharacter()
 UAbilitySystemComponent* AMeropiaCookingLevelCharacter::GetAbilitySystemComponent() const
 {
 	return AbilitySystemComponent;
+}
+
+void AMeropiaCookingLevelCharacter::SetMovementLocked(const bool bLocked)
+{
+	bMovementLocked = bLocked;
+	if (bLocked)
+	{
+		if (UCharacterMovementComponent* MovementComponent = GetCharacterMovement())
+		{
+			MovementComponent->StopMovementImmediately();
+		}
+	}
 }
 
 USkeletalMeshComponent* AMeropiaCookingLevelCharacter::GetCharacterOutlineMeshComponent() const

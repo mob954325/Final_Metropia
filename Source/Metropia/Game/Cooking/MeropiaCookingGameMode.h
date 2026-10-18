@@ -14,6 +14,7 @@ class UMeropiaCookingClockSubsystem;
 class UMetropiaInteractionDataInitializerComponent;
 class UMetropiaGameProgressSubsystem;
 class UDataTable;
+class UMetropiaCookingCoinRewardComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnCookingMoneyChanged, int32, NewMoney, int32, Delta);
 
@@ -47,6 +48,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category="Cooking|Money")
 	void SetMoney(int32 NewMoney);
+
+	/** 코인별 확정 판매 보상과 흡수 완료 시의 지급을 관리한다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|CoinReward")
+	TObjectPtr<UMetropiaCookingCoinRewardComponent> CoinRewardComponent;
 
 	// 영업 시작 시 메뉴 순서대로 실적을 초기화하고 성공한 판매만 기록한다.
 	void ResetItemSales(const TArray<FMetropiaCookingOrderDef>& Orders);

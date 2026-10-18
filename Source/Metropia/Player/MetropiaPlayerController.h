@@ -1,4 +1,6 @@
 /*
+* [261008] Nakama 로그인·UID 등록 기능 제거
+* @date 2026-10-08
 * [260929] 사망 연출 컴포넌트 타입을 CombatDeathEffectController로 변경
 * @date 2026-09-29
 * [260929] 사망 연출 CombatSystemController 기본 컴포넌트 참조 추가
@@ -86,9 +88,6 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientPlaySFX(FName SoundId);
 
-	UFUNCTION(Server, Reliable)
-	void ServerSetNakamaUserId(const FString& InUserId); // Nakama계정 연결을 위한 함수 추가 ( 이성호 : 260622 )
-
 protected:
 	AMetropiaPlayerController();
 
@@ -97,7 +96,6 @@ protected:
 	
 	//인풋 제어 및 마우스 제어
 	virtual void BeginPlay() override;
-	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnRep_PlayerState() override;
 	virtual void SetupInputComponent() override;
@@ -158,13 +156,8 @@ private:
 	UFUNCTION()
 	void HandleInventoryItemUnequipped(UInv_InventoryItem* UnequippedItem);
 
-	UFUNCTION()
-	void HandleNakamaAuthSucceeded(const FString& NakamaUserId);
-
 	UFUNCTION(Server, Reliable)
 	void ServerSubmitLocalPlayerInfo(const FString& InPlayerName, const FString& InIpAddress);
-
-	void LoginToNakama();
 
 	UPROPERTY(VisibleAnywhere, Category="Input|Ability")
 	TObjectPtr<UMetropiaAbilityInputComponent> AbilityInputComponent;

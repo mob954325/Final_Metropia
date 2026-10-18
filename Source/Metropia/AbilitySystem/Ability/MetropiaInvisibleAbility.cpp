@@ -1,7 +1,14 @@
 #include "MetropiaInvisibleAbility.h"
 
 #include "Abilities/Tasks/AbilityTask_WaitDelay.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/DecalComponent.h"
+#include "Components/MeshComponent.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
+#include "GameFramework/Character.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Metropia/CollisionChannels.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 
 UMetropiaInvisibleAbility::UMetropiaInvisibleAbility()
@@ -62,9 +69,12 @@ void UMetropiaInvisibleAbility::EndAbility(const FGameplayAbilitySpecHandle Hand
 	}
 
 	bIsRestoring = false;
-	
+
+	// 취소/강제 종료로 복구 경로를 거치지 않았어도 충돌 응답은 반드시 되돌린다.
+	SetProjectileCollisionIgnored(false);
+
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
-	
+
 }
 
 void UMetropiaInvisibleAbility::RequestRestoreInvisible()
@@ -105,8 +115,11 @@ void UMetropiaInvisibleAbility::ApplyInvisible(AActor* AvatarActor)
 				MID->SetScalarParameterValue(TEXT("Opacity"), CurrentOpacity);
 			}
 		}
+
+		// 페이드 없이 즉시 투명해졌으므로 바로 총알을 통과시킨다.
+		SetProjectileCollisionIgnored(true);
 	}
-	
+
 	CreateShadowDecal(AvatarActor);
 }
 
@@ -126,6 +139,9 @@ void UMetropiaInvisibleAbility::RestoreInvisible()
 
 	// 투명화 진행 중이었다면 중지
 	TimerManager.ClearTimer(ApplyInvisibleTimerHandle);
+
+	// 다시 보이기 시작하는 순간부터 총알에 맞을 수 있다.
+	SetProjectileCollisionIgnored(false);
 
 	if (FadeOutTime > 0.0f)
 	{
@@ -188,6 +204,49 @@ void UMetropiaInvisibleAbility::CreateShadowDecal(AActor* AvatarActor)
 
 		SpawnedShadowDecal->RegisterComponent();
 	}
+}
+
+/**
+ * @brief 완전 투명 구간 동안 총알이 캡슐을 통과하도록 충돌 응답을 바꾸거나 되돌리는 함수
+ * @param bIgnore true면 ECC_Projectile 응답을 Ignore로, false면 바꾸기 전 응답으로 복구한다.
+ * @details 총알(AMetropiaProjectile)은 캡슐과 겹칠 때만 피격 처리를 하므로, 캡슐의 응답을 Ignore로 두면
+ *			겹침 자체가 생기지 않아 데미지와 Destroy 모두 일어나지 않는다. 원래 응답을 저장해 두었다가 되돌린다.
+ */
+void UMetropiaInvisibleAbility::SetProjectileCollisionIgnored(bool bIgnore)
+{
+	if (bProjectileCollisionIgnored == bIgnore)
+	{
+		return;
+	}
+
+	if (bIgnore)
+	{
+		if (!bIgnoreProjectileWhileInvisible)
+		{
+			return;
+		}
+
+		const ACharacter* AvatarCharacter = Cast<ACharacter>(GetAvatarActorFromActorInfo());
+		UCapsuleComponent* Capsule = AvatarCharacter ? AvatarCharacter->GetCapsuleComponent() : nullptr;
+		if (!Capsule)
+		{
+			return;
+		}
+
+		ProjectileIgnoredCapsule = Capsule;
+		CachedProjectileResponse = Capsule->GetCollisionResponseToChannel(ECC_Projectile);
+		Capsule->SetCollisionResponseToChannel(ECC_Projectile, ECR_Ignore);
+		bProjectileCollisionIgnored = true;
+		return;
+	}
+
+	if (IsValid(ProjectileIgnoredCapsule))
+	{
+		ProjectileIgnoredCapsule->SetCollisionResponseToChannel(ECC_Projectile, CachedProjectileResponse);
+	}
+
+	ProjectileIgnoredCapsule = nullptr;
+	bProjectileCollisionIgnored = false;
 }
 
 void UMetropiaInvisibleAbility::CollectMeshOnce(AActor* AvatarActor)
@@ -279,6 +338,9 @@ void UMetropiaInvisibleAbility::OnApplyInvisibleHandle()
 		World->GetTimerManager().ClearTimer(
 			ApplyInvisibleTimerHandle
 		);
+
+		// 페이드인이 끝나 완전히 투명해진 시점부터 총알이 통과한다.
+		SetProjectileCollisionIgnored(true);
 	}
 }
 

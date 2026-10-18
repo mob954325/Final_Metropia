@@ -234,10 +234,11 @@ bool FMetropiaCookingFirstHeldFoodTest::RunTest(const FString& Parameters)
 	for (bool bUseCustomer : {true, false})
 	{
 		MetropiaCookingCustomerTableTests::FScopedTable Fixture;
-		MetropiaCookingCustomerTableTests::SetItemType(Fixture.FirstItem, TEXT("GameItems.Ingredients.Raw"));
+		// 재료와 완성 음식은 함께 들 수 없으므로 음식도 재료도 아닌 아이템을 쓴다.
+		MetropiaCookingCustomerTableTests::SetItemType(Fixture.FirstItem, TEXT("GameItems.Craftables.Rice"));
 		AMeropiaCookingItemActor* ThirdItem = Fixture.World->SpawnActor<AMeropiaCookingItemActor>();
 		MetropiaCookingCustomerTableTests::SetItemType(ThirdItem, TEXT("GameItems.Foods.VegitableKimbap"));
-		TestTrue(TEXT("Ingredient is held first"), Fixture.HeldItems->TryPickUp(Fixture.FirstItem));
+		TestTrue(TEXT("Non-food item is held first"), Fixture.HeldItems->TryPickUp(Fixture.FirstItem));
 		TestTrue(TEXT("First food is held second"), Fixture.HeldItems->TryPickUp(Fixture.SecondItem));
 		TestTrue(TEXT("Another food is held third"), Fixture.HeldItems->TryPickUp(ThirdItem));
 		TestTrue(TEXT("Customer click and table interaction both find the first food"),
@@ -266,8 +267,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerHeldFoodRejectionTest,
 bool FMetropiaCookingCustomerHeldFoodRejectionTest::RunTest(const FString& Parameters)
 {
 	MetropiaCookingCustomerTableTests::FScopedTable Fixture;
-	MetropiaCookingCustomerTableTests::SetItemType(Fixture.FirstItem, TEXT("GameItems.Ingredients.Raw"));
-	TestTrue(TEXT("Ingredient is held"), Fixture.HeldItems->TryPickUp(Fixture.FirstItem));
+	// 재료와 완성 음식은 함께 들 수 없으므로 음식도 재료도 아닌 아이템을 쓴다.
+	MetropiaCookingCustomerTableTests::SetItemType(Fixture.FirstItem, TEXT("GameItems.Craftables.Rice"));
+	TestTrue(TEXT("Non-food item is held"), Fixture.HeldItems->TryPickUp(Fixture.FirstItem));
 	TestFalse(TEXT("Empty configured food tag still rejects ingredients"), Fixture.Table->TryAcceptFoodItem(Fixture.FirstItem));
 	TestFalse(TEXT("Click with only ingredients is rejected"), Fixture.Customer->TryServeHeldFood(Fixture.Interactor));
 	TestFalse(TEXT("Click without an interactor is rejected"), Fixture.Customer->TryServeHeldFood(nullptr));
@@ -380,9 +382,10 @@ bool FMetropiaCookingCustomerOrderWidgetClickTest::RunTest(const FString& Parame
 	TestEqual(TEXT("BeginPlay binds the widget to its customer"), Widget->GetCustomer(), Fixture.Customer);
 	TestEqual(TEXT("Widget resolves its owning controller"), Widget->GetOwningPlayer(), static_cast<APlayerController*>(Controller));
 	TestEqual(TEXT("Order icon accepts hit tests"), Widget->GetVisibility(), ESlateVisibility::Visible);
-	MetropiaCookingCustomerTableTests::SetItemType(Fixture.FirstItem, TEXT("GameItems.Ingredients.Raw"));
+	// 재료와 완성 음식은 함께 들 수 없으므로 음식도 재료도 아닌 아이템을 쓴다.
+	MetropiaCookingCustomerTableTests::SetItemType(Fixture.FirstItem, TEXT("GameItems.Craftables.Rice"));
 	UMeropiaCookingHeldItemComponent* HeldItems = Player->GetHeldItemComponent();
-	TestTrue(TEXT("Player holds ingredient first"), HeldItems->TryPickUp(Fixture.FirstItem));
+	TestTrue(TEXT("Player holds non-food item first"), HeldItems->TryPickUp(Fixture.FirstItem));
 	TestTrue(TEXT("Player holds food second"), HeldItems->TryPickUp(Fixture.SecondItem));
 	const TSharedRef<SWidget> SlateWidget = Widget->TakeWidget();
 	const TSet<FKey> RightButtons{EKeys::RightMouseButton};
@@ -605,6 +608,88 @@ bool FMetropiaCookingHeldUIRecoveryTest::RunTest(const FString& Parameters)
 	Fixture.SecondItem->Destroy();
 	TestFalse(TEXT("Empty inventory hides its world widget"), Component->IsVisible());
 	TestEqual(TEXT("Empty inventory clears its icons"), Widget->ItemIcon1->GetVisibility(), ESlateVisibility::Collapsed);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingSameIngredientPickupTest,
+	"Metropia.Cooking.InteractionFlow.SameIngredientCannotBePickedTwice",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingSameIngredientPickupTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerTableTests::FScopedTable Fixture;
+	auto SpawnItem = [&Fixture](const TCHAR* Tag)
+	{
+		AMeropiaCookingItemActor* Item = Fixture.World->SpawnActor<AMeropiaCookingItemActor>();
+		MetropiaCookingCustomerTableTests::SetItemType(Item, Tag);
+		return Item;
+	};
+	UMeropiaCookingHeldItemComponent* Held = Fixture.HeldItems;
+	AMeropiaCookingItemActor* Vegetable = SpawnItem(TEXT("GameItems.Ingredients.Vegetable"));
+	AMeropiaCookingItemActor* SecondVegetable = SpawnItem(TEXT("GameItems.Ingredients.Vegetable"));
+	AMeropiaCookingItemActor* Meat = SpawnItem(TEXT("GameItems.Ingredients.Meat"));
+
+	TestTrue(TEXT("First vegetable is picked"), Held->TryPickUp(Vegetable));
+	TestTrue(TEXT("Holding the type is detected"),
+		Held->IsHoldingSameIngredient(FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients.Vegetable"))));
+	TestFalse(TEXT("Second vegetable is rejected"), Held->TryPickUp(SecondVegetable));
+	TestTrue(TEXT("Rejected vegetable stays in the world"), IsValid(SecondVegetable) && !SecondVegetable->GetHoldingComponent());
+	TestEqual(TEXT("Rejection keeps the held count"), Held->GetHeldAllItem().Num(), 1);
+	TestTrue(TEXT("A different ingredient is still picked"), Held->TryPickUp(Meat));
+	TestEqual(TEXT("Different ingredients are held together"), Held->GetHeldAllItem().Num(), 2);
+
+	TestTrue(TEXT("Discarding releases the type"), Held->TryDiscardItem(Vegetable));
+	TestTrue(TEXT("Same ingredient can be picked after release"), Held->TryPickUp(SecondVegetable));
+
+	// 완성 음식은 같은 종류여도 제한하지 않는다.
+	Held->ClearHeldItems();
+	TestTrue(TEXT("First food is picked"), Held->TryPickUp(SpawnItem(TEXT("GameItems.Foods.Kimbap"))));
+	TestTrue(TEXT("Same food type is not limited"), Held->TryPickUp(SpawnItem(TEXT("GameItems.Foods.Kimbap"))));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingFoodIngredientExclusionTest,
+	"Metropia.Cooking.InteractionFlow.FoodAndIngredientCannotBeHeldTogether",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingFoodIngredientExclusionTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerTableTests::FScopedTable Fixture;
+	auto SpawnItem = [&Fixture](const TCHAR* Tag)
+	{
+		AMeropiaCookingItemActor* Item = Fixture.World->SpawnActor<AMeropiaCookingItemActor>();
+		MetropiaCookingCustomerTableTests::SetItemType(Item, Tag);
+		return Item;
+	};
+	UMeropiaCookingHeldItemComponent* Held = Fixture.HeldItems;
+	const FGameplayTag VegetableTag = FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients.Vegetable"));
+	const FGameplayTag FoodTag = FGameplayTag::RequestGameplayTag(TEXT("GameItems.Foods.Kimbap"));
+	const FGameplayTag RiceTag = FGameplayTag::RequestGameplayTag(TEXT("GameItems.Craftables.Rice"));
+
+	// 완성 음식을 들면 재료를 못 집는다.
+	AMeropiaCookingItemActor* Food = SpawnItem(TEXT("GameItems.Foods.Kimbap"));
+	AMeropiaCookingItemActor* Vegetable = SpawnItem(TEXT("GameItems.Ingredients.Vegetable"));
+	TestTrue(TEXT("Food is picked first"), Held->TryPickUp(Food));
+	TestFalse(TEXT("Ingredient cannot be held with food"), Held->CanHoldTogetherWithItemType(VegetableTag));
+	TestFalse(TEXT("Ingredient actor cannot be held with food"), Held->CanHoldTogetherWithItem(Vegetable));
+	TestFalse(TEXT("Ingredient pickup is rejected while holding food"), Held->TryPickUp(Vegetable));
+	TestTrue(TEXT("Rejected ingredient stays in the world"), IsValid(Vegetable) && !Vegetable->GetHoldingComponent());
+	TestEqual(TEXT("Rejection keeps the held count"), Held->GetHeldAllItem().Num(), 1);
+	TestTrue(TEXT("Another food can still be held"), Held->CanHoldTogetherWithItemType(FoodTag));
+	TestTrue(TEXT("Items that are neither food nor ingredient are not limited"), Held->CanHoldTogetherWithItemType(RiceTag));
+
+	// 재료를 들면 완성 음식을 못 집는다.
+	Held->ClearHeldItems();
+	AMeropiaCookingItemActor* SecondVegetable = SpawnItem(TEXT("GameItems.Ingredients.Vegetable"));
+	AMeropiaCookingItemActor* SecondFood = SpawnItem(TEXT("GameItems.Foods.Kimbap"));
+	TestTrue(TEXT("Ingredient is picked first"), Held->TryPickUp(SecondVegetable));
+	TestFalse(TEXT("Food cannot be held with an ingredient"), Held->CanHoldTogetherWithItemType(FoodTag));
+	TestFalse(TEXT("Food pickup is rejected while holding an ingredient"), Held->TryPickUp(SecondFood));
+	TestEqual(TEXT("Rejection keeps the held count"), Held->GetHeldAllItem().Num(), 1);
+
+	// 손을 비우면 다시 집을 수 있다.
+	TestTrue(TEXT("Discarding the ingredient frees the hand"), Held->TryDiscardItem(SecondVegetable));
+	TestTrue(TEXT("Food can be picked after the hand is empty"), Held->TryPickUp(SecondFood));
 	return true;
 }
 

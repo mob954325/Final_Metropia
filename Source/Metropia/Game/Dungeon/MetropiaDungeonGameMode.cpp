@@ -1,4 +1,6 @@
 /*
+* [261008] Nakama 매치 결과 전송(FinishMatch) 및 Logout 오버라이드 제거
+* @date 2026-10-08
 * [261006] BeginPlay에서 상호작용 DT 적용 및 종료 시 컴포넌트 정리 연결
 * @date 2026-10-06
 */
@@ -15,7 +17,6 @@
 #include "Metropia/Actor/BattleBoard/MetropiaBattleBoardMapManagerActor.h"
 #include "Metropia/Actor/BattleBoard/MetropiaBattleBoardPlatformActor.h"
 #include "Metropia/Player/Dungeon/MetropiaDungeonPlayerState.h"
-#include "NakamaSubsystem.h"
 #include "Metropia/Audio/MetropiaSoundSubsystem.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/Components/Interaction/MetropiaInteractionDataInitializerComponent.h"
@@ -92,12 +93,6 @@ void AMetropiaDungeonGameMode::PostLogin(APlayerController* NewPlayer)
 		UE_LOG(LogTemp, Error, TEXT("AMetropiaGameMode::PostLogin : BattleBoardMapManager is nullptr"));
 		return;
 	}
-}
-
-void AMetropiaDungeonGameMode::Logout(AController* Exiting)
-{
-	FinishMatch();
-	Super::Logout(Exiting);
 }
 
 /**
@@ -233,80 +228,6 @@ void AMetropiaDungeonGameMode::ResetRound()
 
 void AMetropiaDungeonGameMode::ResetTime()
 {
-}
-
-/**
- * @brief Nakama에 종료 결과를 보낸다.
- * @author 이성호
- * @note TAG : 매치 종료 시 결과 내용 전송 시점
- * @details 해당 함수를 호출하면 nakama storage에 결과 데이터를 보낸다.
- */
-void AMetropiaDungeonGameMode::FinishMatch()
-{
-	FPvpMatchResult Result;
-	Result.MatchId = TEXT("local_test_match_001");
-
-	// Nakama 매칭으로 들어온 경우에는 Subsystem의 CurrentNakamaMatchId를 사용
-	if (UGameInstance* GI = GetGameInstance())
-	{
-		if (UNakamaSubsystem* Nakama = GI->GetSubsystem<UNakamaSubsystem>())
-		{
-			const FString NakamaMatchId = Nakama->GetCurrentNakamaMatchId();
-			if (!NakamaMatchId.IsEmpty())
-			{
-				Result.MatchId = NakamaMatchId;
-			}
-		}
-	}
-
-	AMetropiaDungeonGameState* GS = GetWorld()->GetGameState<AMetropiaDungeonGameState>();
-	if (!GS)
-	{
-		return;
-	}
-
-	FString WinnerUserId;
-
-	for (APlayerState* BasePS : GameState->PlayerArray)
-	{
-		AMetropiaDungeonPlayerState* PS = Cast<AMetropiaDungeonPlayerState>(BasePS);
-		if (!PS)
-		{
-			continue;
-		}
-
-		FString playerUID = PS->GetNakamaUserId();
-		if (PS->GetNakamaUserId() == "")
-		{
-			UE_LOG(LogTemp, Warning, TEXT("[Nakama] NakamaUserId is empty."));
-			continue;
-		}
-
-		// 정보 저장
-		FPvpPlayerResult PlayerResult;
-		PlayerResult.UserId = playerUID;
-		PlayerResult.Kills = PS->Kills;
-		PlayerResult.Score = PS->Score;
-
-		// 플레이어 추가
-		Result.Players.Add(PlayerResult);
-		Result.MatchDurationSec = GS->GetLeftBoardTime();
-
-		if (PS->bIsWinner)
-		{
-			WinnerUserId = playerUID;
-		}
-	}
-
-	Result.WinnerUserId = WinnerUserId;
-
-	if (UGameInstance* GI = GetGameInstance())
-	{
-		if (UNakamaSubsystem* Nakama = GI->GetSubsystem<UNakamaSubsystem>())
-		{
-			Nakama->SubmitMatchResult(Result); // 해당 함수가 Nakama docker 서버의 save_match_result RPC로 Json을 보냄.
-		}
-	}
 }
 
 /**

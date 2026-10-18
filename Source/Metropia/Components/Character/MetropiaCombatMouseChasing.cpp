@@ -91,14 +91,25 @@ bool UMetropiaCombatMouseChasing::GetMouseTargetLocation(FVector& OutTargetLocat
 		return false;
 	}
 
+	// 캐릭터면 상체와 똑같은 "바라볼 점"을 쓴다. 너무 가까운 커서를 밀어내는 규칙도 여기서 같이 따른다.
+	// 가까울수록 바닥 커서 쪽을 본다. 가슴 높이 조준점을 보면 가까울 때 몸이 커서와 다른 쪽을 봤다. ( KAN-944 )
+	if (const AMetropiaCharacter* AimingCharacter = Cast<AMetropiaCharacter>(OwnerPawn))
+	{
+		if (AimingCharacter->GetMouseAimFacingLocation(OutTargetLocation))
+		{
+			return true;
+		}
+	}
+
 	APlayerController* PlayerController = Cast<APlayerController>(OwnerPawn->GetController());
 	if (!PlayerController)
 	{
 		return false;
 	}
 
+	// 카메라 셰이크를 뺀 시점으로 커서를 읽는다. 사격 셰이크마다 몸통이 떨리지 않게 한다. ( KAN-944 )
 	FHitResult CursorHit;
-	PlayerController->GetHitResultUnderCursor(MouseTraceChannel.GetValue(), true, CursorHit);
+	UMetropiaMathLibrary::GetCursorHitWithoutCameraShake(PlayerController, MouseTraceChannel.GetValue(), CursorHit);
 
 	// 총알(UMetropiaRangedAttack)과 동일한 하이브리드 조준점을 사용해 캐릭터 회전이 실제 탄착 방향과 일치하도록 한다.
 	if (!CursorHit.TraceStart.Equals(CursorHit.TraceEnd))
@@ -110,7 +121,7 @@ bool UMetropiaCombatMouseChasing::GetMouseTargetLocation(FVector& OutTargetLocat
 
 	FVector MouseWorldLocation = FVector::ZeroVector;
 	FVector MouseWorldDirection = FVector::ZeroVector;
-	if (PlayerController->DeprojectMousePositionToWorld(MouseWorldLocation, MouseWorldDirection))
+	if (UMetropiaMathLibrary::DeprojectCursorWithoutCameraShake(PlayerController, MouseWorldLocation, MouseWorldDirection))
 	{
 		OutTargetLocation = MouseWorldLocation + MouseWorldDirection * MouseTraceFallbackDistance;
 		return true;

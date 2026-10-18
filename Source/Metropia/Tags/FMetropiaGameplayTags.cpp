@@ -115,6 +115,7 @@ void FMetropiaGameplayTags::InitializeGameplyTags()
 	GameplayTags.State_Rolling = MetropiaGameplayTags::RequestTag(TEXT("State.Rolling"));
 	GameplayTags.State_SkillCasting = MetropiaGameplayTags::RequestTag(TEXT("State.SkillCasting"));
 	GameplayTags.State_SkillTargeting = MetropiaGameplayTags::RequestTag(TEXT("State.SkillTargeting"));
+	GameplayTags.State_BattleResultOpen = MetropiaGameplayTags::RequestTag(TEXT("State.BattleResultOpen"));
 	GameplayTags.State_HeavyAttack = MetropiaGameplayTags::RequestTag(TEXT("State.HeavyAttack"));
 	GameplayTags.State_Interaction = MetropiaGameplayTags::RequestTag(TEXT("State.Interaction"));
 	GameplayTags.State_Reloading = MetropiaGameplayTags::RequestTag(TEXT("State.Reloading"));

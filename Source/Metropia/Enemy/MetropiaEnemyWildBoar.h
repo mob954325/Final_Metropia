@@ -5,9 +5,13 @@
 #include "MetropiaEnemyWildBoar.generated.h"
 
 class UBoxComponent;
+class UDecalComponent;
+class UMaterialInterface;
 /**
  * @brief wildBoar가 사용하는 캐릭터 클래스
  * @author 이성호
+ * @details 돌진 전 예고선(직사각형 데칼)은 DashDelay 태스크가 시작/종료한다.
+ *			예고선은 RushDelay 동안 돼지 정면으로 목표 길이까지 늘어난다.
  */
 UCLASS()
 class METROPIA_API AMetropiaEnemyWildBoar : public AMetropiaEnemyCharacterBase
@@ -17,7 +21,14 @@ public:
 	AMetropiaEnemyWildBoar();
 	
 	virtual void BeginPlay() override;
-	
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	// 돌진 예고선을 Duration초 동안 Length까지 늘리며 표시한다. 서버에서만 호출한다.
+	void StartRushWarning(const FVector& Direction, float Length, float Duration);
+	void StopRushWarning();
+
+	float GetRushDelay() const { return RushDelay; }
+
 	UFUNCTION()
 	void StartRush();
 	
@@ -37,4 +48,44 @@ protected:
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Enemy|WildBoar")
 	float RushKnockBackPower = 3000.f; // 돌진 시 속도
+
+	// 돌진 예고선이 표시되는 시간(돌진 전 대기 시간). 0이면 예고 없이 바로 돌진한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Enemy|WildBoar|Rush Warning", meta=(ClampMin="0.0"))
+	float RushDelay = 1.f;
+
+	// 예고선 머티리얼. UV 규칙은 M_RushWarningLine 참고 (U=길이, V=폭)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Enemy|WildBoar|Rush Warning")
+	TObjectPtr<UMaterialInterface> RushWarningMaterial = nullptr;
+
+	// 예고선 폭
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Enemy|WildBoar|Rush Warning", meta=(ClampMin="1.0"))
+	float RushWarningWidth = 150.f;
+
+	// 예고가 시작될 때의 길이 (이후 목표 길이까지 늘어난다)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Enemy|WildBoar|Rush Warning", meta=(ClampMin="0.0"))
+	float RushWarningStartLength = 50.f;
+
+	// 데칼 투영 깊이
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Enemy|WildBoar|Rush Warning", meta=(ClampMin="1.0"))
+	float RushWarningProjectionDepth = 512.f;
+
+private:
+	void UpdateRushWarning();
+	void ClearRushWarning();
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastStartRushWarning(const FVector& GroundStart, const FVector& Direction, float Length, float Duration, float ServerStartTime);
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastStopRushWarning();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UDecalComponent> RushWarningDecal = nullptr;
+
+	FTimerHandle RushWarningTimerHandle;
+	FVector RushWarningOrigin = FVector::ZeroVector;
+	FVector RushWarningDirection = FVector::ForwardVector;
+	float RushWarningTargetLength = 0.f;
+	float RushWarningStartServerTime = 0.f;
+	float RushWarningDuration = 0.f;
 };

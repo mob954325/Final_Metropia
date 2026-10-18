@@ -4,15 +4,23 @@
 * [261002] 생성 시 PathHistoryVideo를 Image_PathHistory로 한 번 재생
 * [261002] 영상은 CombatSystemWidgetController에서 맵별로 받아 InitializeResult에서 재생, 열기 실패 시 영상 URL 출력
 * [261002] BP_Exit의 CreateWidget 경로에서도 재생되도록 InitializeResult를 PlayPathHistoryVideo로 바꾸고 NativeConstruct에서 호출
+* [261015] 결과창(탈출 성공·실패)이 뜨면 설정된 탈출 INTERACT 퀘스트 완료 통지
 * @date 2026-09-30
 * @date 2026-10-01
 * @date 2026-10-02
+* @date 2026-10-15
 */
 
 // Fill out your copyright notice in the Description page of Project Settings.
 
 
 #include "BattleResultActivatableWidget.h"
+
+#include "Metropia/Tags/FMetropiaGameplayTags.h"
+
+#include "AbilitySystemComponent.h"
+
+#include "AbilitySystemBlueprintLibrary.h"
 
 #include "Components/Button.h"
 #include "Engine/GameInstance.h"
@@ -24,8 +32,10 @@
 #include "Kismet/GameplayStatics.h"
 #include "Metropia/Components/Combat/CombatDeathEffectController.h"
 #include "Metropia/Components/UI/Combat/MetropiaCombatSystemWidgetController.h"
+#include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
+#include "Metropia/Quest/MetropiaQuestSettings.h"
 #include "Metropia/UI/Common/Button/MetropiaButton.h"
 #include "Metropia/UI/Common/Media/MetropiaMediaImage.h"
 #include "Widgets/Inventory/Spatial/Inv_InventoryGrid.h"
@@ -49,10 +59,61 @@ void UBattleResultActivatableWidget::NativeConstruct()
 
 	// 위젯을 만든 경로(ShowBattleResult의 AddWidget, BP_Exit의 CreateWidget)와 무관하게 화면에 구성될 때 한 번 재생한다.
 	PlayPathHistoryVideo();
+
+	// 결과창이 떠 있는 동안 총/수류탄이 나가지 않게 막는다. ( 261016 : KAN-992 )
+	SetBattleResultInputBlocked(true);
+}
+
+void UBattleResultActivatableWidget::NativeDestruct()
+{
+	// 결과창이 닫히면 반드시 풀어야 한다. 남겨 두면 다음 전투에서 아무 입력도 안 먹는다.
+	SetBattleResultInputBlocked(false);
+
+	Super::NativeDestruct();
+}
+
+void UBattleResultActivatableWidget::SetBattleResultInputBlocked(const bool bOpen)
+{
+	const APlayerController* PlayerController = GetOwningPlayer();
+	UAbilitySystemComponent* AbilitySystemComponent =
+		UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(
+			IsValid(PlayerController) ? PlayerController->GetPawn() : nullptr);
+
+	if (!IsValid(AbilitySystemComponent))
+	{
+		return;
+	}
+
+	const FGameplayTag& BlockTag = FMetropiaGameplayTags::Get().State_BattleResultOpen;
+
+	// 루스 태그를 쓴다. 이 태그는 어빌리티나 이펙트가 아니라 UI의 수명에 묶여 있다.
+	if (bOpen)
+	{
+		AbilitySystemComponent->AddLooseGameplayTag(BlockTag);
+	}
+	else
+	{
+		// 개수로 관리되므로 켠 횟수만큼만 뺀다. 0 아래로 내려가지 않게 확인하고 뺀다.
+		if (AbilitySystemComponent->HasMatchingGameplayTag(BlockTag))
+		{
+			AbilitySystemComponent->RemoveLooseGameplayTag(BlockTag);
+		}
+	}
 }
 
 void UBattleResultActivatableWidget::RecordBattleOutcome()
 {
+	const APlayerController* PlayerController = GetOwningPlayer();
+	const UCombatDeathEffectController* DeathEffectController = IsValid(PlayerController)
+		? PlayerController->FindComponentByClass<UCombatDeathEffectController>() : nullptr;
+	const bool bSucceeded = IsValid(DeathEffectController) && DeathEffectController->IsSuccessResultWidget(this);
+
+	// 탈출 성공(BP_Exit·엘리베이터)과 실패(사망) 모두 던전을 마친 것으로 보고 탈출 퀘스트를 완료한다. 비활성 ID는 무시된다.
+	for (const FName QuestId : GetDefault<UMetropiaQuestSettings>()->EscapeFinishedQuestIds)
+	{
+		UMetropiaQuestFunctionLibrary::SetQuestFinished(this, QuestId, true);
+	}
+
 	UGameInstance* GameInstance = GetGameInstance();
 	UMeropiaCookingIngredientStockSubsystem* StockSubsystem = IsValid(GameInstance)
 		? GameInstance->GetSubsystem<UMeropiaCookingIngredientStockSubsystem>() : nullptr;
@@ -61,12 +122,8 @@ void UBattleResultActivatableWidget::RecordBattleOutcome()
 		return;
 	}
 
-	const APlayerController* PlayerController = GetOwningPlayer();
-	const UCombatDeathEffectController* DeathEffectController = IsValid(PlayerController)
-		? PlayerController->FindComponentByClass<UCombatDeathEffectController>() : nullptr;
 	// 성공 판정이 불가능한 경우에도 이전 성공 기록을 남기지 않는다.
-	StockSubsystem->SetLastBattleSucceeded(IsValid(DeathEffectController)
-		&& DeathEffectController->IsSuccessResultWidget(this));
+	StockSubsystem->SetLastBattleSucceeded(bSucceeded);
 }
 
 void UBattleResultActivatableWidget::PlayPathHistoryVideo()

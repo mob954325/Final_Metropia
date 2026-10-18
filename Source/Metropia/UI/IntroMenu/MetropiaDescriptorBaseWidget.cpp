@@ -1,4 +1,6 @@
 /*
+* [261016] 설명 이미지를 UImage로 갱신하고 텍스처 원본 크기를 ScaleBox 비율 기준으로 사용
+* @date 2026-10-16
 * [261002] 설명 문자열의 \n 표기를 실제 개행으로 변환하여 강제 줄바꿈 지원
 * @date 2026-10-02
 * [260730] bUseImage 폐지. Description 유무로 설명 박스 Collapse, 이미지 로드 실패 시 행은 유지하고 이미지만 비운다
@@ -14,7 +16,7 @@
 #include "Engine/Texture2D.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "MetropiaDescriptorContent.h"
-#include "Components/Border.h"
+#include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Components/CanvasPanel.h"
 #include "Brushes/SlateImageBrush.h"
@@ -87,8 +89,8 @@ void UMetropiaDescriptorBaseWidget::CreateDescriptionWidget(
 	// 텍스처가 없으면 이전 페이지 이미지가 남지 않게 브러시를 비운다. Visibility는 건드리지 않는다
 	if (IsValid(CutSceneContent->Border_Image))
 	{
-		CutSceneContent->Border_Image->SetBrushFromTexture(LoadedTexture);
-		CutSceneContent->Border_Image->SetBrushColor(
+		CutSceneContent->Border_Image->SetBrushFromTexture(LoadedTexture, true);
+		CutSceneContent->Border_Image->SetColorAndOpacity(
 			IsValid(LoadedTexture) ? FLinearColor::White : FLinearColor::Transparent);
 	}
 }

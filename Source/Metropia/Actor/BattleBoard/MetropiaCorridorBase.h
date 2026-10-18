@@ -44,6 +44,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor")
 	TObjectPtr<UBoxComponent> BackCharacterTriggerVolume;
 
+	// 복도(열차) 내부 점유 판정 볼륨. 자식 클래스가 점유 여부를 직접 판정할 수 있도록 protected로 둔다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor")
+	TObjectPtr<UBoxComponent> CheckInsideTriggerVolume;
+
 	// Front / Back 트리거 오버랩 이벤트. 자식 클래스에서 재정의해 사용한다. (부모는 아무 동작도 하지 않음)
 	UFUNCTION()
 	virtual void OnFrontCharacterTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
@@ -76,9 +80,6 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USceneComponent> rootScene;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Corridor", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UBoxComponent> CheckInsideTriggerVolume; //
-	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Corridor", meta = (AllowPrivateAccess = "true"))
 	TArray<TObjectPtr<AActor>> OverlappingActors; // 현재 이동 플랫폼 안에 있는 엑터들 -> 이동 갱신하기 위함
 	

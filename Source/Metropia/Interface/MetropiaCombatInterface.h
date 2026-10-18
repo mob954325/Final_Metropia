@@ -10,6 +10,9 @@
 #include "UObject/Interface.h"
 #include "MetropiaCombatInterface.generated.h"
 
+class UAnimMontage;
+class USoundBase;
+
 /**
  * @struct : 애님 몽타주 실행을 위한 구조체
  * @brief

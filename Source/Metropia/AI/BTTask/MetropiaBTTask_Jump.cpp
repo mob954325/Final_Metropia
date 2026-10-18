@@ -1,23 +1,88 @@
 #include "MetropiaBTTask_Jump.h"
 
 #include "AIController.h"
+#include "Camera/CameraShakeBase.h"
 #include "BehaviorTree/BlackboardComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DecalComponent.h"
+#include "Curves/CurveFloat.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "NavigationPath.h"
+#include "NavigationSystem.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 #include "Metropia/Enemy/MetropiaEnemyMimicChest.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 
 namespace
 {
+	// 경로 끝에서 거리를 빼서 코너를 가로지르지 않는 착지점을 구한다.
+	void TrimJumpPath(TArray<FVector>& Points, float Offset)
+	{
+		while (Points.Num() > 1 && Offset > 0.f)
+		{
+			const int32 Last = Points.Num() - 1;
+			const float Length = FVector::Dist2D(Points[Last - 1], Points[Last]);
+			if (Length > Offset)
+			{
+				Points[Last] = FMath::Lerp(Points[Last - 1], Points[Last], (Length - Offset) / Length);
+				return;
+			}
+			Offset -= Length;
+			Points.Pop();
+		}
+	}
+
+	float RemainingJumpPathLength(const TArray<FVector>& Points, int32 Next, const FVector& Current)
+	{
+		float Length = 0.f;
+		FVector Previous = Current;
+		for (int32 Index = Next; Index < Points.Num(); ++Index)
+		{
+			Length += FVector::Dist2D(Previous, Points[Index]);
+			Previous = Points[Index];
+		}
+		return Length;
+	}
+
+	// 이동 콜백은 구간별 스윕을 수행하며 막히면 다음 경로점으로 진행하지 않는다.
+	template <typename MoveSegment>
+	bool FollowJumpPath(const TArray<FVector>& Points, int32& Next, FVector Current,
+		float Budget, MoveSegment&& Move)
+	{
+		while (Points.IsValidIndex(Next))
+		{
+			FVector Direction = Points[Next] - Current;
+			Direction.Z = 0.f;
+			const float Distance = Direction.Size();
+			if (Distance <= KINDA_SMALL_NUMBER)
+			{
+				++Next;
+				continue;
+			}
+			if (Budget <= KINDA_SMALL_NUMBER) break;
+			const float Step = FMath::Min(Distance, Budget);
+			const FVector Delta = Direction / Distance * Step;
+			if (!Move(Delta)) return false;
+			Current += Delta;
+			Budget -= Step;
+			if (Step >= Distance) ++Next;
+		}
+		return true;
+	}
 	struct FMetropiaJumpMemory
 	{
 		FVector StartLocation = FVector::ZeroVector;
 		FVector TargetLocation = FVector::ZeroVector;
 		FVector GroundLocation = FVector::ZeroVector;
 		float ElapsedTime = 0.f;
+		float NavigationElapsedTime = 0.f;
+		int32 NextPathPoint = 1;
+		bool bUseNavigation = false;
 		TEnumAsByte<EMovementMode> PreviousMovementMode = MOVE_None;
 		uint8 PreviousCustomMovementMode = 0;
 		bool bMovementModeChanged = false;
@@ -30,6 +95,9 @@ UMetropiaBTTask_Jump::UMetropiaBTTask_Jump()
 {
 	NodeName = TEXT("Jump");
 	bNotifyTick = true;
+	bCreateNodeInstance = true;
+	NavigationTargetActorKey.AddObjectFilter(this,
+		GET_MEMBER_NAME_CHECKED(UMetropiaBTTask_Jump, NavigationTargetActorKey), AActor::StaticClass());
 
 	// FVector 타입의 블랙보드 키만 목표 위치로 선택한다.
 	TargetLocationKey.AddVectorFilter(
@@ -60,7 +128,19 @@ EBTNodeResult::Type UMetropiaBTTask_Jump::ExecuteTask(UBehaviorTreeComponent& Ow
 	}
 
 	FMetropiaJumpMemory* JumpMemory = reinterpret_cast<FMetropiaJumpMemory*>(NodeMemory);
+	JumpPathPoints.Reset();
+	JumpMemory->bUseNavigation = bUseNavigationForMimic && Pawn->IsA<AMetropiaEnemyMimicChest>();
+	JumpMemory->NavigationElapsedTime = 0.f;
+	JumpMemory->NextPathPoint = 1;
 	JumpMemory->StartLocation = Pawn->GetActorLocation();
+
+	// 실패 직후 공중에서 다시 시작하면 상승 높이가 누적될 수 있다.
+	const ACharacter* JumpCharacter = Cast<ACharacter>(Pawn);
+	if (JumpMemory->bUseNavigation && JumpCharacter &&
+		!JumpCharacter->GetCharacterMovement()->IsMovingOnGround())
+	{
+		return EBTNodeResult::Failed;
+	}
 
 	const FVector BlackboardTargetLocation = BlackboardComp->GetValueAsVector(TargetLocationKey.SelectedKeyName);
 	FVector ToTarget = BlackboardTargetLocation - JumpMemory->StartLocation;
@@ -75,6 +155,17 @@ EBTNodeResult::Type UMetropiaBTTask_Jump::ExecuteTask(UBehaviorTreeComponent& Ow
 	JumpMemory->bMovementModeChanged = false;
 	JumpMemory->bWarningStarted = false;
 	JumpMemory->bFalling = false;
+
+	if (JumpMemory->bUseNavigation)
+	{
+		AActor* TargetActor = NavigationTargetActorKey.SelectedKeyName.IsNone() ? nullptr :
+			Cast<AActor>(BlackboardComp->GetValueAsObject(NavigationTargetActorKey.SelectedKeyName));
+		const FVector Goal = IsValid(TargetActor) ? TargetActor->GetActorLocation() : BlackboardTargetLocation;
+		if (!UpdateNavigationPath(Pawn, Goal, NodeMemory))
+		{
+			return EBTNodeResult::Failed;
+		}
+	}
 
 	AIController->StopMovement();
 
@@ -110,11 +201,35 @@ void UMetropiaBTTask_Jump::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 
 	if (!IsValid(Pawn))
 	{
-		FinishLatentTask(OwnerComp, EBTNodeResult::Failed);
+		FinishJump(OwnerComp, Pawn, NodeMemory, EBTNodeResult::Failed);
 		return;
 	}
 
+	const float PreviousElapsedTime = JumpMemory->ElapsedTime;
 	JumpMemory->ElapsedTime += DeltaSeconds;
+	JumpMemory->NavigationElapsedTime += DeltaSeconds;
+
+	// 예고가 시작되면 경로와 착지점을 고정하고 이후에는 목표를 추적하지 않는다.
+	if (JumpMemory->bUseNavigation && !JumpMemory->bWarningStarted &&
+		JumpMemory->ElapsedTime < RiseTime &&
+		JumpMemory->NavigationElapsedTime >= FMath::Max(0.01f, NavigationUpdateInterval))
+	{
+		UBlackboardComponent* Blackboard = OwnerComp.GetBlackboardComponent();
+		if (!IsValid(Blackboard))
+		{
+			FinishJump(OwnerComp, Pawn, NodeMemory, EBTNodeResult::Failed);
+			return;
+		}
+		AActor* TargetActor = NavigationTargetActorKey.SelectedKeyName.IsNone() ? nullptr :
+			Cast<AActor>(Blackboard->GetValueAsObject(NavigationTargetActorKey.SelectedKeyName));
+		const FVector Goal = IsValid(TargetActor) ? TargetActor->GetActorLocation() :
+			Blackboard->GetValueAsVector(TargetLocationKey.SelectedKeyName);
+		if (!UpdateNavigationPath(Pawn, Goal, NodeMemory))
+		{
+			FinishJump(OwnerComp, Pawn, NodeMemory, EBTNodeResult::Failed);
+			return;
+		}
+	}
 
 	const float RiseEndTime = RiseTime;
 	const float HoverEndTime = RiseEndTime + JumpDuration;
@@ -127,8 +242,7 @@ void UMetropiaBTTask_Jump::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 	{
 		if (!GetGroundLocation(Pawn, JumpMemory->TargetLocation, JumpMemory->GroundLocation))
 		{
-			RestoreMovementMode(Pawn, NodeMemory);
-			FinishLatentTask(OwnerComp, EBTNodeResult::Failed);
+			FinishJump(OwnerComp, Pawn, NodeMemory, EBTNodeResult::Failed);
 			return;
 		}
 
@@ -169,28 +283,52 @@ void UMetropiaBTTask_Jump::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 	FVector TargetLocation = FMath::Lerp(JumpMemory->StartLocation, JumpMemory->TargetLocation, MoveAlpha);
 	TargetLocation.Z = TargetZ - 2.f; // 좀 더 밑까지 검사하기 (2.f)
 	
-	const FVector DeltaMove = TargetLocation - Pawn->GetActorLocation();
 	FHitResult MoveHit;
-	Pawn->AddActorWorldOffset(
-		DeltaMove,
-		true,
-		&MoveHit,
-		ETeleportType::TeleportPhysics);
+	if (JumpMemory->bUseNavigation)
+	{
+		const float RemainingTime = FMath::Max(KINDA_SMALL_NUMBER, FallEndTime - PreviousElapsedTime);
+		const float MoveBudget = RemainingJumpPathLength(JumpPathPoints, JumpMemory->NextPathPoint,
+			Pawn->GetActorLocation()) * FMath::Clamp(DeltaSeconds / RemainingTime, 0.f, 1.f);
+		// 각 구간을 별도로 스윕하여 큰 프레임에서도 코너를 직선으로 가로지르지 않는다.
+		if (!FollowJumpPath(JumpPathPoints, JumpMemory->NextPathPoint, Pawn->GetActorLocation(), MoveBudget,
+			[Pawn, &MoveHit](const FVector& Delta)
+			{
+				Pawn->SetActorRotation(Delta.Rotation());
+				Pawn->AddActorWorldOffset(Delta, true, &MoveHit, ETeleportType::TeleportPhysics);
+				return !MoveHit.bBlockingHit;
+			}))
+		{
+			FinishJump(OwnerComp, Pawn, NodeMemory, EBTNodeResult::Failed);
+			return;
+		}
+		Pawn->AddActorWorldOffset(FVector(0.f, 0.f, TargetLocation.Z - Pawn->GetActorLocation().Z),
+			true, &MoveHit, ETeleportType::TeleportPhysics);
+	}
+	else
+	{
+		Pawn->AddActorWorldOffset(TargetLocation - Pawn->GetActorLocation(), true, &MoveHit, ETeleportType::TeleportPhysics);
+	}
 
 	FHitResult GroundHit;
 	const bool bIsGround = CheckGround(Pawn, GroundHit);
 
-	if (JumpMemory->bFalling && bIsGround)
+	// 짧은 바닥 레이가 먼저 닿아도 예고한 수평 위치까지 이동한 뒤 착지한다.
+	if (JumpMemory->bFalling && bIsGround && (!JumpMemory->bUseNavigation ||
+		FVector::Dist2D(Pawn->GetActorLocation(), JumpMemory->TargetLocation) <= 5.f))
 	{
 		if (AMetropiaEnemyMimicChest* Mimic = Cast<AMetropiaEnemyMimicChest>(Pawn))
 		{
-			Mimic->StopJumpWarning();
 			Mimic->ApplyJumpLandingDamage(GroundHit.ImpactPoint);
 			PlayLandingEffects(Mimic, GroundHit);
 		}
 
-		RestoreMovementMode(Pawn, NodeMemory);
-		FinishLatentTask(OwnerComp, EBTNodeResult::Succeeded);
+		FinishJump(OwnerComp, Pawn, NodeMemory, EBTNodeResult::Succeeded);
+		return;
+	}
+
+	if (JumpMemory->bUseNavigation && MoveHit.bBlockingHit)
+	{
+		FinishJump(OwnerComp, Pawn, NodeMemory, EBTNodeResult::Failed);
 		return;
 	}
 
@@ -199,10 +337,11 @@ void UMetropiaBTTask_Jump::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 	{
 		if (AMetropiaEnemyMimicChest* Mimic = Cast<AMetropiaEnemyMimicChest>(Pawn))
 		{
-			Mimic->StopJumpWarning();
+			Mimic->ApplyJumpLandingDamage(GroundHit.ImpactPoint);
+			PlayLandingEffects(Mimic, GroundHit);
 		}
-		RestoreMovementMode(Pawn, NodeMemory);
-		FinishLatentTask(OwnerComp, EBTNodeResult::Failed);
+		
+		FinishJump(OwnerComp, Pawn, NodeMemory, EBTNodeResult::Failed);
 	}
 }
 
@@ -218,6 +357,7 @@ EBTNodeResult::Type UMetropiaBTTask_Jump::AbortTask(
 	}
 
 	RestoreMovementMode(Pawn, NodeMemory);
+	JumpPathPoints.Reset();
 
 	return Super::AbortTask(OwnerComp, NodeMemory);
 }
@@ -225,6 +365,50 @@ EBTNodeResult::Type UMetropiaBTTask_Jump::AbortTask(
 uint16 UMetropiaBTTask_Jump::GetInstanceMemorySize() const
 {
 	return sizeof(FMetropiaJumpMemory);
+}
+
+bool UMetropiaBTTask_Jump::UpdateNavigationPath(APawn* Pawn, const FVector& Goal, uint8* NodeMemory)
+{
+	UNavigationSystemV1* Navigation = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Pawn->GetWorld());
+	if (!Navigation) return false;
+	
+	FMetropiaJumpMemory* Memory = reinterpret_cast<FMetropiaJumpMemory*>(NodeMemory);
+	const ACharacter* Character = Cast<ACharacter>(Pawn);
+	const float HalfHeight = Character ? Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.f;
+	
+	// 공중의 현재 높이를 투영하지 않고 출발 지면 높이를 사용한다.
+	FVector GroundStart = Pawn->GetActorLocation();
+	GroundStart.Z = Memory->StartLocation.Z - HalfHeight;
+	
+	const FVector Extent(FMath::Max(1.f, NavigationProjectionExtent));
+	const FNavAgentProperties& Agent = Pawn->GetNavAgentPropertiesRef();
+	FNavLocation Start, End;
+	
+	if (!Navigation->ProjectPointToNavigation(GroundStart, Start, Extent, &Agent) ||
+		!Navigation->ProjectPointToNavigation(Goal, End, Extent, &Agent)) return false;
+	
+	// 출발점이 장애물 건너편에 투영되면 첫 구간부터 벽을 통과하게 되므로 거부한다.
+	if (FVector::Dist2D(GroundStart, Start.Location) > 5.f) return false;
+	UNavigationPath* Path = Navigation->FindPathToLocationSynchronously(Pawn->GetWorld(), Start.Location, End.Location, Pawn);
+	
+	if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.Num() < 2) return false;
+	
+	JumpPathPoints = Path->PathPoints;
+	TrimJumpPath(JumpPathPoints, FMath::Max(0.f, LandingOffset));
+	Memory->NextPathPoint = 1;
+	Memory->NavigationElapsedTime = 0.f;
+	Memory->TargetLocation = JumpPathPoints.Last();
+	
+	return true;
+}
+
+void UMetropiaBTTask_Jump::FinishJump(UBehaviorTreeComponent& OwnerComp, APawn* Pawn,
+	uint8* NodeMemory, EBTNodeResult::Type Result)
+{
+	if (AMetropiaEnemyMimicChest* Mimic = Cast<AMetropiaEnemyMimicChest>(Pawn)) Mimic->StopJumpWarning();
+	RestoreMovementMode(Pawn, NodeMemory);
+	JumpPathPoints.Reset();
+	FinishLatentTask(OwnerComp, Result);
 }
 
 void UMetropiaBTTask_Jump::RestoreMovementMode(APawn* Pawn, uint8* NodeMemory)
@@ -240,8 +424,10 @@ void UMetropiaBTTask_Jump::RestoreMovementMode(APawn* Pawn, uint8* NodeMemory)
 	{
 		if (UCharacterMovementComponent* MovementComp = Character->GetCharacterMovement())
 		{
-			MovementComp->SetMovementMode(
-				JumpMemory->PreviousMovementMode,
+			FHitResult GroundHit;
+			const bool bNeedsFall = JumpMemory->bUseNavigation &&
+				JumpMemory->PreviousMovementMode == MOVE_Walking && !CheckGround(Pawn, GroundHit);
+			MovementComp->SetMovementMode(bNeedsFall ? MOVE_Falling : JumpMemory->PreviousMovementMode.GetValue(),
 				JumpMemory->PreviousCustomMovementMode);
 		}
 	}
@@ -380,3 +566,61 @@ bool UMetropiaBTTask_Jump::GetGroundLocation(AActor* Owner, const FVector& Targe
 
 	return false;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaJumpNavigationCornersTest,
+	"Metropia.Enemy.Mimic.JumpNavigation.CornersAndBlocking",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaJumpNavigationCornersTest::RunTest(const FString& Parameters)
+{
+	const TArray<FVector> Points = { FVector::ZeroVector, FVector(100, 0, 0), FVector(100, 100, 0) };
+	FVector Current(0, 0, 50);
+	int32 Next = 1;
+	TArray<FVector> Segments;
+	TestTrue(TEXT("큰 프레임에서도 코너 구간을 나누어 이동한다"),
+		FollowJumpPath(Points, Next, Current, 150.f, [&Current, &Segments](const FVector& Delta)
+		{
+			Segments.Add(Delta);
+			Current += Delta;
+			return true;
+		}));
+	TestEqual(TEXT("코너를 두 구간으로 통과한다"), Segments.Num(), 2);
+	TestTrue(TEXT("경로 위 위치와 점프 높이를 유지한다"), Current.Equals(FVector(100, 50, 50)));
+	TestEqual(TEXT("다음 코너가 선택된다"), Next, 2);
+	TestTrue(TEXT("남은 경로 거리를 계산한다"),
+		FMath::IsNearlyEqual(RemainingJumpPathLength(Points, Next, Current), 50.f));
+	TestFalse(TEXT("장애물에 막히면 이동을 종료한다"),
+		FollowJumpPath(Points, Next, Current, 50.f, [](const FVector&) { return false; }));
+	TestEqual(TEXT("막힌 구간을 완료로 처리하지 않는다"), Next, 2);
+	FollowJumpPath(Points, Next, Current, 1000.f, [&Current](const FVector& Delta)
+	{
+		Current += Delta;
+		return true;
+	});
+	TestTrue(TEXT("큰 이동량도 끝점을 지나치지 않는다"), Current.Equals(FVector(100, 100, 50)));
+	TestEqual(TEXT("마지막 경로점까지 완료한다"), Next, Points.Num());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaJumpNavigationOffsetTest,
+	"Metropia.Enemy.Mimic.JumpNavigation.LandingOffset",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaJumpNavigationOffsetTest::RunTest(const FString& Parameters)
+{
+	const TArray<FVector> Original = { FVector::ZeroVector, FVector(100, 0, 0), FVector(100, 100, 0) };
+	TArray<FVector> Points = Original;
+	TrimJumpPath(Points, 50.f);
+	TestEqual(TEXT("마지막 구간 안에서 착지점을 줄인다"), Points.Last(), FVector(100, 50, 0));
+	Points = Original;
+	TrimJumpPath(Points, 120.f);
+	TestEqual(TEXT("오프셋이 코너를 넘으면 이전 구간에 착지한다"), Points.Last(), FVector(80, 0, 0));
+	TestEqual(TEXT("사용하지 않는 마지막 구간은 제거한다"), Points.Num(), 2);
+	Points = Original;
+	TrimJumpPath(Points, 1000.f);
+	TestEqual(TEXT("목표가 가까우면 출발 지점에 머문다"), Points.Num(), 1);
+	TestEqual(TEXT("경로보다 큰 오프셋도 출발점 밖으로 이동하지 않는다"), Points.Last(), FVector::ZeroVector);
+	return true;
+}
+#endif

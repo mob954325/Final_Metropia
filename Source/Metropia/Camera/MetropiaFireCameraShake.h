@@ -5,7 +5,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Camera/CameraShakeBase.h"
+#include "MetropiaCameraShake.h"
 #include "MetropiaFireCameraShake.generated.h"
 
 /**
@@ -27,11 +27,12 @@ public:
 	UMetropiaDirectionalCameraShakePattern(const FObjectInitializer& ObjectInitializer);
 
 	// 밀리는 거리(cm). 사격 반동으로 화면이 밀리는 양이다.
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|DirectionalShake", meta=(ClampMin="0.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|DirectionalShake", meta=(DisplayName="밀리는 거리 (cm)", ClampMin="0.0"))
 	float Amplitude = 12.f;
 
-	// 밀렸다가 원래대로 돌아오기까지 걸리는 시간(초).
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|DirectionalShake", meta=(ClampMin="0.0"))
+	// 밀렸다가 원래대로 돌아오기까지 걸리는 시간(초). 쉐이크 맨 위 "돌아오는 데 걸리는 시간"이 0보다 크면 그 값을 쓴다. ( KAN-968 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Metropia|DirectionalShake",
+		meta=(DisplayName="돌아오는 시간 (맨 위 값이 0일 때만 사용)", ClampMin="0.0"))
 	float Duration = 0.18f;
 
 	/**
@@ -48,7 +49,11 @@ protected:
 	virtual bool IsFinishedImpl() const override;
 
 private:
+	// 실제로 돌아오는 데 쓸 시간. 쉐이크의 "돌아오는 데 걸리는 시간"이 있으면 그것, 없으면 Duration.
+	float GetEffectiveDuration() const;
+
 	float ElapsedTime = 0.f;
+	bool bReachedEnd = false;
 };
 
 /**
@@ -72,7 +77,7 @@ private:
  *		디테일 패널에 열린다. 실제 튜닝은 그 애셋에서 한다.
  */
 UCLASS(Blueprintable, meta=(DisplayName="Metropia Directional Camera Shake"))
-class METROPIA_API UMetropiaFireCameraShake : public UCameraShakeBase
+class METROPIA_API UMetropiaFireCameraShake : public UMetropiaCameraShake
 {
 	GENERATED_BODY()
 

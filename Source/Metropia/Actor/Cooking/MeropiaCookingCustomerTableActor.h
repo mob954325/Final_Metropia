@@ -144,6 +144,10 @@ private:
 	UPROPERTY()
 	TObjectPtr<AActor> ServingItemActor;
 
+	/** 현재 서빙을 시작한 플레이어다. 완료 전에 음식이 제거되어도 코인의 수집 대상을 보존한다. */
+	UPROPERTY(Transient)
+	TWeakObjectPtr<AActor> ServingInteractor;
+
 	UPROPERTY()
 	FTimerHandle ServingTimerHandle;	// 서빙 시간 딜레이 타이머
 	

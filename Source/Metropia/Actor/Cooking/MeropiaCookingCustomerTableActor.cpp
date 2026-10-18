@@ -1,4 +1,6 @@
 #include "MeropiaCookingCustomerTableActor.h"
+#include "Kismet/GameplayStatics.h"
+#include "Metropia/Components/Cooking/MetropiaCookingCoinRewardComponent.h"
 
 #include "Blueprint/UserWidget.h"
 #include "Components/BillboardComponent.h"
@@ -71,6 +73,7 @@ bool AMeropiaCookingCustomerTableActor::TryReceiveItem_Implementation(AActor* It
 	
 	// 물리 및 연출 처리 전에 자리를 점유한다.
 	ServingItemActor = CookingItemActor;
+	ServingInteractor = CookingItemActor->GetInstigator();
 	CookingItemActor->SetPhysicsEnabled(true, false);	
 	CreateCookingTimer(ItemActor);
 
@@ -195,11 +198,19 @@ void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 
 	const int32 SalePrice = IsValid(CookingItemActor) ? CookingItemActor->GetSalePrice() : 0;
 	const FName ServedFoodId = GetServedFoodId(ItemActor);
+	// 손님 퇴장과 테이블 초기화 전에 분출 위치와 수집 대상을 보관한다.
+	const FVector CoinOrigin = CurrentCustomer->GetActorTransform().TransformPosition(CurrentCustomer->CoinSpawnOffset);
+	AActor* RewardTarget = ServingInteractor.Get();
+	if (!IsValid(RewardTarget) || RewardTarget->IsActorBeingDestroyed())
+	{
+		RewardTarget = UGameplayStatics::GetPlayerPawn(this, 0);
+	}
 	
 	// ID 확인 및 손님 음식 ID 확인
 	const bool bOrderMatched =	!ServedFoodId.IsNone()
 								&& IsValid(CurrentCustomer)	
 								&& CurrentCustomer->CheckOrder(ServedFoodId);
+	const int32 CoinCount = bOrderMatched ? CurrentCustomer->GetRandomRewardCoinCount() : 0;
 
 	if (IsValid(ItemActor))
 	{
@@ -227,12 +238,8 @@ void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 		{
 			GameMode->AddScore(1);		
 			UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_ServeSuccess, FVector::ZeroVector);
-			if (SalePrice > 0)
-			{
-				UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CoinGain, FVector::ZeroVector);
-			}
 			GameMode->RecordItemSale(ServedFoodId, SalePrice);
-			GameMode->SetMoney(GameMode->GetMoney() + SalePrice);
+			GameMode->CoinRewardComponent->SpawnSaleReward(SalePrice, CoinCount, CoinOrigin, RewardTarget);
 
 			if (UCookingMoneyGainPopupWidget* RewardWidget = IsValid(RewardPopupWidget)
 				? Cast<UCookingMoneyGainPopupWidget>(RewardPopupWidget->GetUserWidgetObject())
@@ -313,6 +320,7 @@ void AMeropiaCookingCustomerTableActor::OnCustomerLeave()
 		ServingItemActor->Destroy();
 	}
 	ServingItemActor = nullptr;
+	ServingInteractor.Reset();
 	bIsCustomerReached = false;
 }
 
@@ -418,9 +426,11 @@ bool AMeropiaCookingCustomerTableActor::TryServeHeldFood(AActor* Interactor, AMe
 
 	// 보유 변경 알림 중 재진입해도 다른 음식이 들어오지 않도록 먼저 점유한다.
 	ServingItemActor = HeldFood;
+	ServingInteractor = Interactor;
 	if (!HeldItemComponent->TryReleaseItem(HeldFood))
 	{
 		ServingItemActor = nullptr;
+		ServingInteractor.Reset();
 		return false;
 	}
 

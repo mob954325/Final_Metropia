@@ -1,4 +1,6 @@
 /*
+* [261014] 모자(Crowd_Cap) 착용 확률 변수(HatSpawnChance) 추가
+* @date 2026-10-14
 * [261001] 주문 위젯 Exit 완료 후 컴포넌트 숨김 콜백 추가
 * @date 2026-10-01
 * [260923] 손님 테이블 도착 시 주문 정보를 전달하는 델리게이트 추가
@@ -55,6 +57,22 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category="Cooking|Customer")
 	bool TryServeHeldFood(AActor* Interactor);
+
+	/** 성공한 서빙에서 생성할 최소 코인 개수다. 연출 개수이며 총 보상은 음식 판매가를 유지한다. 0~200개로 제한된다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Customer|CoinReward", meta=(ClampMin="0", ClampMax="200"))
+	int32 MinCoinCount = 8;
+
+	/** 성공한 서빙에서 생성할 최대 코인 개수다. 최소와 최대 사이에서 균등하게 선택하며 둘 다 0이면 연출 없이 즉시 지급한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Customer|CoinReward", meta=(ClampMin="0", ClampMax="200"))
+	int32 MaxCoinCount = 12;
+
+	/** 손님 로컬 좌표 기준 코인 분출 중심의 위치다. 단위는 cm이며 손님이 퇴장해도 생성된 코인은 그 위치에서 독립적으로 움직인다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Customer|CoinReward")
+	FVector CoinSpawnOffset = FVector(0.f, 0.f, 30.f);
+
+	/** 최소·최대가 뒤집히거나 범위를 벗어나도 유효한 개수를 반환한다. */
+	UFUNCTION(BlueprintPure, Category="Cooking|Customer|CoinReward")
+	int32 GetRandomRewardCoinCount() const;
 	
 	// 식사 애니메이션 시작/종료. 서빙 타이머를 만드는 테이블 액터에서 호출한다
 	// (AMeropiaCookingCustomerTableActor::CreateCookingTimer / CompleteServing).
@@ -153,6 +171,11 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation", meta=(ClampMin="0.0", UIMin="0.0"))
 	float EatingAnimationBlendSeconds = 0.15f;
 	
+	// BP에 등록된 모자(Crowd_Cap)를 쓰고 나올 확률. 0이면 항상 맨머리, 1이면 항상 착용한다.
+	// 모자를 달지 않은 BP는 영향받지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|Customer|Hat", meta=(ClampMin="0.0", ClampMax="1.0", UIMin="0.0", UIMax="1.0"))
+	float HatSpawnChance = 1.f;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "UI")
 	TObjectPtr<UWidgetComponent> OrderViewerWidget;
 

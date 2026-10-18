@@ -5,10 +5,15 @@
 * [261005] 재고로 만들 수 있는 주문만 선택하고 불가능하면 무재고 주문으로 폴백
 * [261006] 영업 종료 시 OnCustomerSpawnEndSignature 호출
 * [261006] 미니게임 시작/종료 시 BGM_Cooking_After/BGM_Cooking_Before 전환
+* [261013] 에디터 PIE 테스트용 bSkipFirstVisitRestriction 디버그 플래그 추가
+* [261013] 라운드 시작/종료 시 플레이어 A/D 레인 이동 전환
+* [261014] 스폰 간격을 SpawnDelayMin~Max 랜덤 딜레이로 변경, 손님 퇴장 후 스폰에도 딜레이 적용
 * @date 2026-09-22
 * @date 2026-09-23
 * @date 2026-10-05
 * @date 2026-10-06
+* @date 2026-10-13
+* @date 2026-10-14
 */
 
 #include "MetropiaCookingCustomerSpawner.h"
@@ -27,11 +32,13 @@
 #include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
 #include "Metropia/Game/Cooking/MeropiaCookingGameMode.h"
+#include "Metropia/Components/Cooking/MetropiaCookingCoinRewardComponent.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
 #include "Metropia/Components/UI/Cooking/Order/CookingOrderWidgetController.h"
 #include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
+#include "Metropia/Player/Cooking/MeropiaCookingPlayerController.h"
 #include "Metropia/UI/Cooking/MetropiaCookingResultWidget.h"
 
 AMetropiaCookingCustomerSpawner::AMetropiaCookingCustomerSpawner()
@@ -58,7 +65,7 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 	if (IsValid(ProgressSubsystem))
 	{
 		int32 visitCount = ProgressSubsystem->GetCookingLevelVisitCount();
-		if (visitCount == 1) // 최초 시작 시 조작 비활성화
+		if (visitCount == 1 && !bSkipFirstVisitRestriction) // 최초 시작 시 조작 비활성화 (디버그 플래그로 우회 가능)
 		{
 			SetActiveGuideWidget(false);
 			bIsActiveInteract = false;
@@ -81,6 +88,32 @@ void AMetropiaCookingCustomerSpawner::SetRoundBlockingEnabled(bool bEnabled)
 		// 볼륨의 기존 충돌 프로필은 유지하고 액터 충돌만 켜고 끈다.
 		RoundBlockingVolume->SetActorEnableCollision(bEnabled);
 	}
+}
+
+void AMetropiaCookingCustomerSpawner::NotifyLaneMove(bool bBegin)
+{
+	AMeropiaCookingPlayerController* PlayerController =
+		Cast<AMeropiaCookingPlayerController>(UGameplayStatics::GetPlayerController(this, 0));
+	if (!IsValid(PlayerController) || MoveStopPoints.IsEmpty())
+	{
+		return;
+	}
+
+	if (!bBegin)
+	{
+		PlayerController->EndLaneMove();
+		return;
+	}
+
+	TArray<ATargetPoint*> Stops;
+	for (ATargetPoint* Stop : MoveStopPoints)
+	{
+		if (IsValid(Stop))
+		{
+			Stops.Add(Stop);
+		}
+	}
+	PlayerController->BeginLaneMove(Stops);
 }
 
 bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* Interactor)
@@ -137,7 +170,8 @@ void AMetropiaCookingCustomerSpawner::StartSpawning()
 	bRoundActive = true;
 	bSpawningActive = true;
 	SetRoundBlockingEnabled(true);
-	
+	NotifyLaneMove(true);
+
 	// 테이블과 라운드 기록 초기화
 	ClearTable();
 	ClearScores();
@@ -159,7 +193,14 @@ void AMetropiaCookingCustomerSpawner::StartSpawning()
 		return;
 	}
 	
-	SpawnNextCustomer();
+	if (bSpawnFirstCustomerImmediately)
+	{
+		SpawnNextCustomer();
+	}
+	else
+	{
+		ScheduleNextSpawn();
+	}
 }
 
 void AMetropiaCookingCustomerSpawner::StopSpawning()
@@ -353,8 +394,16 @@ void AMetropiaCookingCustomerSpawner::ScheduleNextSpawn()
 		SpawnDelayTimerHandle,
 		this,
 		&ThisClass::SpawnNextCustomer,
-		1.f,
+		GetRandomSpawnDelay(),
 		false);
+}
+
+float AMetropiaCookingCustomerSpawner::GetRandomSpawnDelay() const
+{
+	// 최솟값과 최댓값이 뒤집혀 설정되어도 동작하도록 정렬한다.
+	const float MinDelay = FMath::Min(SpawnDelayMin, SpawnDelayMax);
+	const float MaxDelay = FMath::Max(SpawnDelayMin, SpawnDelayMax);
+	return FMath::Max(FMath::FRandRange(MinDelay, MaxDelay), KINDA_SMALL_NUMBER);
 }
 
 AMeropiaCookingCustomerTableActor* AMetropiaCookingCustomerSpawner::FindEmptyTable() const
@@ -448,6 +497,12 @@ void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 		return;
 	}
 
+	// 결과창과 영업 종료 이벤트가 소지금을 조회하기 전에 미흡수 판매 보상을 정산한다.
+	if (AMeropiaCookingGameMode* GameMode = GetWorld()->GetAuthGameMode<AMeropiaCookingGameMode>())
+	{
+		GameMode->CoinRewardComponent->FlushPendingRewards();
+	}
+
 	// 마지막 손님의 퇴장을 기다리지 않고 종료 시점에 바로 정산한다.
 	StopSpawning();
 	GetWorldTimerManager().ClearTimer(SpawnEndTimer);
@@ -456,6 +511,7 @@ void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 
 	// 남은 손님을 제거할 때 스폰이 다시 예약되지 않도록 먼저 라운드를 종료한다.
 	bRoundActive = false;
+	NotifyLaneMove(false);
 	DespawnAll();
 	ClearTable();
 	LastWaitLineIndex = 0;
@@ -663,10 +719,10 @@ void AMetropiaCookingCustomerSpawner::OnCustomerDestroyed(AMetropiaCookingCustom
 		MoveUp(RemoveCustomerIndex);			
 	}
 	
-	if (IsSpawnPossible()) // 라운드 진행 중 빈자리가 생기면 스폰을 재개한다.
+	if (IsSpawnPossible()) // 라운드 진행 중 빈자리가 생기면 랜덤 딜레이 후 스폰을 재개한다.
 	{
 		bSpawningActive = true;
-		SpawnNextCustomer();
+		ScheduleNextSpawn();
 	}
 }
 

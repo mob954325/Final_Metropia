@@ -13,6 +13,7 @@ class AMetropiaTrashCanActor;
 class UMetropiaFootstepDustComponent;
 class USkeletalMeshComponent;
 class UWidgetComponent;
+class UMetropiaCookingCoinAbsorberComponent;
 
 /**
  * @brief 요리 레벨에서 사용할 캐릭터 클래스
@@ -26,6 +27,10 @@ class METROPIA_API AMeropiaCookingLevelCharacter : public ACharacter, public IAb
 public:
 	AMeropiaCookingLevelCharacter();
 
+	/** 코인의 흡수 도착 위치와 도착 이벤트를 제공한다. 보상 관리자는 주문의 첫 도착에만 판매가 전액을 지급한다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|Components")
+	TObjectPtr<UMetropiaCookingCoinAbsorberComponent> CoinAbsorberComponent;
+
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 
 	UFUNCTION(BlueprintPure, Category="Character|Outline")
@@ -33,6 +38,14 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Cooking|Components")
 	UMeropiaCookingHeldItemComponent* GetHeldItemComponent() const { return HeldItemComponent; }
+
+	// 도마에서 썰기 중 등 외부 요인으로 플레이어 이동을 막는다. 잠그는 순간 남은 속도를 끊는다.
+	// 입력 처리는 컨트롤러(Move/TickLaneMove)가 IsMovementLocked()를 보고 막는다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Movement")
+	void SetMovementLocked(bool bLocked);
+
+	UFUNCTION(BlueprintPure, Category="Cooking|Movement")
+	bool IsMovementLocked() const { return bMovementLocked; }
 
 	// 강조와 실제 실행이 동일한 대상 선택 규칙을 사용한다.
 	AActor* FindClosestWorldInteractable() const;
@@ -102,6 +115,8 @@ private:
 	TWeakObjectPtr<AActor> FocusedInteractable;
 
 	FTimerHandle InteractionFocusTimerHandle;
+
+	bool bMovementLocked = false;
 
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Interaction")
 	float InteractionFocusUpdateInterval = 0.05f;

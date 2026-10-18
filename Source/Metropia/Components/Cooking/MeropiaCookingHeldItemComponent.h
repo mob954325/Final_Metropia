@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "GameplayTagContainer.h"
 #include "MeropiaCookingHeldItemComponent.generated.h"
 
 class AMeropiaCookingItemActor;
@@ -10,7 +11,7 @@ class AMetropiaTrashCanActor;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FMeropiaOnHeldItemChangedNative);
 
 /**
- * @brief 요리 레벨 캐릭터가 손에 드는 아이템(최대 1개)을 관리하는 컴포넌트
+ * @brief 요리 레벨 캐릭터가 손에 드는 아이템(최대 MaxHeldCount개, 같은 종류 재료는 중복 불가, 완성 음식과 재료는 동시에 불가)을 관리하는 컴포넌트
  * @author 이성호
  * @details 플레이어가 아이템을 들 때 HandSocketName를 찾아서 해당 소켓에 아이템 메쉬를 부착합니다.
  */
@@ -42,7 +43,23 @@ public:
 	
 	UFUNCTION(BlueprintPure, Category="Cooking|HeldItem")
 	bool IsFull() const; // 들고 있는 아이템들의 개수가 최대인지 확인
-	
+
+	// 같은 종류의 재료(GameItems.Ingredients.*)를 이미 들고 있는지 확인. 재료마다 하나씩만 집게 하기 위해 쓴다.
+	// 재료가 아니거나 종류 태그가 없는 아이템은 항상 false(완성 음식 등은 제한하지 않는다).
+	UFUNCTION(BlueprintPure, Category="Cooking|HeldItem")
+	bool IsHoldingSameIngredient(const FGameplayTag& ItemType) const;
+
+	// 완성 음식(GameItems.Foods)과 재료(GameItems.Ingredients)는 한 손에 함께 들 수 없다.
+	// 이미 들고 있는 아이템과 함께 들 수 있는지 확인한다. 음식/재료가 아닌 종류와 태그가 없는 아이템은 제한하지 않는다.
+	UFUNCTION(BlueprintPure, Category="Cooking|HeldItem")
+	bool CanHoldTogetherWithItemType(const FGameplayTag& ItemType) const;
+
+	// 월드 아이템 액터 기준 버전. 도마가 완성품을 넘기기 전에 받을 수 있는지 확인할 때 쓴다.
+	bool CanHoldTogetherWithItem(const AActor* WorldItemActor) const;
+
+	// 아이템 클래스 기준 버전. 스폰하기 전(재료 상자 등)에 막힐지 확인할 때 쓴다.
+	bool CanHoldTogetherWithItemClass(const TSubclassOf<AMeropiaCookingItemActor>& ItemActorClass) const;
+
 	UFUNCTION(BlueprintCallable, Category="Cooking|HeldItem")
 	void ClearHeldItems();	// 현재 들고 있는 아이템 모두 제거
 	

@@ -374,7 +374,8 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 
 	// 발동 순간에 받아 둔 조준점은 이미 옛 값이다. 빠르게 돌리며 쏘면(특히 미니건 뒤따르는 발) 레이저는
 	// 지금 마우스를, 탄은 옛 마우스를 향해 서로 다른 방향으로 나갔다. 쏘는 이 순간의 조준점으로 다시 잡는다. ( KAN-787 )
-	if (const AMetropiaCharacter* AimingCharacter = Cast<AMetropiaCharacter>(AvatarActor))
+	const AMetropiaCharacter* AimingCharacter = Cast<AMetropiaCharacter>(AvatarActor);
+	if (AimingCharacter)
 	{
 		FVector LiveTargetLocation;
 		if (AimingCharacter->GetMouseAimTargetLocation(LiveTargetLocation, AimHeightOffset))
@@ -383,14 +384,22 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 		}
 	}
 
-	// 커서가 캐릭터 가까이면 총구→조준점이 뒤로 뒤집히거나(탄이 뒤로 나가며 떨림) 바닥으로 꺾인다.
-	// 반경 안에서는 커서 방향으로 총구 높이에서 수평으로 쏜다. 레이저와 같은 규칙이다. ( KAN-825 )
-	// 치명타 판정 구의 중심은 커서 지점 그대로 둔다. 가까운 조준에서 목표가 50m 앞으로 바뀌어도 판정은 크로스헤어 기준이다.
+	// 치명타 판정 구의 중심은 커서 지점 그대로 둔다. 가까운 조준에서 목표가 바뀌어도 판정은 크로스헤어 기준이다.
 	const FVector CritZoneAimLocation = TargetLocation;
-	const AMetropiaCharacter* CloseAimCharacter = Cast<AMetropiaCharacter>(AvatarActor);
-	const float CloseAimRadius = CloseAimCharacter ? CloseAimCharacter->GetCloseAimRadius() : UMetropiaMathLibrary::DefaultCloseAimRadius;
-	TargetLocation = UMetropiaMathLibrary::ResolveMuzzleAimTarget(
-		TargetLocation, SocketLocation, AvatarActor->GetActorLocation(), AvatarActor->GetActorForwardVector(), CloseAimRadius);
+
+	// 레이저와 같은 점을 겨눈다. 커서까지의 거리 곡선으로 정한 각도로 커서 광선과 만나는 점이다. ( KAN-825, KAN-944 )
+	// 커서를 못 읽으면(서버 등) 예전 근접 규칙으로 돌아간다.
+	FVector CurvedTarget;
+	if (AimingCharacter && AimingCharacter->GetCurvedMuzzleAimLocation(SocketLocation, CurvedTarget))
+	{
+		TargetLocation = CurvedTarget;
+	}
+	else
+	{
+		const float CloseAimRadius = AimingCharacter ? AimingCharacter->GetCloseAimRadius() : UMetropiaMathLibrary::DefaultCloseAimRadius;
+		TargetLocation = UMetropiaMathLibrary::ResolveMuzzleAimTarget(
+			TargetLocation, SocketLocation, AvatarActor->GetActorLocation(), AvatarActor->GetActorForwardVector(), CloseAimRadius);
+	}
 
 	FRotator Rotation = (TargetLocation - SocketLocation).Rotation();
 	if (bOverridePitch) Rotation.Pitch = PitchOverride;

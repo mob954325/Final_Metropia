@@ -5,6 +5,16 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
 #include "Metropia/Actor/Cooking/MetropiaTrashCanActor.h"
+#include "Items/Components/Inv_ItemComponent.h"
+
+namespace
+{
+	FGameplayTag GetCookingItemType(const AMetropiaItemActor* Item)
+	{
+		const UInv_ItemComponent* ItemComponent = IsValid(Item) ? Item->GetItemComponent() : nullptr;
+		return IsValid(ItemComponent) ? ItemComponent->GetItemManifest().GetItemType() : FGameplayTag();
+	}
+}
 
 UMeropiaCookingHeldItemComponent::UMeropiaCookingHeldItemComponent()
 {
@@ -29,6 +39,18 @@ bool UMeropiaCookingHeldItemComponent::TryPickUp(AActor* WorldItemActor)
 	AMeropiaCookingItemActor* CookingItemActor = Cast<AMeropiaCookingItemActor>(WorldItemActor);
 	if (IsFull() || !IsValid(CookingItemActor) || CookingItemActor->GetHoldingComponent()
 		|| HeldItemActors.Contains(CookingItemActor))
+	{
+		return false;
+	}
+
+	// 같은 종류의 재료는 하나만 집을 수 있다.
+	if (IsHoldingSameIngredient(GetCookingItemType(CookingItemActor)))
+	{
+		return false;
+	}
+
+	// 완성 음식과 재료는 함께 들 수 없다.
+	if (!CanHoldTogetherWithItemType(GetCookingItemType(CookingItemActor)))
 	{
 		return false;
 	}
@@ -119,6 +141,64 @@ bool UMeropiaCookingHeldItemComponent::IsFull() const
 	return GetHeldAllItem().Num() >= MaxHeldCount;
 }
 
+bool UMeropiaCookingHeldItemComponent::IsHoldingSameIngredient(const FGameplayTag& ItemType) const
+{
+	const FGameplayTag IngredientRootTag = FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients"), false);
+	if (!ItemType.IsValid() || !IngredientRootTag.IsValid() || !ItemType.MatchesTag(IngredientRootTag))
+	{
+		return false;
+	}
+
+	for (const AMeropiaCookingItemActor* HeldItem : GetHeldAllItem())
+	{
+		if (GetCookingItemType(HeldItem).MatchesTagExact(ItemType))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UMeropiaCookingHeldItemComponent::CanHoldTogetherWithItemType(const FGameplayTag& ItemType) const
+{
+	const FGameplayTag FoodRootTag = FGameplayTag::RequestGameplayTag(TEXT("GameItems.Foods"), false);
+	const FGameplayTag IngredientRootTag = FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients"), false);
+	if (!ItemType.IsValid() || !FoodRootTag.IsValid() || !IngredientRootTag.IsValid())
+	{
+		return true;
+	}
+
+	const bool bIncomingFood = ItemType.MatchesTag(FoodRootTag);
+	const bool bIncomingIngredient = ItemType.MatchesTag(IngredientRootTag);
+	if (!bIncomingFood && !bIncomingIngredient)
+	{
+		return true;
+	}
+
+	for (const AMeropiaCookingItemActor* HeldItem : GetHeldAllItem())
+	{
+		const FGameplayTag HeldType = GetCookingItemType(HeldItem);
+		if ((bIncomingFood && HeldType.MatchesTag(IngredientRootTag))
+			|| (bIncomingIngredient && HeldType.MatchesTag(FoodRootTag)))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool UMeropiaCookingHeldItemComponent::CanHoldTogetherWithItem(const AActor* WorldItemActor) const
+{
+	return CanHoldTogetherWithItemType(GetCookingItemType(Cast<AMetropiaItemActor>(WorldItemActor)));
+}
+
+bool UMeropiaCookingHeldItemComponent::CanHoldTogetherWithItemClass(
+	const TSubclassOf<AMeropiaCookingItemActor>& ItemActorClass) const
+{
+	return !ItemActorClass
+		|| CanHoldTogetherWithItemType(GetCookingItemType(ItemActorClass->GetDefaultObject<AMeropiaCookingItemActor>()));
+}
+
 void UMeropiaCookingHeldItemComponent::ClearHeldItems()
 {
 	if (!IsValid(GetOwner()) || !GetOwner()->HasAuthority()) return;
@@ -149,6 +229,13 @@ bool UMeropiaCookingHeldItemComponent::TryAcquireItem(TSubclassOf<AMeropiaCookin
 
 	UWorld* World = GetWorld();
 	if (!IsValid(World))
+	{
+		return false;
+	}
+
+	// 스폰 전에 같은 종류의 재료인지 확인한다. 스폰 후 TryPickUp이 거절하면 액터가 한 번 생겼다 사라진다.
+	if (IsHoldingSameIngredient(GetCookingItemType(ItemActorClass->GetDefaultObject<AMeropiaCookingItemActor>()))
+		|| !CanHoldTogetherWithItemClass(ItemActorClass))
 	{
 		return false;
 	}

@@ -36,6 +36,9 @@ void UMetropiaMouseBeam::BeginPlay()
 
 	CreateBeamComponent();
 	DeactivateBeam();
+
+	// 빔이 꺼져 있는 동안 틱이 하던 일은 이미 꺼진 빔을 다시 끄는 것뿐이다. 켜질 때만 돌린다. ( 261016 )
+	SetComponentTickEnabled(bBeamEnabled || !UMetropiaMathLibrary::ArePlayerOptimizationsEnabled());
 }
 
 void UMetropiaMouseBeam::TickComponent(float DeltaTime, ELevelTick TickType,
@@ -54,6 +57,7 @@ void UMetropiaMouseBeam::SetWeaponComponent(USkeletalMeshComponent* InWeaponComp
 void UMetropiaMouseBeam::SetBeamEnabled(bool bInEnabled)
 {
 	bBeamEnabled = bInEnabled;
+	SetComponentTickEnabled(bBeamEnabled || !UMetropiaMathLibrary::ArePlayerOptimizationsEnabled());
 
 	if (!bBeamEnabled)
 	{
@@ -119,13 +123,40 @@ void UMetropiaMouseBeam::UpdateBeam()
 		TargetLocation.Z = BeamStart.Z;
 	}
 
-	// 커서가 캐릭터 가까이면 레이저가 뒤나 바닥으로 꺾인다. 탄과 같은 규칙으로 커서 방향 수평으로 뻗는다. ( KAN-825 )
-	if (const AActor* OwnerActor = GetOwner())
+	// 캐릭터면 거리 곡선으로 정한 각도의 점을 겨눈다. 상체가 같은 점을 보므로 몸과 레이저가 함께 천천히 숙인다.
+	// 아주 가까우면 그 점이 몸과 평행한 방향으로 넘어간다. 탄과 같은 규칙이다. ( KAN-825, KAN-944 )
+	// 캐릭터가 아니면 예전 근접 규칙(반경 안은 커서 지점)을 쓴다.
+	const AMetropiaCharacter* CurvedAimCharacter = Cast<AMetropiaCharacter>(GetOwner());
+
+	// 커서가 몸에 너무 가까우면 아예 포인팅하지 않는다. 몸통만 커서 쪽으로 돈다. ( KAN-944 )
+	// 그 거리에서는 총구가 커서를 겨눌 수 없어, 어떻게 그려도 레이저가 총에서 꺾이거나 엉뚱한 곳을 가리켰다.
+	float CursorDistance = TNumericLimits<float>::Max();
+	if (CurvedAimCharacter)
 	{
-		const AMetropiaCharacter* CloseAimCharacter = Cast<AMetropiaCharacter>(OwnerActor);
-		const float CloseAimRadius = CloseAimCharacter ? CloseAimCharacter->GetCloseAimRadius() : UMetropiaMathLibrary::DefaultCloseAimRadius;
+		FVector UnusedAim;
+		if (CurvedAimCharacter->GetMouseAimTargetLocation(UnusedAim, UMetropiaMathLibrary::DefaultAimHeightOffset, nullptr, &CursorDistance))
+		{
+			bInsideNoAimZone = ComputeInsideNoAimZone(bInsideNoAimZone, CursorDistance, CurvedAimCharacter->GetMinAimDistance(), NoAimZoneHysteresis);
+		}
+		if (bInsideNoAimZone)
+		{
+			DeactivateBeam();
+			return;
+		}
+	}
+
+	FVector CurvedTarget;
+	const bool bHasCurvedTarget = CurvedAimCharacter && CurvedAimCharacter->GetCurvedMuzzleAimLocation(BeamStart, CurvedTarget);
+	if (bHasCurvedTarget)
+	{
+		TargetLocation = CurvedTarget;
+	}
+	else if (const AActor* OwnerActor = GetOwner())
+	{
+		const FVector* CursorPoint = CursorHit.bBlockingHit ? &CursorHit.ImpactPoint : nullptr;
 		TargetLocation = UMetropiaMathLibrary::ResolveMuzzleAimTarget(
-			TargetLocation, BeamStart, OwnerActor->GetActorLocation(), OwnerActor->GetActorForwardVector(), CloseAimRadius);
+			TargetLocation, BeamStart, OwnerActor->GetActorLocation(), OwnerActor->GetActorForwardVector(),
+			UMetropiaMathLibrary::DefaultCloseAimRadius, UMetropiaMathLibrary::DefaultCloseAimBlendRatio, CursorPoint);
 	}
 
 	FVector BeamDirection = (TargetLocation - BeamStart).GetSafeNormal();
@@ -141,7 +172,11 @@ void UMetropiaMouseBeam::UpdateBeam()
 	// 총구에서 옆으로 꺾여 나가는 선이 되어 버그처럼 보였다. 상체 오프셋이 커서를 다 덮으면
 	// 이 yaw가 커서 방향과 같아지고, 못 덮는 만큼만 총열을 따른다. 어느 쪽이든 선은
 	// 항상 총열과 일치한다. 상하 조준은 그대로 두려고 pitch는 건드리지 않는다.
-	if (const AMetropiaCharacter* OwnerCharacter = Cast<AMetropiaCharacter>(GetOwner()))
+	//
+	// 곡선 목표가 있으면 자르지 않는다. 목표는 카메라→커서 광선 위라 그대로 두면 끝점이 화면상 커서다.
+	// 여기서 yaw를 자르면 끝점이 광선 밖으로 빠져, 가까이 겨눌 때 레이저가 커서가 아닌 엉뚱한 곳을 가리켰다.
+	// 몸통은 즉시 돌고 상체 yaw 보정이 총열을 목표에 맞추므로 자를 이유가 없다. 못 맞추는 순간은 아래에서 숨긴다. ( KAN-944 )
+	if (const AMetropiaCharacter* OwnerCharacter = bHasCurvedTarget ? nullptr : Cast<AMetropiaCharacter>(GetOwner()))
 	{
 		FRotator BeamRotation = BeamDirection.Rotation();
 
@@ -156,7 +191,77 @@ void UMetropiaMouseBeam::UpdateBeam()
 		BeamDirection = BeamRotation.Vector();
 	}
 
-	FVector BeamEnd = BeamStart + BeamDirection * BeamRange;
+	// 레이저는 총열의 연장선으로만 보여야 한다. 실제 총열과 어긋난 레이저는 그리지 않는다. ( KAN-944 )
+	//
+	// 아주 가까우면 레이저(총구→커서)가 총이 숙일 수 있는 것보다 가파라, 총은 대각선 아래를 보는데 레이저는
+	// 총구에서 바로 땅으로 꺾여 꽂혔다. 각도나 거리로 그 구역을 추정하면 자세·무기마다 어긋나므로,
+	// 매 프레임 실제 총열과 레이저의 각도 차를 재서 판단한다. 그래서 꺾임이 생기는 구역은 어디든 자동으로 "포인팅 안 함"이 된다.
+	//
+	// 각도는 "화면에서" 잰다. 카메라가 위에서 내려다봐서, 3D로는 몇 도인 위아래 차이가 화면에서는 훨씬 크게 꺾여 보였다.
+	// 3D 10도 기준으로는 그 사이의 꺾인 레이저가 찰나에 보였다. 플레이어가 보는 그대로 재야 꺾인 프레임이 한 장도 안 나간다.
+	// 꺾이면 그 프레임에 바로 끈다. 사격 직후에만(반동이 총을 튕기는 동안) 잠깐 기다려 깜빡이지 않게 한다.
+	// 조준 자세일 때만 본다. 그때만 상체가 총열을 목표에 맞춘다. 총을 내린 자세나 하늘 조준 스킬은 원래 총열과 다르다.
+	//
+	// 커서가 멀면 위아래 꺾임만 본다. 멀리 겨눈 채 마우스를 빨리 돌리면 몸이 따라오는 동안 총열이 좌우로 잠깐 늦어
+	// 그 어긋남만으로 레이저가 꺼졌다. 땅으로 꽂히는 꺾임은 위아래 차이라 이렇게 해도 그대로 막힌다.
+	if (CurvedAimCharacter && CurvedAimCharacter->ShouldUseAimPose() && FMath::IsNearlyZero(CurvedAimCharacter->GetAimPitchOffset()))
+	{
+		FVector BarrelForward;
+		if (CurvedAimCharacter->GetWeaponBarrelWorldForward(BarrelForward))
+		{
+			if (CursorDistance > BeamYawGuardDistance)
+			{
+				BarrelForward = AlignBarrelYawToBeam(BeamDirection, BarrelForward);
+			}
+
+			const float Deviation = MeasureVisibleBendDegrees(BeamStart, BeamDirection, BarrelForward);
+			const bool bRecoilWindow = CurvedAimCharacter->GetSecondsSinceFire() < BeamRecoilGraceSeconds;
+			if (GEngine && CVarMetropiaDebugAim.GetValueOnGameThread() != 0)
+			{
+				GEngine->AddOnScreenDebugMessage(
+					905, 0.0f, bHiddenOffBarrel ? FColor::Red : FColor::Green,
+					FString::Printf(TEXT("[Aim] 화면상 레이저-총열 꺾임=%.1f도  (끔 %.1f / 켬 %.1f)  숨김=%d  반동중=%d"),
+						Deviation, MaxBeamBarrelDeviationDegrees, BeamBarrelReshowDegrees, bHiddenOffBarrel ? 1 : 0, bRecoilWindow ? 1 : 0));
+			}
+
+			const UWorld* World = GetWorld();
+			bHiddenOffBarrel = ComputeHiddenOffBarrel(
+				bHiddenOffBarrel, Deviation,
+				World ? World->GetDeltaSeconds() : 0.f, OffBarrelSeconds,
+				MaxBeamBarrelDeviationDegrees, BeamBarrelReshowDegrees, bRecoilWindow ? BeamOffBarrelHideDelay : 0.f);
+		}
+		if (bHiddenOffBarrel)
+		{
+			DeactivateBeam();
+			return;
+		}
+	}
+	else
+	{
+		bHiddenOffBarrel = false;
+		OffBarrelSeconds = 0.f;
+	}
+
+	// 레이저는 커서에서 끝난다. 바닥이 아래 탄 채널을 막지 않아, 자르지 않으면 커서를 지나 땅을 뚫고 나갔다. ( KAN-944 )
+	// 캐릭터면 그 목표점까지만 뻗는다. 목표점은 카메라→커서 광선 위라 화면상 커서에서 끝난다.
+	// 캐릭터가 아니면 커서 광선과 가장 가까운 곳에서 자른다. 커서 광선은 셰이크를 뺀 시점의 것이다.
+	float BeamLength = BeamRange;
+	if (bHasCurvedTarget)
+	{
+		BeamLength = FMath::Min(BeamLength, static_cast<float>(FVector::Dist(BeamStart, CurvedTarget)));
+	}
+	else
+	{
+		const FVector CursorRayDirection = (CursorHit.TraceEnd - CursorHit.TraceStart).GetSafeNormal();
+		float LengthToCursor = 0.f;
+		if (!CursorRayDirection.IsNearlyZero()
+			&& UMetropiaMathLibrary::ComputeBeamLengthToCursorRay(BeamStart, BeamDirection, CursorHit.TraceStart, CursorRayDirection, LengthToCursor))
+		{
+			BeamLength = FMath::Min(BeamLength, LengthToCursor);
+		}
+	}
+
+	FVector BeamEnd = BeamStart + BeamDirection * BeamLength;
 
 	// 예전에는 끝점이 커서가 맞춘 지점이라 벽에서 저절로 멈췄다. 이제는 방향으로 뻗으므로
 	// 직접 막지 않으면 벽을 뚫고 나간다. 탄을 막는 채널로 재서 실제 탄착 지점과 맞춘다.
@@ -301,6 +406,113 @@ void UMetropiaMouseBeam::DeactivateBeam()
 	BeamComponent->SetVisibility(false, true);
 }
 
+bool UMetropiaMouseBeam::ComputeInsideNoAimZone(const bool bWasInside, const float CursorDistance, const float MinDistance, const float Hysteresis)
+{
+	if (MinDistance <= 0.f)
+	{
+		return false;
+	}
+
+	return CursorDistance < (bWasInside ? MinDistance + FMath::Max(Hysteresis, 0.f) : MinDistance);
+}
+
+float UMetropiaMouseBeam::ComputeBeamBarrelDeviationDegrees(const FVector& BeamDirection, const FVector& BarrelForward)
+{
+	const FVector Beam = BeamDirection.GetSafeNormal();
+	const FVector Barrel = BarrelForward.GetSafeNormal();
+	if (Beam.IsNearlyZero() || Barrel.IsNearlyZero())
+	{
+		return 0.f;
+	}
+
+	return FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Beam, Barrel), -1.f, 1.f)));
+}
+
+bool UMetropiaMouseBeam::ComputeHiddenOffBarrel(
+	const bool bWasHidden, const float DeviationDegrees, const float DeltaSeconds, float& InOutOverSeconds,
+	const float HideDegrees, const float ShowDegrees, const float HideDelay)
+{
+	if (HideDegrees <= 0.f)
+	{
+		InOutOverSeconds = 0.f;
+		return false;
+	}
+
+	if (bWasHidden)
+	{
+		// 다시 켤 때는 더 잘 맞아야 한다. 경계에서 깜빡이지 않게 한다.
+		const bool bStillHidden = DeviationDegrees > FMath::Min(ShowDegrees, HideDegrees);
+		InOutOverSeconds = bStillHidden ? InOutOverSeconds : 0.f;
+		return bStillHidden;
+	}
+
+	if (DeviationDegrees <= HideDegrees)
+	{
+		InOutOverSeconds = 0.f;
+		return false;
+	}
+
+	// 지연이 0이면 넘은 그 프레임에 바로 숨긴다.
+	InOutOverSeconds += FMath::Max(DeltaSeconds, 0.f);
+	return InOutOverSeconds >= FMath::Max(HideDelay, 0.f);
+}
+
+float UMetropiaMouseBeam::ComputeScreenBendDegrees(
+	const FVector2D& ScreenMuzzle, const FVector2D& ScreenBarrelTip, const FVector2D& ScreenBeamTip, const float MinPixels)
+{
+	const FVector2D Barrel = ScreenBarrelTip - ScreenMuzzle;
+	const FVector2D Beam = ScreenBeamTip - ScreenMuzzle;
+	if (Barrel.Size() < MinPixels || Beam.Size() < MinPixels)
+	{
+		return -1.f;
+	}
+
+	const float Cosine = FVector2D::DotProduct(Barrel.GetSafeNormal(), Beam.GetSafeNormal());
+	return FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Cosine, -1.f, 1.f)));
+}
+
+FVector UMetropiaMouseBeam::AlignBarrelYawToBeam(const FVector& BeamDirection, const FVector& BarrelForward)
+{
+	// 레이저가 수직에 가까우면 yaw가 정해지지 않는다. 그때는 총열을 그대로 둔다.
+	if (BeamDirection.IsNearlyZero() || BarrelForward.IsNearlyZero() || FVector(BeamDirection.X, BeamDirection.Y, 0.f).IsNearlyZero())
+	{
+		return BarrelForward;
+	}
+
+	FRotator BarrelRotation = BarrelForward.Rotation();
+	BarrelRotation.Yaw = BeamDirection.Rotation().Yaw;
+	return BarrelRotation.Vector();
+}
+
+float UMetropiaMouseBeam::MeasureVisibleBendDegrees(const FVector& BeamStart, const FVector& BeamDirection, const FVector& BarrelForward) const
+{
+	// 3D 각도는 늘 같이 본다. 화면에서 한 직선으로 겹쳐 보여도(카메라 쪽을 향함) 실제로 크게 어긋났다면 숨긴다.
+	const float WorldBend = ComputeBeamBarrelDeviationDegrees(BeamDirection, BarrelForward);
+
+	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
+	const APlayerController* PlayerController = OwnerPawn ? Cast<APlayerController>(OwnerPawn->GetController()) : nullptr;
+	if (!PlayerController)
+	{
+		return WorldBend;
+	}
+
+	// 같은 길이(1m)만큼 뻗은 두 끝을 화면에 찍어 총구에서 본 각도를 비교한다. 레이저 길이와 무관하게 "꺾여 보이는 정도"다.
+	constexpr float ProbeLength = 100.f;
+	FVector2D ScreenMuzzle;
+	FVector2D ScreenBarrelTip;
+	FVector2D ScreenBeamTip;
+	if (!PlayerController->ProjectWorldLocationToScreen(BeamStart, ScreenMuzzle)
+		|| !PlayerController->ProjectWorldLocationToScreen(BeamStart + BarrelForward.GetSafeNormal() * ProbeLength, ScreenBarrelTip)
+		|| !PlayerController->ProjectWorldLocationToScreen(BeamStart + BeamDirection.GetSafeNormal() * ProbeLength, ScreenBeamTip))
+	{
+		return WorldBend;
+	}
+
+	constexpr float MinPixels = 4.f;
+	const float ScreenBend = ComputeScreenBendDegrees(ScreenMuzzle, ScreenBarrelTip, ScreenBeamTip, MinPixels);
+	return FMath::Max(ScreenBend, WorldBend);
+}
+
 bool UMetropiaMouseBeam::CanUseBeam() const
 {
 	if (!bBeamEnabled || !GetWorld())
@@ -336,8 +548,9 @@ bool UMetropiaMouseBeam::GetMouseTargetLocation(FVector& OutTargetLocation, FHit
 	}
 
 	// UMetropiaTargetDataUnderMouse::SendMouseCursorData와 같은 형태로 가져온다.
+	// 카메라 셰이크를 뺀 시점으로 커서를 읽는다. 사격 셰이크마다 레이저가 튀지 않게 한다. ( KAN-944 )
 	FHitResult CursorHit;
-	PlayerController->GetHitResultUnderCursor(MouseTraceChannel.GetValue(), true, CursorHit);
+	UMetropiaMathLibrary::GetCursorHitWithoutCameraShake(PlayerController, MouseTraceChannel.GetValue(), CursorHit);
 
 	if (OutCursorHit)
 	{
@@ -356,7 +569,7 @@ bool UMetropiaMouseBeam::GetMouseTargetLocation(FVector& OutTargetLocation, FHit
 	// 커서 Trace가 아무것도 못 잡은 예외 상황용 fallback.
 	FVector MouseWorldLocation = FVector::ZeroVector;
 	FVector MouseWorldDirection = FVector::ZeroVector;
-	if (PlayerController->DeprojectMousePositionToWorld(MouseWorldLocation, MouseWorldDirection))
+	if (UMetropiaMathLibrary::DeprojectCursorWithoutCameraShake(PlayerController, MouseWorldLocation, MouseWorldDirection))
 	{
 		OutTargetLocation = MouseWorldLocation + MouseWorldDirection * BeamRange;
 		return true;

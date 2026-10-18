@@ -1,3 +1,10 @@
+/*
+* [261013] 배치된 가이드의 미설정 위젯 클래스와 화면 배치를 BP 템플릿에서 복구
+* [261013] 손질 상태에 따른 연타 안내 표시와 입력 색상 점등 구현
+* @date 2026-10-13
+* [261016] 재료를 놓은 순간부터 썰기가 끝날 때까지 플레이어 이동 잠금 추가
+* @date 2026-10-16
+*/
 #include "MeropiaCookingCuttingBoardActor.h"
 
 #include "Camera/CameraShakeBase.h"
@@ -8,6 +15,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
+#include "Metropia/Character/MeropiaCookingLevelCharacter.h"
 #include "Metropia/CollisionChannels.h"
 #include "Items/Components/Inv_ItemComponent.h"
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
@@ -17,6 +25,7 @@
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/UI/Cooking/WorldIconWidget.h"
+#include "Metropia/UI/Cooking/CuttingBoardGuideWidget.h"
 
 AMeropiaCookingCuttingBoardActor::AMeropiaCookingCuttingBoardActor()
 {
@@ -66,6 +75,7 @@ void AMeropiaCookingCuttingBoardActor::BeginPlay()
 	// 아이콘은 로컬 시각 요소다. HasAuthority()로 가드하면 클라이언트에서 빈 아이콘이 남는다.
 	RefreshGuideIcon();
 	UpdateGuideIconVisibility();
+	UpdateCuttingBoardGuideVisibility();
 }
 
 void AMeropiaCookingCuttingBoardActor::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
@@ -95,8 +105,31 @@ void AMeropiaCookingCuttingBoardActor::UnbindFocusedHeldComponent()
 	FocusedHeldComponent.Reset();
 }
 
+void AMeropiaCookingCuttingBoardActor::LockChopperMovement(AActor* Interactor)
+{
+	AMeropiaCookingLevelCharacter* Chopper = Cast<AMeropiaCookingLevelCharacter>(Interactor);
+	if (!bLockPlayerMovementWhileChopping || !IsValid(Chopper))
+	{
+		return;
+	}
+
+	ReleaseChopperMovement();
+	LockedChopper = Chopper;
+	Chopper->SetMovementLocked(true);
+}
+
+void AMeropiaCookingCuttingBoardActor::ReleaseChopperMovement()
+{
+	if (AMeropiaCookingLevelCharacter* Chopper = LockedChopper.Get())
+	{
+		Chopper->SetMovementLocked(false);
+	}
+	LockedChopper.Reset();
+}
+
 void AMeropiaCookingCuttingBoardActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ReleaseChopperMovement();
 	UnbindFocusedHeldComponent();
 	Super::EndPlay(EndPlayReason);
 }
@@ -146,6 +179,9 @@ bool AMeropiaCookingCuttingBoardActor::TryWorldInteract_Implementation(AActor* I
 			{
 				HeldItemComponent->ClearHeldItems();
 				PutActorOnItemPositionOffset(resultKimbapItemActor);
+				// 직접 재료를 놓은 플레이어는 도마 앞에 있으므로 썰기가 끝날 때까지 이동을 막는다.
+				// 던져서 닿은 재료(TryAcceptRawIngredient)는 이 경로를 타지 않아 잠그지 않는다.
+				LockChopperMovement(Interactor);
 				return true;
 			}
 			
@@ -153,6 +189,7 @@ bool AMeropiaCookingCuttingBoardActor::TryWorldInteract_Implementation(AActor* I
 		}
 	case EMeropiaCookingCuttingBoardState::IngredientPlaced:
 		{			
+			FlashCuttingBoardGuide();
 			AdvanceChopProgress(Interactor);			
 			ShakeCamera(Interactor);
 			return true;
@@ -160,14 +197,17 @@ bool AMeropiaCookingCuttingBoardActor::TryWorldInteract_Implementation(AActor* I
 	case EMeropiaCookingCuttingBoardState::Chopped:
 		{
 			// 완료 즉시 바로 플레이어가 가져간다 (261006 : 이성호)
-			/*if (HeldItemComponent->IsHolding() || !HeldItemComponent->TryPickUp(PlacedItemActor))
+			// 그때 손에 자리가 없었다면 완성품이 여기서 대기한다. 자리가 나면 F키로 가져간다.
+			const AMeropiaCookingItemActor* ChoppedItem = Cast<AMeropiaCookingItemActor>(PlacedItemActor);
+			if (!IsValid(ChoppedItem) || ChoppedItem->GetHoldingComponent())
 			{
+				// 완성품이 사라졌거나 누군가 직접 집어갔다면 도마를 비워 영구히 막히지 않게 한다.
+				PlacedItemActor = nullptr;
+				ChopProgress = 0;
+				SetState(EMeropiaCookingCuttingBoardState::Empty);
 				return false;
 			}
-			PlacedItemActor = nullptr;
-			SetState(EMeropiaCookingCuttingBoardState::Empty);
-			ChopProgress = 0;*/
-			return true;
+			return TryHandOverPlacedItem(Interactor);
 		}
 	case EMeropiaCookingCuttingBoardState::Failed:
 		{
@@ -268,14 +308,36 @@ void AMeropiaCookingCuttingBoardActor::AdvanceChopProgress(AActor* Interactor)
 		UE_LOG(LogTemp, Error, TEXT("MeropiaCookingCuttingBoardActor::AdvanceChopProgress : interactor has no UMeropiaCookingHeldItemComponent"));
 		return;
 	}
-	if (HeldItemComponent->IsHolding() || !HeldItemComponent->TryPickUp(PlacedItemActor))
+	// 빈 슬롯이 있어도 완성 음식과 재료는 함께 들 수 없어서, 연타 중 재료를 집은 플레이어는 김밥을 바로 받지 못한다.
+	if (TryHandOverPlacedItem(Interactor))
 	{
-		UE_LOG(LogTemp, Error, TEXT("MeropiaCookingCuttingBoardActor::AdvanceChopProgress : interactor failed to pick up item"));
 		return;
 	}
+
+	if (HeldItemComponent->IsFull() || !HeldItemComponent->CanHoldTogetherWithItem(PlacedItemActor))
+	{
+		// 손에 자리가 없거나 들고 있는 재료와 함께 들 수 없으면 완성품을 도마 위에 둔 채 대기한다.
+		// 손을 비운 뒤 F키로 가져간다. IngredientPlaced에 남겨 두면 이동 잠금이 풀리지 않는다.
+		SetState(EMeropiaCookingCuttingBoardState::Chopped);
+		return;
+	}
+
+	UE_LOG(LogTemp, Error, TEXT("MeropiaCookingCuttingBoardActor::AdvanceChopProgress : interactor failed to pick up item"));
+}
+
+bool AMeropiaCookingCuttingBoardActor::TryHandOverPlacedItem(AActor* Interactor)
+{
+	UMeropiaCookingHeldItemComponent* HeldItemComponent = IsValid(Interactor)
+		? Interactor->FindComponentByClass<UMeropiaCookingHeldItemComponent>() : nullptr;
+	if (!IsValid(HeldItemComponent) || !IsValid(PlacedItemActor) || !HeldItemComponent->TryPickUp(PlacedItemActor))
+	{
+		return false;
+	}
+
 	PlacedItemActor = nullptr;
-	SetState(EMeropiaCookingCuttingBoardState::Empty);
 	ChopProgress = 0;
+	SetState(EMeropiaCookingCuttingBoardState::Empty);
+	return true;
 }
 
 bool AMeropiaCookingCuttingBoardActor::TryReplaceWithChoppedItem()
@@ -509,7 +571,13 @@ bool AMeropiaCookingCuttingBoardActor::RefreshGuideIcon()
 void AMeropiaCookingCuttingBoardActor::SetState(const EMeropiaCookingCuttingBoardState NewState)
 {
 	State = NewState;
+	// 완료(수령/대기)나 비움 등 썰기 상태를 벗어나는 모든 경로에서 이동 잠금을 푼다.
+	if (NewState != EMeropiaCookingCuttingBoardState::IngredientPlaced)
+	{
+		ReleaseChopperMovement();
+	}
 	UpdateGuideIconVisibility();
+	UpdateCuttingBoardGuideVisibility();
 	// CanCook은 도마 상태에도 의존하므로 상태가 바뀌면 하이라이트도 다시 계산한다.
 	RefreshFocusHighlight();
 }
@@ -519,5 +587,72 @@ void AMeropiaCookingCuttingBoardActor::UpdateGuideIconVisibility()
 	if (IsValid(GuideIconWidget))
 	{
 		GuideIconWidget->SetVisibility(State != EMeropiaCookingCuttingBoardState::Empty);
+	}
+}
+
+void AMeropiaCookingCuttingBoardActor::UpdateCuttingBoardGuideVisibility()
+{
+	if (!CuttingBoardGuideComponent.IsValid())
+	{
+		TInlineComponentArray<UWidgetComponent*> WidgetComponents(this);
+		for (UWidgetComponent* WidgetComponent : WidgetComponents)
+		{
+			if (!IsValid(WidgetComponent))
+			{
+				continue;
+			}
+
+			const UWidgetComponent* GuideTemplate = Cast<UWidgetComponent>(WidgetComponent->GetArchetype());
+			TSubclassOf<UUserWidget> GuideClass = WidgetComponent->GetWidgetClass();
+			if (!GuideClass && IsValid(GuideTemplate))
+			{
+				GuideClass = GuideTemplate->GetWidgetClass();
+			}
+			if (GuideClass && GuideClass->IsChildOf(UCuttingBoardGuideWidget::StaticClass()))
+			{
+				// 컴포넌트 추가 당시의 빈 설정이 배치된 액터에 남아 있어도 BP 기본값으로 초기화한다.
+				if (!WidgetComponent->GetWidgetClass() && IsValid(GuideTemplate))
+				{
+					WidgetComponent->SetWidgetSpace(GuideTemplate->GetWidgetSpace());
+					WidgetComponent->SetDrawSize(GuideTemplate->GetDrawSize());
+					WidgetComponent->SetDrawAtDesiredSize(GuideTemplate->GetDrawAtDesiredSize());
+					WidgetComponent->SetRelativeLocation(GuideTemplate->GetRelativeLocation());
+					WidgetComponent->SetWindowFocusable(GuideTemplate->GetWindowFocusable());
+					WidgetComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+					WidgetComponent->SetGenerateOverlapEvents(false);
+					WidgetComponent->SetWidgetClass(GuideClass);
+					UE_LOG(LogTemp, Display, TEXT("CuttingBoard guide restored from Blueprint template. Actor=%s Class=%s"),
+						*GetNameSafe(this), *GetNameSafe(GuideClass.Get()));
+				}
+				WidgetComponent->InitWidget();
+				CuttingBoardGuideComponent = WidgetComponent;
+				break;
+			}
+		}
+	}
+
+	if (UWidgetComponent* GuideComponent = CuttingBoardGuideComponent.Get())
+	{
+		const bool bShowGuide = State == EMeropiaCookingCuttingBoardState::IngredientPlaced && IsValid(PlacedItemActor);
+		GuideComponent->SetVisibility(bShowGuide);
+		if (!bShowGuide)
+		{
+			if (UCuttingBoardGuideWidget* GuideWidget = Cast<UCuttingBoardGuideWidget>(GuideComponent->GetUserWidgetObject()))
+			{
+				GuideWidget->ResetInteractionFlash();
+			}
+		}
+	}
+}
+
+void AMeropiaCookingCuttingBoardActor::FlashCuttingBoardGuide()
+{
+	if (UWidgetComponent* GuideComponent = CuttingBoardGuideComponent.Get())
+	{
+		GuideComponent->InitWidget();
+		if (UCuttingBoardGuideWidget* GuideWidget = Cast<UCuttingBoardGuideWidget>(GuideComponent->GetUserWidgetObject()))
+		{
+			GuideWidget->PlayInteractionFlash();
+		}
 	}
 }

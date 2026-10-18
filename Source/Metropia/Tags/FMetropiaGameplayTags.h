@@ -85,6 +85,10 @@ public:
 	FGameplayTag State_Aiming;
 	FGameplayTag State_Running;
 
+	// 전투 결과창이 떠 있는 동안 켜진다. 이 태그가 있으면 어빌리티 입력을 전부 삼킨다.
+	// ( 261016 : KAN-992 )
+	FGameplayTag State_BattleResultOpen;
+
 	FGameplayTag GameplayCue_FireBlast;
 
 	// 명중(탄착) 피격 이펙트 큐 태그. 치명타는 형제 태그로 두어 부모-자식 매칭 모호성을 피한다.

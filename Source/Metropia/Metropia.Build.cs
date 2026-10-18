@@ -42,7 +42,8 @@ public class Metropia : ModuleRules
 			"EngineCameras", // KAN-603 카메라 쉐이크 합성/파형 오실레이터 패턴 ( 260909 )
 			"MovieScene",
 			"LevelSequence",
-			"NavigationSystem"
+			"NavigationSystem",
+			"CableComponent"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

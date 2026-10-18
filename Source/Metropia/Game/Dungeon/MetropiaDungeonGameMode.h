@@ -1,4 +1,6 @@
 /*
+* [261008] Nakama 매치 결과 전송(FinishMatch) 제거
+* @date 2026-10-08
 * [261006] CombatGameMode에 상호작용 DT 초기화 기본 컴포넌트 추가
 * @date 2026-10-06
 */
@@ -31,7 +33,6 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	virtual void PostLogin(APlayerController* NewPlayer) override;
-	virtual void Logout(AController* Exiting) override;
 	
 	UFUNCTION()
 	AMetropiaBattleBoardMapManagerActor* EnsureBattleBoardManager();
@@ -50,9 +51,7 @@ public:
 	
 	// 보드 타이머 핸들
 	FTimerHandle BoardTimerHandle;
-	
-	void FinishMatch(); // 테스트 함수, 전투가 끝났음을 알리는 함수 ( 이성호 : 260622 )
-	
+
 protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Interaction|Data")
 	TObjectPtr<UMetropiaInteractionDataInitializerComponent> InteractionDataInitializerComponent;

@@ -32,9 +32,24 @@ public:
 		const FGameplayAbilityActivationInfo ActivationInfo,
 		const FGameplayEventData* TriggerEventData) override;
 
+	/**
+	 * 이동 입력이 몸 기준 8방향 중 어디인지 돌려준다. ( KAN-967 )
+	 * 0=앞, 1=앞오른쪽, 2=오른쪽, 3=뒤오른쪽, 4=뒤, 5=뒤왼쪽, 6=왼쪽, 7=앞왼쪽 -- DirectionalRollMontages 순서와 같다.
+	 * 수평 입력이 없으면 INDEX_NONE. Facing은 Yaw만 본다.
+	 */
+	static int32 ComputeRollDirectionIndex(const FVector& WorldMoveInput, const FRotator& Facing);
+
 protected:
 	UPROPERTY(EditDefaultsOnly, Category="Roll")
 	FGameplayTag RollMontageTag;
+
+	/**
+	 * 8방향 구르기 몽타주. ComputeRollDirectionIndex 순서(앞부터 시계 방향)로 넣는다. ( KAN-967 )
+	 * 비어 있거나, 입력이 없거나, 고른 칸이 비어 있으면 RollMontageTag의 몽타주를 쓴다.
+	 * 그래서 이 배열을 안 채운 GA_JustDashBack은 지금 동작 그대로다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Roll")
+	TArray<TObjectPtr<UAnimMontage>> DirectionalRollMontages;
 
 	UPROPERTY(EditDefaultsOnly, Category="Roll", meta=(ClampMin="0.0", UIMin="0.0"))
 	float RollStaminaCost = 50.f;

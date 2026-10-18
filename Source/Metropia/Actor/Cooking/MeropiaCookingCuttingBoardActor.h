@@ -1,3 +1,9 @@
+/*
+* [261013] 도마 연타 가이드 표시 및 상호작용 점등 연결 추가
+* @date 2026-10-13
+* [261016] 재료를 놓은 순간부터 썰기가 끝날 때까지 플레이어 이동 잠금(bLockPlayerMovementWhileChopping) 추가
+* @date 2026-10-16
+*/
 #pragma once
 
 #include "CoreMinimal.h"
@@ -15,6 +21,7 @@ class UMaterialInterface;
 class UMeropiaCookingProgressWidgetComponent;
 class UWidgetComponent;
 class AMeropiaCookingItemActor;
+class AMeropiaCookingLevelCharacter;
 
 UENUM(BlueprintType)
 enum class EMeropiaCookingCuttingBoardState : uint8
@@ -143,7 +150,18 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CuttingBoard")
 	TObjectPtr<UMaterialInterface> FocusOverlayMaterial;
 
+	// true면 플레이어가 F로 재료를 놓은 순간부터 썰기가 끝날 때(완성품 수령, 손이 가득 차 대기)까지 플레이어 이동을 막는다.
+	// 던져서 도마에 닿은 재료는 도마 앞에 있다고 볼 수 없으므로 잠그지 않는다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CuttingBoard")
+	bool bLockPlayerMovementWhileChopping = true;
+
 private:
+	// 썰기 동안 이동을 막을 플레이어 잠금/해제. 해제는 SetState(IngredientPlaced를 벗어날 때)와 EndPlay에서 한다.
+	void LockChopperMovement(AActor* Interactor);
+	void ReleaseChopperMovement();
+
+	TWeakObjectPtr<AMeropiaCookingLevelCharacter> LockedChopper;
+
 	// 포커스 중인 플레이어의 CanCook 결과에 맞춰 오버레이를 켜고 끈다.
 	// 플레이어가 든 아이템이 바뀌거나 도마 상태가 바뀔 때마다 호출된다.
 	UFUNCTION()
@@ -158,6 +176,7 @@ private:
 	bool TryAcceptRawIngredient(AActor* ItemActor);
 	void AdvanceChopProgress(AActor* Interactor);
 	bool TryReplaceWithChoppedItem();
+	bool TryHandOverPlacedItem(AActor* Interactor); // 도마 위 완성품을 플레이어 손으로 넘긴다
 	void ShakeCamera(AActor* Interactor);
 	
 	AMeropiaCookingItemActor* CheckIngredient(UMeropiaCookingHeldItemComponent* heldComp); // 조합 확인
@@ -166,6 +185,11 @@ private:
 	// 상태 전환을 한 곳으로 모은다. 가이드 아이콘 표시/숨김이 여기에만 존재하도록 하기 위해서다.
 	void SetState(EMeropiaCookingCuttingBoardState NewState);
 	void UpdateGuideIconVisibility();
+	void UpdateCuttingBoardGuideVisibility();
+	void FlashCuttingBoardGuide();
+
+	// BP의 가이드 컴포넌트는 위젯 클래스 기준으로 찾아 연결한다.
+	TWeakObjectPtr<UWidgetComponent> CuttingBoardGuideComponent;
 
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> PlacedItemActor;

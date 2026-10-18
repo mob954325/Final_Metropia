@@ -5,12 +5,12 @@
 * [260923] 인게임 PC일 때 옵션 위젯이 닫히면 입력 모드를 GameAndUI로 복구
 * [260930] 로비 버튼 클릭 시 LobbyLevel로 이동, 미지정이면 PrintStringWithClass로 오류 출력
 * [261002] 해상도·전체화면 변경 즉시 적용 제거, 변경 시 적용 버튼(Visible)을 눌러야 적용·저장
-* [261006] 해상도 1920x1080 전체화면 고정에 따라 해상도 콤보박스·전체화면 체크박스 비활성화
+* [261008] 전체화면 체크 시 적용 모드를 Fullscreen에서 WindowedFullscreen으로 변경
 * @date 2026-09-22
 * @date 2026-09-23
 * @date 2026-09-30
 * @date 2026-10-02
-* @date 2026-10-06
+* @date 2026-10-08
 */
 
 #include "MetropiaOptionWidgetController.h"
@@ -99,17 +99,6 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 	InitFullScreenCheckBox();
 	InitVolumeOption();
 	bIsInitializingOption = false;
-
-	// 해상도·전체화면은 게임 인스턴스에서 1920x1080 전체화면으로 고정하므로 옵션에서 변경할 수 없게 막는다.
-	if (UComboBoxString* ComboBox = OptionResolutionComboBox.Get())
-	{
-		ComboBox->SetIsEnabled(false);
-	}
-
-	if (UCheckBox* CheckBox = OptionFullScreenCheckBox.Get())
-	{
-		CheckBox->SetIsEnabled(false);
-	}
 
 	// 초기 상태는 현재 설정과 동일하므로 적용 버튼이 Hidden으로 맞춰진다.
 	RefreshApplyResolutionButton();
@@ -503,7 +492,8 @@ void UMetropiaOptionWidgetController::HandleOptionApplyResolutionButtonClicked()
 		const bool bIsChecked = CheckBox->IsChecked();
 		if (bIsChecked != IsFullScreenSettings(*Settings))
 		{
-			Settings->SetFullscreenMode(bIsChecked ? EWindowMode::Fullscreen : EWindowMode::Windowed);
+			// 전용 전체화면은 창 모드 전환 시 D3D 디바이스 제거 크래시가 있어 창 모드 전체화면을 쓴다.
+			Settings->SetFullscreenMode(bIsChecked ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
 		}
 	}
 

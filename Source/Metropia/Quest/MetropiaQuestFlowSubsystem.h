@@ -1,0 +1,95 @@
+/*
+* [261015] 레벨별 자동 발급·완료 3초 유지·금액 반복 분기 플로우 추가
+* [261015] 지정 레벨 진입 시 퀘스트 무조건 재발급 추가
+*/
+// @date 2026-10-15
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "TimerManager.h"
+#include "MetropiaQuestTypes.h"
+#include "MetropiaQuestFlowSubsystem.generated.h"
+
+class UMetropiaQuestSubsystem;
+class UMetropiaGameProgressSubsystem;
+class UMetropiaQuestFlowDataAsset;
+class UWorld;
+struct FActorsInitializedParams;
+
+// 카테고리마다 독립적으로 보관하는 런타임 진행 상태
+struct FMetropiaQuestCategoryFlowState
+{
+	FName CurrentQuestId;
+	int32 QuestIndex = 0;
+	bool bStarted = false;
+	bool bFinished = false;
+	bool bWaitingForEntry = false;
+	bool bWaitingForRemoval = false;
+	FName NextQuestId;
+	FName RepeatOtherCategoryFromQuestId;
+	FName PendingRestartQuestId;
+	FTimerHandle RemovalTimer;
+};
+
+/**
+ * @brief Cooking·Dungeon별 퀘스트 순서와 완료 후 전환을 관리한다.
+ * @details 해당 종류의 레벨 최초 진입 시 시작한다. 완료 퀘스트는 게임 시간 3초 뒤 제거하고 다음을 발급한다.
+ *          GameInstance 타이머를 사용하므로 일시정지 시 멈추며 레벨 전환에도 남은 시간이 유지된다.
+ */
+UCLASS()
+class METROPIA_API UMetropiaQuestFlowSubsystem : public UGameInstanceSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+
+	UFUNCTION(BlueprintPure, Category="Metropia|Quest|Flow")
+	FName GetCurrentQuestId(EMetropiaQuestDisplayLevel DisplayLevel) const;
+
+	UFUNCTION(BlueprintPure, Category="Metropia|Quest|Flow")
+	bool IsFlowFinished(EMetropiaQuestDisplayLevel DisplayLevel) const;
+
+private:
+	bool ValidateFlow() const;
+	const TArray<FName>& GetQuestIds(EMetropiaQuestDisplayLevel DisplayLevel) const;
+	FMetropiaQuestCategoryFlowState& GetState(EMetropiaQuestDisplayLevel DisplayLevel);
+	const FMetropiaQuestCategoryFlowState& GetState(EMetropiaQuestDisplayLevel DisplayLevel) const;
+	void HandleWorldInitializedActors(const FActorsInitializedParams& Params);
+	void HandleWorldBeginPlay(UWorld* World);
+	void UnbindWorldBeginPlay();
+	void TryStartCategory(EMetropiaQuestDisplayLevel DisplayLevel);
+	bool IssueCurrentStep(EMetropiaQuestDisplayLevel DisplayLevel);
+
+	UFUNCTION()
+	void HandleQuestUpdated();
+
+	void UpdateCategory(EMetropiaQuestDisplayLevel DisplayLevel);
+	void BeginCompletionDelay(EMetropiaQuestDisplayLevel DisplayLevel);
+	void HandleCompletionDelayExpired(EMetropiaQuestDisplayLevel DisplayLevel, FName CompletedQuestId);
+	void RestartOtherCategory(FName QuestId);
+	void ClearCompletionState(FMetropiaQuestCategoryFlowState& State);
+
+	// 같은 카테고리의 활성 퀘스트를 완료 대기 여부와 관계없이 제거하고 지정 퀘스트부터 다시 진행한다.
+	void ForceIssueQuest(FName QuestId);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMetropiaQuestSubsystem> QuestSubsystem;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMetropiaGameProgressSubsystem> GameProgressSubsystem;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMetropiaQuestFlowDataAsset> FlowData;
+
+	FMetropiaQuestCategoryFlowState CookingState;
+	FMetropiaQuestCategoryFlowState DungeonState;
+	TArray<FName> EmptyQuestIds;
+	bool bFlowValid = false;
+	bool bUpdatingFlow = false;
+	TWeakObjectPtr<UWorld> BoundWorld;
+	FDelegateHandle WorldInitializedHandle;
+	FDelegateHandle WorldBeginPlayHandle;
+};

@@ -67,6 +67,14 @@ void UMetropiaAbilityInputComponent::InputTagPressed(FGameplayTag InputTag)
 		return;
 	}
 
+	// 결과창이 떠 있으면 어빌리티 입력을 삼킨다. ( 261016 : KAN-992 )
+	if (MetropiaASC && ShouldSwallowForBattleResult(
+		MetropiaASC->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_BattleResultOpen),
+		InputTag, ToggleInventoryInputTag))
+	{
+		return;
+	}
+
 	// 스킬이 바닥 위치를 고르는 중이면 좌/우클릭의 뜻이 바뀐다. ( KAN-720 )
 	//
 	// 좌클릭은 사격이 아니라 확정, 우클릭은 조준이 아니라 취소다. GAS의 Confirm/Cancel로
@@ -133,6 +141,15 @@ void UMetropiaAbilityInputComponent::InputTagReleased(FGameplayTag InputTag)
 {
 	if (UMetropiaAbilitySystemComponent* MetropiaASC = GetMetropiaAbilitySystemComponent())
 	{
+		// 눌림을 삼켰으면 떼기도 삼켜야 한다. 떼기만 통과시키면 결과창이 뜨기 직전에
+		// 눌러 둔 입력이 결과창에서 떼어지면서 어빌리티가 끝나는 것처럼 처리된다. ( 261016 : KAN-992 )
+		if (ShouldSwallowForBattleResult(
+			MetropiaASC->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_BattleResultOpen),
+			InputTag, ToggleInventoryInputTag))
+		{
+			return;
+		}
+
 		MetropiaASC->InputTagReleased(InputTag);
 	}
 }
@@ -147,6 +164,16 @@ void UMetropiaAbilityInputComponent::InputTagHeld(FGameplayTag InputTag)
 
 	// 총은 눌림만으로 나가지 않는다. 연사 때문에 유지 입력도 활성화를 시도한다.
 	// 눌림만 막고 여기를 열어두면 확정한 바로 다음 프레임에 총이 발사된다. ( KAN-720 QA )
+	//
+	// 결과창도 같은 이유로 여기를 막아야 한다. 눌림만 막으면 누른 채로 결과창이 뜰 때
+	// 유지 입력이 계속 들어와 연사가 이어진다. ( 261016 : KAN-992 )
+	if (ShouldSwallowForBattleResult(
+		MetropiaASC->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_BattleResultOpen),
+		InputTag, ToggleInventoryInputTag))
+	{
+		return;
+	}
+
 	const bool bTargeting =
 		MetropiaASC->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_SkillTargeting);
 
@@ -157,6 +184,23 @@ void UMetropiaAbilityInputComponent::InputTagHeld(FGameplayTag InputTag)
 	}
 
 	MetropiaASC->InputTagHeld(InputTag);
+}
+
+bool UMetropiaAbilityInputComponent::ShouldSwallowForBattleResult(
+	const bool bIsBattleResultOpen, const FGameplayTag& InputTag, const FGameplayTag& ToggleInventoryTag)
+{
+	if (!bIsBattleResultOpen)
+	{
+		return false;
+	}
+
+	// 인벤토리 토글은 통과시킨다. 결과창에서 전리품을 확인하려면 열려야 한다.
+	if (ToggleInventoryTag.IsValid() && InputTag.MatchesTagExact(ToggleInventoryTag))
+	{
+		return false;
+	}
+
+	return true;
 }
 
 EMetropiaSkillTargetingAction UMetropiaAbilityInputComponent::ResolveSkillTargetingAction(

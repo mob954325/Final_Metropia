@@ -73,17 +73,28 @@ void UMetropiaRollAbility::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 		return;
 	}
 
-	const FMetropiaGameplayTags& GameplayTags = FMetropiaGameplayTags::Get();
-	const FGameplayTag MontageTag = RollMontageTag.IsValid() ? RollMontageTag : GameplayTags.Montage_Roll;
-	const FMontageTagContainer MontageTagContainer = IMetropiaCombatInterface::Execute_GetMontageTagContainersByTag(AvatarActor, MontageTag);
-	if (!MontageTagContainer.Montage)
+	// 구르는 동안은 마우스 쪽으로 몸을 돌리지 않으므로, 지금 바라보는 방향 기준으로 고른 몽타주가 끝까지 맞는다.
+	UAnimMontage* RollMontage = nullptr;
+	const int32 DirectionIndex = ComputeRollDirectionIndex(MetropiaCharacter->GetLastMovementInputVector(), MetropiaCharacter->GetActorRotation());
+	if (DirectionalRollMontages.IsValidIndex(DirectionIndex))
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("UMetropiaRollAbility: Montage not found for tag [%s]"), *MontageTag.ToString());
-		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
-		return;
+		RollMontage = DirectionalRollMontages[DirectionIndex];
 	}
 
-	UAbilityTask_PlayMontageAndWait* MontageTask = UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(this, NAME_None, MontageTagContainer.Montage);
+	if (!RollMontage)
+	{
+		const FMetropiaGameplayTags& GameplayTags = FMetropiaGameplayTags::Get();
+		const FGameplayTag MontageTag = RollMontageTag.IsValid() ? RollMontageTag : GameplayTags.Montage_Roll;
+		RollMontage = IMetropiaCombatInterface::Execute_GetMontageTagContainersByTag(AvatarActor, MontageTag).Montage;
+		if (!RollMontage)
+		{
+			UE_LOG(LogGameplayTags, Warning, TEXT("UMetropiaRollAbility: Montage not found for tag [%s]"), *MontageTag.ToString());
+			EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
+			return;
+		}
+	}
+
+	UAbilityTask_PlayMontageAndWait* MontageTask = UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(this, NAME_None, RollMontage);
 	if (!MontageTask)
 	{
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
@@ -111,7 +122,24 @@ void UMetropiaRollAbility::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 		}
 	}
 
+	// 조준한 채 구르면 블렌드 아웃까지 근접 조준 보정을 멈춰야 착지 때 상체가 젖혀지지 않는다.
+	MetropiaCharacter->SetRollMontageForAimHold(RollMontage);
+
 	MontageTask->ReadyForActivation();
+}
+
+int32 UMetropiaRollAbility::ComputeRollDirectionIndex(const FVector& WorldMoveInput, const FRotator& Facing)
+{
+	const FVector LocalInput = FRotator(0.f, Facing.Yaw, 0.f).UnrotateVector(WorldMoveInput);
+	if (LocalInput.SizeSquared2D() < KINDA_SMALL_NUMBER)
+	{
+		return INDEX_NONE;
+	}
+
+	// UE는 위에서 볼 때 Yaw가 시계 방향으로 커진다. 그래서 +Y(오른쪽)가 +90도, 인덱스 2다.
+	const float AngleDegrees = FMath::RadiansToDegrees(FMath::Atan2(LocalInput.Y, LocalInput.X));
+	const int32 Sector = FMath::RoundToInt(AngleDegrees / 45.f);
+	return (Sector + 8) % 8;
 }
 
 void UMetropiaRollAbility::OnRollFinished()
