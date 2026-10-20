@@ -1,4 +1,6 @@
 /*
+* [261019] AddKillCount 추가
+* @date 2026-10-19
 * [261008] Nakama 매치 결과 전송(FinishMatch) 및 Logout 오버라이드 제거
 * @date 2026-10-08
 * [261006] BeginPlay에서 상호작용 DT 적용 및 종료 시 컴포넌트 정리 연결
@@ -228,6 +230,15 @@ void AMetropiaDungeonGameMode::ResetRound()
 
 void AMetropiaDungeonGameMode::ResetTime()
 {
+}
+
+void AMetropiaDungeonGameMode::AddKillCount()
+{
+	AMetropiaDungeonGameState* GS = GetGameState<AMetropiaDungeonGameState>();
+	if (IsValid(GS))
+	{
+		GS->SetKillCount(GS->GetKillCount() + 1);
+	}
 }
 
 /**

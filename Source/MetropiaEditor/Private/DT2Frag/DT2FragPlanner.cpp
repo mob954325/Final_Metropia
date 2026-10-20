@@ -1,4 +1,9 @@
 /*
+* [260915] 대상 변수 목록이 비어 있으면 시트 헤더명으로 주입 계획 생성
+*/
+// @date 2026-09-15
+
+/*
 * [260914] 단순 카탈로그 전환 및 스키마 불필요 설정 제거
 */
 // @date 2026-09-14
@@ -246,7 +251,7 @@ FDT2FragPlan FDT2FragPlanner::Analyze(const UDT2FragToolParams* Params, const FD
 						Map.FragmentStruct->GetName(), Map.FragmentTag.ToString());
 				}
 
-				for (const FName& PropName : Map.TargetProperties)
+				for (const FName& PropName : Map.GetResolvedTargetProperties())
 				{
 					FString OldValue;
 					const bool bReadOld = Existing

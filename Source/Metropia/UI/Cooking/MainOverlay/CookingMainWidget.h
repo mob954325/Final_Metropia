@@ -35,6 +35,8 @@ class METROPIA_API UCookingMainWidget : public UBaseWidget
 
 public:
 	void SetIncomeText(const FText& InText, bool bMiniGameStarted = false);
+	void SetIncomeAmount(int32 Amount, bool bMiniGameStarted, int32 PositiveGain = 0);
+	void FinishIncomeFeedback();
 	void SetRemainTimeText(const FText& InText);
 	void SetRemainTimeProgress(float Progress);
 	UCommonListView* GetOrdersListView() const;

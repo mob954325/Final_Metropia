@@ -6,6 +6,7 @@
  * [260707] 바닥 타겟팅 해결: 커서 광선을 지형/허공 헤드라인 평면으로 재투영하는 하이브리드 조준점(CalculateHybridAimPosition)으로 교체. 투사체 방향과 캐릭터 회전이 동일 조준점을 공유
  * [260714] 사격 시점 치명타 존 저장(고정 반지름)과 디버그 구 표시 추가
  * [260715] 치명타 반지름/배율을 무기 CritZone Fragment에서 조회(GetEffectiveCritZone)해 투사체에 주입
+ * [261020] 어빌리티 실행 중간 중단되도 OnInterrupted를 보낼 수 있게 수정 
  * @date 2026-07-15
  */
 
@@ -90,22 +91,22 @@ bool UMetropiaRangedAttack::CanActivateAbility(
 	const bool bHasEquippedRangedWeapon = HasEquippedRangedWeapon(ActorInfo);
 	const bool bMatchesWeapon = MatchesRequiredWeaponItemId(ActorInfo);
 	const bool bCanActivate = bSuperCanActivate && bHasEquippedRangedWeapon && bMatchesWeapon;
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Ranged][CanActivate] ability=%s class=%s super=%s hasRangedWeapon=%s requiredItem=%s matchesWeapon=%s result=%s startupInput=%s priority=%d blockedTags=%s avatar=%s owner=%s"),
-		*GetNameSafe(this),
-		*GetNameSafe(GetClass()),
-		*MetropiaRangedAttackNotify::BoolString(bSuperCanActivate),
-		*MetropiaRangedAttackNotify::BoolString(bHasEquippedRangedWeapon),
-		*RequiredWeaponItemId.ToString(),
-		*MetropiaRangedAttackNotify::BoolString(bMatchesWeapon),
-		*MetropiaRangedAttackNotify::BoolString(bCanActivate),
-		*MetropiaRangedAttackNotify::TagString(StartupInputTag),
-		InputActivationPriority,
-		*ActivationBlockedTags.ToStringSimple(),
-		*GetNameSafe(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr),
-		*GetNameSafe(ActorInfo ? ActorInfo->OwnerActor.Get() : nullptr));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Ranged][CanActivate] ability=%s class=%s super=%s hasRangedWeapon=%s requiredItem=%s matchesWeapon=%s result=%s startupInput=%s priority=%d blockedTags=%s avatar=%s owner=%s"),
+		// *GetNameSafe(this),
+		// *GetNameSafe(GetClass()),
+		// *MetropiaRangedAttackNotify::BoolString(bSuperCanActivate),
+		// *MetropiaRangedAttackNotify::BoolString(bHasEquippedRangedWeapon),
+		// *RequiredWeaponItemId.ToString(),
+		// *MetropiaRangedAttackNotify::BoolString(bMatchesWeapon),
+		// *MetropiaRangedAttackNotify::BoolString(bCanActivate),
+		// *MetropiaRangedAttackNotify::TagString(StartupInputTag),
+		// InputActivationPriority,
+		// *ActivationBlockedTags.ToStringSimple(),
+		// *GetNameSafe(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr),
+		// *GetNameSafe(ActorInfo ? ActorInfo->OwnerActor.Get() : nullptr));
 	return bCanActivate;
 }
 
@@ -116,19 +117,19 @@ void UMetropiaRangedAttack::ActivateAbility(const FGameplayAbilitySpecHandle Han
 	const AActor* AvatarActor = ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr;
 	const bool bHasEquippedRangedWeapon = HasEquippedRangedWeapon();
 	const bool bHasAmmoForShot = HasAmmoForShot();
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Ranged][Activate] begin ability=%s class=%s avatar=%s authoritative=%s hasRangedWeapon=%s hasAmmo=%s projectileClass=%s montageTag=%s socketTag=%s"),
-		*GetNameSafe(this),
-		*GetNameSafe(GetClass()),
-		*GetNameSafe(AvatarActor),
-		*MetropiaRangedAttackNotify::BoolString(IsValid(AvatarActor) && AvatarActor->HasAuthority()),
-		*MetropiaRangedAttackNotify::BoolString(bHasEquippedRangedWeapon),
-		*MetropiaRangedAttackNotify::BoolString(bHasAmmoForShot),
-		*GetNameSafe(ProjectileClass),
-		*MetropiaRangedAttackNotify::TagString(AttackMontageTag),
-		*MetropiaRangedAttackNotify::TagString(ProjectileSocketTag));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Ranged][Activate] begin ability=%s class=%s avatar=%s authoritative=%s hasRangedWeapon=%s hasAmmo=%s projectileClass=%s montageTag=%s socketTag=%s"),
+		// *GetNameSafe(this),
+		// *GetNameSafe(GetClass()),
+		// *GetNameSafe(AvatarActor),
+		// *MetropiaRangedAttackNotify::BoolString(IsValid(AvatarActor) && AvatarActor->HasAuthority()),
+		// *MetropiaRangedAttackNotify::BoolString(bHasEquippedRangedWeapon),
+		// *MetropiaRangedAttackNotify::BoolString(bHasAmmoForShot),
+		// *GetNameSafe(ProjectileClass),
+		// *MetropiaRangedAttackNotify::TagString(AttackMontageTag),
+		// *MetropiaRangedAttackNotify::TagString(ProjectileSocketTag));
 
 	// 마지막 탄약 소모 시 전환되지 못한 경우에도 빈 총 사격 입력에서 기본 권총 전환을 재확인한다.
 	if (IsValid(AvatarActor) && AvatarActor->HasAuthority() && bHasEquippedRangedWeapon && !bHasAmmoForShot)
@@ -186,7 +187,7 @@ void UMetropiaRangedAttack::ActivateAbility(const FGameplayAbilitySpecHandle Han
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][Activate] CommitAbility succeeded"));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][Activate] CommitAbility succeeded"));
 
 	UMetropiaTargetDataUnderMouse* TargetDataTask = UMetropiaTargetDataUnderMouse::CreateTargetDataUnderMouse(this);
 	if (!TargetDataTask)
@@ -196,7 +197,7 @@ void UMetropiaRangedAttack::ActivateAbility(const FGameplayAbilitySpecHandle Han
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][Activate] TargetDataTask ready"));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][Activate] TargetDataTask ready"));
 	TargetDataTask->ValidData.AddDynamic(this, &ThisClass::OnTargetDataReady);
 	TargetDataTask->ReadyForActivation();
 }
@@ -204,15 +205,15 @@ void UMetropiaRangedAttack::ActivateAbility(const FGameplayAbilitySpecHandle Han
 void UMetropiaRangedAttack::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
 {
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Ranged][EndAbility] ability=%s class=%s replicate=%s cancelled=%s projectileSpawned=%s"),
-		*GetNameSafe(this),
-		*GetNameSafe(GetClass()),
-		*MetropiaRangedAttackNotify::BoolString(bReplicateEndAbility),
-		*MetropiaRangedAttackNotify::BoolString(bWasCancelled),
-		*MetropiaRangedAttackNotify::BoolString(bProjectileSpawnedForCurrentActivation));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Ranged][EndAbility] ability=%s class=%s replicate=%s cancelled=%s projectileSpawned=%s"),
+		// *GetNameSafe(this),
+		// *GetNameSafe(GetClass()),
+		// *MetropiaRangedAttackNotify::BoolString(bReplicateEndAbility),
+		// *MetropiaRangedAttackNotify::BoolString(bWasCancelled),
+		// *MetropiaRangedAttackNotify::BoolString(bProjectileSpawnedForCurrentActivation));
 	UnbindMontageDelegates();
 	bProjectileSpawnedForCurrentActivation = false;
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
@@ -225,7 +226,7 @@ void UMetropiaRangedAttack::DecreaseAmmoCount()
 	const AActor* AvatarActor = GetAvatarActorFromActorInfo();
 	if (!IsValid(AvatarActor) || !AvatarActor->HasAuthority())
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DecreaseAmmo] skipped authority avatar=%s"), *GetNameSafe(AvatarActor));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DecreaseAmmo] skipped authority avatar=%s"), *GetNameSafe(AvatarActor));
 		return;
 	}
 
@@ -243,7 +244,7 @@ void UMetropiaRangedAttack::DecreaseAmmoCount()
 	}
 
 	const bool bConsumed = InventoryComponent->ConsumeLoadedAmmoInEquippedWeapon();
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DecreaseAmmo] consumed=%s inventory=%s"), *MetropiaRangedAttackNotify::BoolString(bConsumed), *GetNameSafe(InventoryComponent));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DecreaseAmmo] consumed=%s inventory=%s"), *MetropiaRangedAttackNotify::BoolString(bConsumed), *GetNameSafe(InventoryComponent));
 }
 
 UMetropiaRangedAttack* UMetropiaRangedAttack::FindOnActor(const AActor* Actor)
@@ -327,15 +328,15 @@ const UMetropiaRangedAttack* UMetropiaRangedAttack::FindActiveOnActor(const AAct
 AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVector& ProjectileTargetLocation, const FGameplayTag& SocketTag,
 	bool bOverridePitch, float PitchOverride)
 {
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Ranged][SpawnProjectile] begin target=%s socketTag=%s overridePitch=%s pitch=%f projectileClass=%s"),
-		*ProjectileTargetLocation.ToString(),
-		*MetropiaRangedAttackNotify::TagString(SocketTag),
-		*MetropiaRangedAttackNotify::BoolString(bOverridePitch),
-		PitchOverride,
-		*GetNameSafe(ProjectileClass));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Ranged][SpawnProjectile] begin target=%s socketTag=%s overridePitch=%s pitch=%f projectileClass=%s"),
+		// *ProjectileTargetLocation.ToString(),
+		// *MetropiaRangedAttackNotify::TagString(SocketTag),
+		// *MetropiaRangedAttackNotify::BoolString(bOverridePitch),
+		// PitchOverride,
+		// *GetNameSafe(ProjectileClass));
 
 	AActor* AvatarActor = GetAvatarActorFromActorInfo();
 	if (!AvatarActor || !ProjectileClass)
@@ -348,7 +349,7 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	const bool bIsServer = AvatarActor->HasAuthority();
 	if (!bIsServer)
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][SpawnProjectile] skipped because avatar has no authority avatar=%s"), *GetNameSafe(AvatarActor));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][SpawnProjectile] skipped because avatar has no authority avatar=%s"), *GetNameSafe(AvatarActor));
 		return nullptr;
 	}
 
@@ -429,15 +430,15 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	}
 #endif
 
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Ranged][SpawnProjectile] socketLocation=%s targetLocation=%s rotation=%s owner=%s instigator=%s"),
-		*SocketLocation.ToString(),
-		*TargetLocation.ToString(),
-		*Rotation.ToString(),
-		*GetNameSafe(GetOwningActorFromActorInfo()),
-		*GetNameSafe(Cast<APawn>(GetOwningActorFromActorInfo())));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Ranged][SpawnProjectile] socketLocation=%s targetLocation=%s rotation=%s owner=%s instigator=%s"),
+		// *SocketLocation.ToString(),
+		// *TargetLocation.ToString(),
+		// *Rotation.ToString(),
+		// *GetNameSafe(GetOwningActorFromActorInfo()),
+		// *GetNameSafe(Cast<APawn>(GetOwningActorFromActorInfo())));
 
 	FTransform SpawnTransform;
 	SpawnTransform.SetLocation(AdjustProjectileSpawnLocation(SocketLocation, Rotation));
@@ -491,7 +492,7 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	}
 
 	projectile->FinishSpawning(SpawnTransform);
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][SpawnProjectile] spawned projectile=%s"), *GetNameSafe(projectile));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][SpawnProjectile] spawned projectile=%s"), *GetNameSafe(projectile));
 	return projectile;
 }
 
@@ -515,7 +516,7 @@ void UMetropiaRangedAttack::OnTargetDataReady(const FGameplayAbilityTargetDataHa
 {
 	FVector TargetLocation;
 	const bool bExtractedTarget = TryExtractTargetLocation(DataHandle, TargetLocation);
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][TargetData] dataCount=%d extracted=%s targetBeforeFallback=%s"), DataHandle.Num(), *MetropiaRangedAttackNotify::BoolString(bExtractedTarget), *TargetLocation.ToString());
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][TargetData] dataCount=%d extracted=%s targetBeforeFallback=%s"), DataHandle.Num(), *MetropiaRangedAttackNotify::BoolString(bExtractedTarget), *TargetLocation.ToString());
 	if (!bExtractedTarget)
 	{
 		if (const AActor* AvatarActor = GetAvatarActorFromActorInfo())
@@ -525,7 +526,7 @@ void UMetropiaRangedAttack::OnTargetDataReady(const FGameplayAbilityTargetDataHa
 	}
 
 	CachedTargetLocation = TargetLocation;
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][TargetData] cachedTarget=%s"), *CachedTargetLocation.ToString());
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][TargetData] cachedTarget=%s"), *CachedTargetLocation.ToString());
 
 	AMetropiaCharacter* MetropiaCharacter = Cast<AMetropiaCharacter>(GetAvatarActorFromActorInfo());
 	if (!MetropiaCharacter || !MetropiaCharacter->Implements<UMetropiaCombatInterface>())
@@ -551,15 +552,21 @@ void UMetropiaRangedAttack::OnTargetDataReady(const FGameplayAbilityTargetDataHa
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][TargetData] montage found tag=%s montage=%s socketTag=%s"), *MontageTag.ToString(), *GetNameSafe(MontageTagContainer.Montage), *MetropiaRangedAttackNotify::TagString(MontageTagContainer.SocketTag));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][TargetData] montage found tag=%s montage=%s socketTag=%s"), *MontageTag.ToString(), *GetNameSafe(MontageTagContainer.Montage), *MetropiaRangedAttackNotify::TagString(MontageTagContainer.SocketTag));
 
 	const float MontagePlayRate = FMath::Max(0.01f, GetAttackMontagePlayRate());
+	// OnInterrupted가 OnCompleted가 되지 않아도 나갈 수 있게 설정
 	UAbilityTask_PlayMontageAndWait* MontageTask =
 		UAbilityTask_PlayMontageAndWait::CreatePlayMontageAndWaitProxy(
 			this,
 			NAME_None,
 			MontageTagContainer.Montage,
-			MontagePlayRate);
+			MontagePlayRate,
+			NAME_None,
+			true,
+			1.f,
+			0.f,
+			true);
 	if (!MontageTask)
 	{
 		UE_LOG(LogGameplayTags, Error, TEXT("[MetropiaGAS][Ranged][TargetData] MontageTask is null"));
@@ -595,7 +602,7 @@ void UMetropiaRangedAttack::OnTargetDataReady(const FGameplayAbilityTargetDataHa
 	if (FAnimMontageInstance* MontageInstance = AnimInstance->GetActiveInstanceForMontage(MontageTagContainer.Montage))
 	{
 		CurrentMontageInstanceID = MontageInstance->GetInstanceID();
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][TargetData] active montage instance id=%d"), CurrentMontageInstanceID);
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][TargetData] active montage instance id=%d"), CurrentMontageInstanceID);
 	}
 	else
 	{
@@ -614,7 +621,7 @@ void UMetropiaRangedAttack::OnTargetDataReady(const FGameplayAbilityTargetDataHa
 
 void UMetropiaRangedAttack::OnRangedMontageFinished()
 {
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][MontageFinished] active=%s ability=%s"), *MetropiaRangedAttackNotify::BoolString(IsActive()), *GetNameSafe(this));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][MontageFinished] active=%s ability=%s"), *MetropiaRangedAttackNotify::BoolString(IsActive()), *GetNameSafe(this));
 	if (IsActive())
 	{
 		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
@@ -623,7 +630,7 @@ void UMetropiaRangedAttack::OnRangedMontageFinished()
 
 void UMetropiaRangedAttack::OnDryFireInputReleased(float TimeHeld)
 {
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DryFireReleased] timeHeld=%f active=%s"), TimeHeld, *MetropiaRangedAttackNotify::BoolString(IsActive()));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DryFireReleased] timeHeld=%f active=%s"), TimeHeld, *MetropiaRangedAttackNotify::BoolString(IsActive()));
 	if (IsActive())
 	{
 		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
@@ -632,7 +639,7 @@ void UMetropiaRangedAttack::OnDryFireInputReleased(float TimeHeld)
 
 void UMetropiaRangedAttack::HandleProjectileSpawnNotify()
 {
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][FireNotify] begin spawnedAlready=%s fireOnce=%s"), *MetropiaRangedAttackNotify::BoolString(bProjectileSpawnedForCurrentActivation), *MetropiaRangedAttackNotify::BoolString(ShouldFireOnlyOncePerActivation()));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][FireNotify] begin spawnedAlready=%s fireOnce=%s"), *MetropiaRangedAttackNotify::BoolString(bProjectileSpawnedForCurrentActivation), *MetropiaRangedAttackNotify::BoolString(ShouldFireOnlyOncePerActivation()));
 	if (ShouldFireOnlyOncePerActivation() && bProjectileSpawnedForCurrentActivation)
 	{
 		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][FireNotify] skipped duplicate fire notify"));
@@ -653,7 +660,7 @@ void UMetropiaRangedAttack::HandleProjectileSpawnNotify()
 	}
 
 	bProjectileSpawnedForCurrentActivation = true;
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][FireNotify] spawning projectile at cached target=%s"), *CachedTargetLocation.ToString());
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][FireNotify] spawning projectile at cached target=%s"), *CachedTargetLocation.ToString());
 	
 	SpawnProjectileAtCachedTarget();
 }
@@ -709,24 +716,24 @@ bool UMetropiaRangedAttack::TryExtractTargetLocation(const FGameplayAbilityTarge
 
 void UMetropiaRangedAttack::OnMontageNotifyBeginReceived(FName NotifyName, const FBranchingPointNotifyPayload& BranchingPointNotifyPayload)
 {
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Ranged][NotifyBegin] notify=%s payloadInstance=%d expectedInstance=%d currentMontage=%s"),
-		*NotifyName.ToString(),
-		BranchingPointNotifyPayload.MontageInstanceID,
-		CurrentMontageInstanceID,
-		*GetNameSafe(CurrentMontage.Get()));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Ranged][NotifyBegin] notify=%s payloadInstance=%d expectedInstance=%d currentMontage=%s"),
+		// *NotifyName.ToString(),
+		// BranchingPointNotifyPayload.MontageInstanceID,
+		// CurrentMontageInstanceID,
+		// *GetNameSafe(CurrentMontage.Get()));
 
 	if (!IsNotifyValid(BranchingPointNotifyPayload))
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][NotifyBegin] ignored invalid notify instance"));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][NotifyBegin] ignored invalid notify instance"));
 		return;
 	}
 
 	if (NotifyName == MetropiaRangedAttackNotify::FireNotifyName)
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][NotifyBegin] fire notify matched"));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][NotifyBegin] fire notify matched"));
 		HandleProjectileSpawnNotify();
 	}
 }
@@ -742,7 +749,7 @@ bool UMetropiaRangedAttack::HasAmmoForShot() const
 {
 	const UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponent();
 	const bool bHasAmmo = IsValid(InventoryComponent) && InventoryComponent->HasLoadedAmmoInEquippedWeapon();
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][HasAmmo] inventory=%s result=%s"), *GetNameSafe(InventoryComponent), *MetropiaRangedAttackNotify::BoolString(bHasAmmo));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][HasAmmo] inventory=%s result=%s"), *GetNameSafe(InventoryComponent), *MetropiaRangedAttackNotify::BoolString(bHasAmmo));
 	return bHasAmmo;
 }
 
@@ -757,14 +764,14 @@ bool UMetropiaRangedAttack::HasEquippedRangedWeapon(const FGameplayAbilityActorI
 	const UInv_InventoryItem* EquippedRangedWeapon = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedRangedWeapon() : nullptr;
 	const int32 EquippedCount = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedItems().Num() : 0;
 	const bool bHasEquippedRangedWeapon = IsValid(InventoryComponent) && IsValid(EquippedRangedWeapon);
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Ranged][HasEquippedRangedWeapon] inventory=%s equippedCount=%d equippedRangedWeapon=%s result=%s"),
-		*GetNameSafe(InventoryComponent),
-		EquippedCount,
-		*GetNameSafe(EquippedRangedWeapon),
-		*MetropiaRangedAttackNotify::BoolString(bHasEquippedRangedWeapon));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Ranged][HasEquippedRangedWeapon] inventory=%s equippedCount=%d equippedRangedWeapon=%s result=%s"),
+		// *GetNameSafe(InventoryComponent),
+		// EquippedCount,
+		// *GetNameSafe(EquippedRangedWeapon),
+		// *MetropiaRangedAttackNotify::BoolString(bHasEquippedRangedWeapon));
 	return bHasEquippedRangedWeapon;
 }
 
@@ -827,11 +834,11 @@ bool UMetropiaRangedAttack::TryStartAutoReloadOnEmptyMagazine()
 	}
 
 	const bool bStarted = MetropiaASC->TryActivateAbilityAsInputPressed(UMetropiaReloadAbility::StaticClass());
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Ranged][AutoReload] request result=%s"),
-		*MetropiaRangedAttackNotify::BoolString(bStarted));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Ranged][AutoReload] request result=%s"),
+		// *MetropiaRangedAttackNotify::BoolString(bStarted));
 	return bStarted;
 }
 
@@ -841,7 +848,7 @@ void UMetropiaRangedAttack::PlayDryFireSFX() const
 	const APlayerController* PlayerController = ActorInfo ? ActorInfo->PlayerController.Get() : nullptr;
 	if (!IsValid(PlayerController) || !PlayerController->IsLocalController())
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DryFireSFX] skipped playerController=%s local=%s"), *GetNameSafe(PlayerController), *MetropiaRangedAttackNotify::BoolString(IsValid(PlayerController) && PlayerController->IsLocalController()));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DryFireSFX] skipped playerController=%s local=%s"), *GetNameSafe(PlayerController), *MetropiaRangedAttackNotify::BoolString(IsValid(PlayerController) && PlayerController->IsLocalController()));
 		return;
 	}
 
@@ -852,7 +859,7 @@ void UMetropiaRangedAttack::PlayDryFireSFX() const
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DryFireSFX] play sound avatar=%s sound=%s"), *GetNameSafe(AvatarActor), *MetropiaRangedAttackNotify::DryFireSoundId.ToString());
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][DryFireSFX] play sound avatar=%s sound=%s"), *GetNameSafe(AvatarActor), *MetropiaRangedAttackNotify::DryFireSoundId.ToString());
 	
 	// 
 	

@@ -1,7 +1,9 @@
 ﻿/*
 * [261015] 플레이어 처치 시 몬스터 태그로 퀘스트 처치 수 통지
+* [261019] 플레이어 처치 시 DungeonGameMode 처치 수 집계
 */
 // @date 2026-10-15
+// @date 2026-10-19
 #include "MetropiaEnemyCharacterBase.h"
 
 #include "Metropia/Vision/MetropiaVisibilityGatedComponent.h"
@@ -26,6 +28,7 @@
 #include "Metropia/Components/GAS/MetropiaLifeStateComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
+#include "Metropia/Game/Dungeon/MetropiaDungeonGameMode.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 
@@ -619,6 +622,7 @@ void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 				SetRandomDropOnDead();
 			}
 			NotifyQuestKilledByPlayer(SourceActor);
+			NotifyKillCountByPlayer(SourceActor);
 			GetWorldTimerManager().SetTimer(
 				CapsuleLocationSyncTimerHandle,
 				this,
@@ -666,6 +670,20 @@ void AMetropiaEnemyCharacterBase::NotifyQuestKilledByPlayer(const AActor* Source
 	if (IsValid(SourcePawn) && SourcePawn->IsPlayerControlled())
 	{
 		UMetropiaQuestFunctionLibrary::NotifyMonsterKilled(this, GetMonsterTag());
+	}
+}
+
+void AMetropiaEnemyCharacterBase::NotifyKillCountByPlayer(const AActor* SourceActor) const
+{
+	const APawn* SourcePawn = Cast<APawn>(SourceActor);
+	if (!IsValid(SourcePawn) || !SourcePawn->IsPlayerControlled())
+	{
+		return;
+	}
+
+	if (AMetropiaDungeonGameMode* GameMode = GetWorld()->GetAuthGameMode<AMetropiaDungeonGameMode>())
+	{
+		GameMode->AddKillCount();
 	}
 }
 

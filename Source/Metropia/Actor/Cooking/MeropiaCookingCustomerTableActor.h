@@ -1,3 +1,8 @@
+/*
+* [261020] 스포너의 테이블 배열 순서로 부여한 손님 표시 번호 보관
+* @date 2026-10-20
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -39,6 +44,11 @@ class METROPIA_API AMeropiaCookingCustomerTableActor : public AActor, public IMe
 
 public:
 	AMeropiaCookingCustomerTableActor();
+
+	UFUNCTION(BlueprintPure, Category="Cooking|CustomerTable")
+	int32 GetCustomerNumber() const { return CustomerNumber; }
+
+	void SetCustomerNumber(int32 InCustomerNumber) { CustomerNumber = FMath::Max(0, InCustomerNumber); }
 
 	// 순수 판정만 수행한다(태그 매칭). 테스트에서 직접 호출 가능하도록 public.
 	UFUNCTION(BlueprintCallable, Category="Cooking|CustomerTable")
@@ -136,7 +146,11 @@ protected:
 	UPROPERTY()
 	bool bIsCustomerReached = false;
 	
-private:	
+private:
+	// TableActors의 인덱스 + 1. 아직 스포너에 등록되지 않은 테이블은 0이다.
+	UPROPERTY(Transient)
+	int32 CustomerNumber = 0;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner", meta=(AllowPrivateAccess=true))
 	TObjectPtr<USplineComponent> CustomerWaitSplineComponent; // 손님이 대기할 줄에 사용할 컴포넌트
 	

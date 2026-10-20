@@ -1,3 +1,7 @@
+/*
+* [261019] 전투 결과창 표시용 처치 수(KillCount) 복제 및 SetKillCount 추가
+*/
+// @date 2026-10-19
 #include "MetropiaDungeonGameState.h"
 
 #include "Metropia/Actor/BattleBoard/MetropiaBattleBoardMapManagerActor.h"
@@ -19,6 +23,7 @@ void AMetropiaDungeonGameState::GetLifetimeReplicatedProps(TArray<FLifetimePrope
 	
 	DOREPLIFETIME(AMetropiaDungeonGameState, LeftBoardTime);
 	DOREPLIFETIME(AMetropiaDungeonGameState, CurrentRound);
+	DOREPLIFETIME(AMetropiaDungeonGameState, KillCount);
 	DOREPLIFETIME(AMetropiaDungeonGameState, BattleBoardMapManager);
 	DOREPLIFETIME(AMetropiaDungeonGameState, LeftGamePlayTime);
 }
@@ -76,7 +81,7 @@ void AMetropiaDungeonGameState::SetLeftBoardTime(int32 value)
 	}	
 }
 
-int32 AMetropiaDungeonGameState::GetLeftBoardTime()
+int32 AMetropiaDungeonGameState::GetLeftBoardTime() const
 {
 	return LeftBoardTime;
 }
@@ -95,6 +100,16 @@ void AMetropiaDungeonGameState::SetCurrentRound(int32 value)
 int32 AMetropiaDungeonGameState::GetCurrentRound()
 {
 	return CurrentRound;
+}
+
+void AMetropiaDungeonGameState::SetKillCount(int32 value)
+{
+	if (!HasAuthority()) // 복제값이므로 서버만 쓴다.
+	{
+		return;
+	}
+
+	KillCount = value;
 }
 
 int32 AMetropiaDungeonGameState::GetMaxRound()

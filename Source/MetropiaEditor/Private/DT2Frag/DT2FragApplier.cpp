@@ -1,4 +1,9 @@
 /*
+* [260915] Fragment 변수 값 반영 실패의 상세 로그 추가
+*/
+// @date 2026-09-15
+
+/*
 * [260914] 단순 카탈로그 전환 및 스키마 불필요 설정 제거
 */
 // @date 2026-09-14
@@ -272,6 +277,9 @@ FDT2FragReport FDT2FragApplier::Execute(const FDT2FragPlan& Plan, const UDT2Frag
 				else
 				{
 					Report.Add(EDT2FragGrade::Failed, Action.RowName, Action.PropertyName.ToString(), Error);
+					UE_LOG(LogMetropiaSheetTool, Error, TEXT("RowName '%s', Fragment '%s', 변수 '%s' 반영 실패: %s"),
+						*Action.RowName.ToString(), *Action.FragmentStruct->GetName(),
+						*Action.PropertyName.ToString(), *Error);
 				}
 				break;
 			}

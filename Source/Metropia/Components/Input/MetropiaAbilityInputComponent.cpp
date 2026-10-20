@@ -5,6 +5,7 @@
 #include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
 #include "Metropia/Character/MetropiaCharacter.h"
 #include "Metropia/Components/BattleBoard/MetropiaBattleBoardInputComponent.h"
+#include "Metropia/Components/Character/MetropiaCombatMouseChasing.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
@@ -43,6 +44,15 @@ void UMetropiaAbilityInputComponent::CursorTrace()
 
 	if (AMetropiaCharacter* MetropiaCharacter = UMetropiaBlueprintFunctionLibrary::GetMetropiaCharacter(this))
 	{
+		// 전투 중에는 몸통 회전(UMetropiaCombatMouseChasing)이 매 프레임 조준점을 본다. 여기서 클릭 지점으로 스냅하면
+		// 그 점(카메라 셰이크 포함, 조준 높이 보정 없음)이 조준점과 달라 쏘는 프레임에만 몸이 꺾였다가 다음 프레임에 돌아왔다
+		// (측정: 한 발마다 몸 yaw 100.71 → 93.35 → 100.71). 사격 어빌리티의 같은 스냅은 KAN-477에서 이미 뺐다. ( 261016 )
+		const UMetropiaCombatMouseChasing* MouseChasing = MetropiaCharacter->FindComponentByClass<UMetropiaCombatMouseChasing>();
+		if (MouseChasing && MouseChasing->IsActive())
+		{
+			return;
+		}
+
 		FVector CursorWorldLocation;
 		if (GetCursorWorldLocation(CursorWorldLocation))
 		{

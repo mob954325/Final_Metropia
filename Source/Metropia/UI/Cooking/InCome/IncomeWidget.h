@@ -23,6 +23,7 @@ class UImage;
 class UOverlay;
 class UTextBlock;
 class UVerticalBox;
+class UWidgetAnimation;
 
 UCLASS()
 class METROPIA_API UIncomeWidget : public UUserWidget
@@ -32,9 +33,22 @@ class METROPIA_API UIncomeWidget : public UUserWidget
 public:
 	// 매출 텍스트를 표시한다. 값 조회·가공은 Controller가 담당하고, 이 위젯은 표시만 한다.
 	void SetMoneyText(const FText& InText, bool bInMiniGameStarted = false);
+	// Amount is the existing controller's authoritative display target; PositiveGain is event Delta.
+	void SetMoneyAmount(int32 Amount, bool bInMiniGameStarted, int32 PositiveGain = 0);
+	void FinishFeedback();
 
 protected:
+	virtual void NativeConstruct() override;
 	virtual void NativePreConstruct() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual void NativeDestruct() override;
+
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Income|Feedback")
+	FLinearColor GainColor = FLinearColor(1.f, 0.76f, 0.16f, 1.f);
+
+	// Uses the existing sound subsystem and its volume settings. None disables the completion sound.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Income|Feedback")
+	FName CompletionSoundId = TEXT("SFX_Cook_CoinGain");
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Income", meta=(DisplayName="미니게임 시작 전 라벨"))
 	FText BeforeMiniGameLabel = NSLOCTEXT("IncomeWidget", "BeforeMiniGameLabel", "총 소지금");
@@ -49,6 +63,37 @@ protected:
 	TObjectPtr<UTextBlock> Text_Value;
 
 private:
+	friend class FIncomeFeedbackTest;
+	void EnsureFeedbackWidgets();
+	void UpdateFeedbackPosition();
+	void RestoreValueAppearance();
+	void DisplayAmount();
+
+	// Transient UMG tracks are built once per widget, with no changes to the Blueprint layout.
+	UPROPERTY(Transient)
+	TObjectPtr<UCanvasPanel> FeedbackCanvas;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> Text_Gain;
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> Text_Sparkle;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidgetAnimation> Animation_Gain;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidgetAnimation> Animation_Sparkle;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidgetAnimation> Animation_ValuePulse;
+
+	FSlateColor DefaultValueColor;
+	FWidgetTransform DefaultValueTransform;
+	FVector2D DefaultValuePivot;
+	double DisplayedMoney = 0.0;
+	double CountStartMoney = 0.0;
+	int32 TargetMoney = 0;
+	float FeedbackElapsed = 0.f;
+	bool bHasMoney = false;
+	bool bFeedbackPlaying = false;
+	bool bCountCompleted = false;
+	bool bAppearanceCaptured = false;
 	void UpdateLabel();
 	bool bMiniGameStarted = false;
 };

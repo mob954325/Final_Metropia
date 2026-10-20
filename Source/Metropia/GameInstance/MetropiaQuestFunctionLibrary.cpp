@@ -4,6 +4,7 @@
 * [261015] 상호작용 완료 여부 설정을 퀘스트 서브시스템으로 전달
 * [261015] UI·플로우 공용 현재 레벨 판별 및 플로우 서브시스템 조회 추가
 * [261015] 몬스터 처치 통지를 퀘스트 서브시스템으로 전달
+* [261016] 퀘스트 FadeOut 연출 종료 통지를 퀘스트 서브시스템으로 전달
 */
 // @date 2026-10-01
 // @date 2026-10-15
@@ -106,6 +107,14 @@ bool UMetropiaQuestFunctionLibrary::SetQuestFinished(const UObject* WorldContext
 {
 	UMetropiaQuestSubsystem* QuestSubsystem = GetMetropiaQuestSubsystem(WorldContextObject);
 	return QuestSubsystem && QuestSubsystem->SetQuestFinished(QuestId, bFinished);
+}
+
+void UMetropiaQuestFunctionLibrary::NotifyQuestFadeOutFinished(const UObject* WorldContextObject, FName QuestId)
+{
+	if (UMetropiaQuestSubsystem* QuestSubsystem = GetMetropiaQuestSubsystem(WorldContextObject))
+	{
+		QuestSubsystem->NotifyQuestFadeOutFinished(QuestId);
+	}
 }
 
 int32 UMetropiaQuestFunctionLibrary::NotifyMonsterKilled(const UObject* WorldContextObject, FGameplayTag MonsterTag)

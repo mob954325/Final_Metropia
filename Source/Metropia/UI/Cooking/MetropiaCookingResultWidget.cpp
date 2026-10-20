@@ -1,3 +1,8 @@
+/*
+* [261019] 매출 화폐 단위를 "원"에서 "냥"으로 변경
+* @date 2026-10-19
+*/
+
 #include "MetropiaCookingResultWidget.h"
 
 #include "Animation/WidgetAnimation.h"
@@ -157,7 +162,7 @@ void UMetropiaCookingResultWidget::RefreshSalesText()
 	if (IsValid(TotalEarnMoneyText))
 	{
 		TotalEarnMoneyText->SetText(FText::Format(
-			NSLOCTEXT("CookingResult", "FinalRevenueFormat", "최종 매출 : {0}원"),
+			NSLOCTEXT("CookingResult", "FinalRevenueFormat", "최종 매출 : {0}냥"),
 			FText::AsNumber(TotalEarnMoney)));
 	}
 }
@@ -174,7 +179,7 @@ void UMetropiaCookingResultWidget::RefreshItemSalesText(UTextBlock* Text, FName 
 		[ItemId](const FMetropiaCookingItemSales& Row) { return Row.ItemId == ItemId; });
 	const FText Name = Sales && !Sales->DisplayName.IsEmpty() ? Sales->DisplayName : DefaultName;
 	Text->SetText(FText::Format(
-		NSLOCTEXT("CookingResult", "ItemSalesFormat", "{0} : {1}개 / {2}원"),
+		NSLOCTEXT("CookingResult", "ItemSalesFormat", "{0} : {1}개 / {2}냥"),
 		Name, FText::AsNumber(Sales ? Sales->SoldCount : 0),
 		FText::AsNumber(Sales ? Sales->EarnedMoney : 0)));
 }

@@ -57,7 +57,7 @@ private:
 	void HandleCustomerSpawnEnd();
 
 	void TryBindCustomerSpawner();
-	void UpdateMoneyText(int32 NewMoney);
+	void UpdateMoneyText(int32 NewMoney, int32 PositiveGain = 0);
 	void ApplyCurrentMoney();
 	int32 GetTotalMoney() const;
 	UCookingMainWidget* GetCookingMainWidget();

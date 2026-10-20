@@ -60,6 +60,22 @@ void UCookingMainWidget::SetIncomeText(const FText& InText, bool bMiniGameStarte
 	}
 }
 
+void UCookingMainWidget::SetIncomeAmount(int32 Amount, bool bMiniGameStarted, int32 PositiveGain)
+{
+	if (IsValid(WBP_IncomeWidget))
+	{
+		WBP_IncomeWidget->SetMoneyAmount(Amount, bMiniGameStarted, PositiveGain);
+	}
+}
+
+void UCookingMainWidget::FinishIncomeFeedback()
+{
+	if (IsValid(WBP_IncomeWidget))
+	{
+		WBP_IncomeWidget->FinishFeedback();
+	}
+}
+
 void UCookingMainWidget::SetRemainTimeText(const FText& InText)
 {
 	if (IsValid(WBP_RemainTimeBar))

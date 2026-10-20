@@ -1,3 +1,7 @@
+/*
+* [261019] 전투 결과창 표시용 처치 수(KillCount) 추가
+*/
+// @date 2026-10-19
 #pragma once
 
 #include "CoreMinimal.h"
@@ -31,12 +35,16 @@ public:
 	virtual void AddPlayerState(APlayerState* PlayerState) override;
 	virtual void RemovePlayerState(APlayerState* PlayerState) override;
 	
-	int32 GetLeftBoardTime();
+	int32 GetLeftBoardTime() const;
 	void SetLeftBoardTime(int32 value);
 	
 	int32 GetCurrentRound();
 	void SetCurrentRound(int32 value);
-	
+
+	// 플레이어가 처치한 적 수. 서버(GameMode)가 올리고 클라이언트는 복제받아 결과창에서 읽는다.
+	int32 GetKillCount() const { return KillCount; }
+	void SetKillCount(int32 value);
+
 	int32 GetMaxRound();
 	int32 GetMaxLeftBoardTime();
 	int32 GetMaxGamePlayTime();
@@ -86,8 +94,11 @@ private:
 	int32 CurrentRound = 0;
 	
 	UFUNCTION()
-	void OnRep_CurrentRound();	
-	
+	void OnRep_CurrentRound();
+
+	UPROPERTY(Replicated)
+	int32 KillCount = 0;
+
 	// 최대 진행라운드 ( 해당 라운드에 도달하면 타이머 종료 )
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, meta = (AllowPrivateAccess = "true"), Category = "Board")
 	int32 MaxRound = 10;

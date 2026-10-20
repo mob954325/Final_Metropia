@@ -1,4 +1,9 @@
 /*
+* [261020] TableActors 배열 순서대로 테이블 표시 번호를 1부터 초기화
+* @date 2026-10-20
+*/
+
+/*
 * [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 호출 추가
 * [260923] 새 손님을 주문 프레젠터에 등록
 * [260923] 주문 위젯 컨트롤러 조회를 공용 함수로 정리
@@ -8,12 +13,14 @@
 * [261013] 에디터 PIE 테스트용 bSkipFirstVisitRestriction 디버그 플래그 추가
 * [261013] 라운드 시작/종료 시 플레이어 A/D 레인 이동 전환
 * [261014] 스폰 간격을 SpawnDelayMin~Max 랜덤 딜레이로 변경, 손님 퇴장 후 스폰에도 딜레이 적용
+* [261019] CustomerClass/SecondCustomerClass 중 SecondCustomerSpawnChance 확률로 손님 클래스를 랜덤 선택
 * @date 2026-09-22
 * @date 2026-09-23
 * @date 2026-10-05
 * @date 2026-10-06
 * @date 2026-10-13
 * @date 2026-10-14
+* @date 2026-10-19
 */
 
 #include "MetropiaCookingCustomerSpawner.h"
@@ -57,6 +64,15 @@ AMetropiaCookingCustomerSpawner::AMetropiaCookingCustomerSpawner()
 
 void AMetropiaCookingCustomerSpawner::BeginPlay()
 {
+	// BP BeginPlay에서 영업을 시작하기 전에 번호를 준비한다.
+	for (int32 TableIndex = 0; TableIndex < TableActors.Num(); ++TableIndex)
+	{
+		if (IsValid(TableActors[TableIndex]))
+		{
+			TableActors[TableIndex]->SetCustomerNumber(TableIndex + 1);
+		}
+	}
+
 	// 블루프린트 시작 이벤트에서 영업을 시작해도 그 상태를 유지한다.
 	SetRoundBlockingEnabled(bRoundActive);
 	
@@ -267,7 +283,8 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 		return;
 	}
 	
-	if (!CustomerClass)
+	const TSubclassOf<AMetropiaCookingCustomerCharacter> SelectedCustomerClass = PickRandomCustomerClass();
+	if (!SelectedCustomerClass)
 	{
 		UE_LOG(LogTemp, Error,
 			TEXT("AMetropiaCookingCustomerSpawner::SpawnNextCustomer CustomerClass is not set."));
@@ -306,7 +323,7 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 
 	const FTransform SpawnTransform = SpawnSceneComponent->GetActorTransform();
 	AMetropiaCookingCustomerCharacter* SpawnedActor = 
-		World->SpawnActor<AMetropiaCookingCustomerCharacter>(CustomerClass, SpawnTransform,SpawnParameters);
+		World->SpawnActor<AMetropiaCookingCustomerCharacter>(SelectedCustomerClass, SpawnTransform,SpawnParameters);
 	if (!SpawnedActor)
 	{
 		UE_LOG(LogTemp, Warning,
@@ -355,6 +372,21 @@ void AMetropiaCookingCustomerSpawner::SpawnNextCustomer()
 	ScheduleNextSpawn();
 
 	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CustomerArrive, FVector::ZeroVector);
+}
+
+TSubclassOf<AMetropiaCookingCustomerCharacter> AMetropiaCookingCustomerSpawner::PickRandomCustomerClass() const
+{
+	if (!SecondCustomerClass)
+	{
+		return CustomerClass;
+	}
+	if (!CustomerClass)
+	{
+		return SecondCustomerClass;
+	}
+
+	// FRand는 [0, 1)이므로 확률 0이면 절대 두 번째 클래스가 뽑히지 않고, 1이면 항상 뽑힌다.
+	return FMath::FRand() < FMath::Clamp(SecondCustomerSpawnChance, 0.0f, 1.0f) ? SecondCustomerClass : CustomerClass;
 }
 
 ATargetPoint* AMetropiaCookingCustomerSpawner::GetRandomEndPoint() const

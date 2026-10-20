@@ -79,7 +79,6 @@ public:
 protected:
 	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
-	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual void NativeDestruct() override;
 
 private:
@@ -95,7 +94,9 @@ private:
 
 	// 탄창 표기 뒤에 예비 탄약을 덧붙인 문자열을 만든다. ( 260910 : KAN-611 )
 	FString BuildAmmoText(int32 BulletCount, int32 DisplayMax) const;
-	int32 GetReserveAmmoCount() const;
+
+	// 장착한 원거리 무기를 한 번만 찾아 장탄/탄창/예비를 같이 읽는다. 무기가 없으면 모두 0.
+	void ReadEquippedAmmo(int32& OutLoadedAmmo, int32& OutMagazineSize, int32& OutReserveAmmo) const;
 
 	void BindInventoryDelegates();
 	void UnbindInventoryDelegates();

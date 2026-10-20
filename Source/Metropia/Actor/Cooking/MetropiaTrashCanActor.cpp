@@ -1,3 +1,9 @@
+/*
+* [261019] 아이템을 들고 있을 때 쓰레기통 위에 "G 버리기" 안내 위젯(WidgetComponent) 표시
+* [261019] 아이템을 버릴 때 안내 위젯 점멸 트리거 추가
+* @date 2026-10-19
+*/
+
 #include "MetropiaTrashCanActor.h"
 
 #include "MeropiaCookingItemActor.h"
@@ -5,12 +11,14 @@
 #include "Components/MeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "Metropia/CollisionChannels.h"
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
+#include "Metropia/UI/Common/Interaction/MetropiaInteractionActionWidget.h"
 
 AMetropiaTrashCanActor::AMetropiaTrashCanActor()
 {
@@ -32,6 +40,15 @@ AMetropiaTrashCanActor::AMetropiaTrashCanActor()
 	DropPointBillboard->SetRelativeLocation(FVector(0.0f, 0.0f, 80.0f));
 	DropPointBillboard->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	DropPointBillboard->SetGenerateOverlapEvents(false);
+
+	// 콜리전을 끄지 않으면 F키 오버랩 후보에 위젯 컴포넌트까지 걸릴 수 있다.
+	PromptWidget = CreateDefaultSubobject<UWidgetComponent>("PromptWidget");
+	PromptWidget->SetupAttachment(RootComponent);
+	PromptWidget->SetRelativeLocation(FVector(0.0f, 0.0f, 150.0f));
+	PromptWidget->SetWidgetSpace(EWidgetSpace::Screen);
+	PromptWidget->SetDrawAtDesiredSize(true);
+	PromptWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PromptWidget->SetVisibility(false);
 }
 
 void AMetropiaTrashCanActor::BeginPlay()
@@ -48,7 +65,24 @@ void AMetropiaTrashCanActor::BeginPlay()
 	TInlineComponentArray<UMeshComponent*> Meshes(this);
 	for (UMeshComponent* Mesh : Meshes)
 	{
+		// UWidgetComponent도 UMeshComponent라서 안내 위젯은 충돌 후보에서 제외한다.
+		if (Mesh == PromptWidget)
+		{
+			continue;
+		}
 		Mesh->SetCollisionResponseToChannel(ECC_ItemTrace, ECR_Block);
+	}
+
+	ApplyPromptContent();
+	// 데디케이트 서버에는 로컬 플레이어도 위젯도 없다. 빙의가 BeginPlay보다 늦을 수 있어 주기적으로 다시 확인한다.
+	if (!IsNetMode(NM_DedicatedServer))
+	{
+		RefreshPromptHeldComponent();
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().SetTimer(PromptRefreshTimer, this,
+				&ThisClass::RefreshPromptHeldComponent, 0.25f, true);
+		}
 	}
 
 	/*if (bIgnoreFocus)
@@ -126,6 +160,96 @@ void AMetropiaTrashCanActor::UnbindFocusedHeldComponent()
 	FocusedHeldComponent.Reset();
 }
 
+void AMetropiaTrashCanActor::ApplyPromptContent()
+{
+	if (!IsValid(PromptWidget))
+	{
+		return;
+	}
+
+	// UWidgetComponent가 아직 유저 위젯을 만들지 않았을 수 있으므로 한 번 더 시도한다.
+	UMetropiaInteractionActionWidget* ActionWidget = Cast<UMetropiaInteractionActionWidget>(PromptWidget->GetUserWidgetObject());
+	if (!ActionWidget)
+	{
+		PromptWidget->InitWidget();
+		ActionWidget = Cast<UMetropiaInteractionActionWidget>(PromptWidget->GetUserWidgetObject());
+	}
+
+	if (!ActionWidget)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("AMetropiaTrashCanActor::ApplyPromptContent could not resolve a UMetropiaInteractionActionWidget. "
+				"Set PromptWidget's WidgetClass to a UMetropiaInteractionActionWidget based WBP. Actor=%s"),
+			*GetNameSafe(this));
+		return;
+	}
+
+	ActionWidget->SetInteractionAction(PromptInputAction, PromptText, PromptIcon);
+}
+
+void AMetropiaTrashCanActor::RefreshPromptHeldComponent()
+{
+	const UWorld* World = GetWorld();
+	const APlayerController* PlayerController = IsValid(World) ? World->GetFirstPlayerController() : nullptr;
+	const APawn* Pawn = IsValid(PlayerController) ? PlayerController->GetPawn() : nullptr;
+	UMeropiaCookingHeldItemComponent* HeldComponent = IsValid(Pawn)
+		? Pawn->FindComponentByClass<UMeropiaCookingHeldItemComponent>() : nullptr;
+
+	// 같은 컴포넌트를 계속 가리키면 아무것도 하지 않는다. 타이머가 자주 호출하기 때문이다.
+	if (HeldComponent == PromptHeldComponent.Get())
+	{
+		return;
+	}
+
+	UnbindPromptHeldComponent();
+	if (IsValid(HeldComponent))
+	{
+		PromptHeldComponent = HeldComponent;
+		HeldComponent->OnHeldItemChangedNative.AddUniqueDynamic(this, &ThisClass::RefreshPromptVisibility);
+	}
+	RefreshPromptVisibility();
+}
+
+void AMetropiaTrashCanActor::UnbindPromptHeldComponent()
+{
+	if (PromptHeldComponent.IsValid())
+	{
+		PromptHeldComponent->OnHeldItemChangedNative.RemoveDynamic(this, &ThisClass::RefreshPromptVisibility);
+	}
+	PromptHeldComponent.Reset();
+}
+
+void AMetropiaTrashCanActor::RefreshPromptVisibility()
+{
+	if (!IsValid(PromptWidget))
+	{
+		return;
+	}
+
+	const UWorld* World = GetWorld();
+	const bool bFlashing = IsValid(World) && World->GetTimeSeconds() < PromptFlashEndTime;
+	PromptWidget->SetVisibility(bFlashing || (PromptHeldComponent.IsValid() && PromptHeldComponent->IsHolding()));
+}
+
+void AMetropiaTrashCanActor::PlayPromptFlash()
+{
+	UWorld* World = GetWorld();
+	UMetropiaInteractionActionWidget* ActionWidget = IsValid(PromptWidget)
+		? Cast<UMetropiaInteractionActionWidget>(PromptWidget->GetUserWidgetObject()) : nullptr;
+	if (!IsValid(World) || !ActionWidget)
+	{
+		return;
+	}
+
+	ActionWidget->PlayFlash();
+
+	// 마지막 아이템을 버리면 곧바로 숨겨지므로 점멸이 끝난 뒤에 숨기도록 시간을 건다.
+	const float FlashDuration = ActionWidget->GetFlashDuration();
+	PromptFlashEndTime = World->GetTimeSeconds() + FlashDuration;
+	PromptWidget->SetVisibility(true);
+	World->GetTimerManager().SetTimer(PromptFlashEndTimer, this, &ThisClass::RefreshPromptVisibility, FlashDuration, false);
+}
+
 void AMetropiaTrashCanActor::RefreshFocusHighlight()
 {
 	// 아이템이 없으면 버릴 것이 없으므로 포커스 중이어도 하이라이트하지 않는다. bIgnoreFocus면 포커스 여부는 보지 않는다.
@@ -151,6 +275,8 @@ bool AMetropiaTrashCanActor::DropAndDiscardItem(AMeropiaCookingItemActor* ItemAc
 	{
 		return false;
 	}
+
+	PlayPromptFlash();
 
 	// 손에서 분리된 아이템은 숨겨진 채 남아 있으므로 드랍 지점에 보이게 옮긴다.
 	// 물리를 꺼 두어 제거되기 전에 다른 수신처(조리대 등)가 아이템을 가로채지 못하게 한다.
@@ -290,8 +416,11 @@ void AMetropiaTrashCanActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(LocalPlayerRefreshTimer);
+		World->GetTimerManager().ClearTimer(PromptRefreshTimer);
+		World->GetTimerManager().ClearTimer(PromptFlashEndTimer);
 	}
 	UnbindFocusedHeldComponent();
+	UnbindPromptHeldComponent();
 
 	// 떨어지는 도중 쓰레기통이 사라져도 아이템이 월드에 남지 않게 정리한다.
 	for (const FFallingItem& Falling : FallingItems)

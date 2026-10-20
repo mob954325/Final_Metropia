@@ -9,6 +9,8 @@
 * @date 2026-09-29
 * [261006] 영업 종료 구독으로 총 소지금 표시 복귀, 소지금 조회를 UMetropiaGameProgressSubsystem::GetMoney로 변경
 * @date 2026-10-06
+* [261019] 금액 표시에 화폐 단위 "냥" 추가
+* @date 2026-10-19
 */
 
 // Fill out your copyright notice in the Description page of Project Settings.
@@ -65,6 +67,10 @@ void UCookingIncomeWidgetController::BeginPlay()
 
 void UCookingIncomeWidgetController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (UCookingMainWidget* MainWidget = CachedCookingMainWidget.Get())
+	{
+		MainWidget->FinishIncomeFeedback();
+	}
 	if (AMeropiaCookingGameMode* GameMode = CachedGameMode.Get())
 	{
 		GameMode->OnMoneyChanged.RemoveDynamic(this, &ThisClass::HandleMoneyChanged);
@@ -91,7 +97,7 @@ void UCookingIncomeWidgetController::EndPlay(const EEndPlayReason::Type EndPlayR
 
 void UCookingIncomeWidgetController::HandleMoneyChanged(int32 NewMoney, int32 Delta)
 {
-	UpdateMoneyText(NewMoney);
+	UpdateMoneyText(NewMoney, bRoundStarted ? FMath::Max(0, Delta) : 0);
 }
 
 void UCookingIncomeWidgetController::HandleCustomerSpawnStart(float SpawnDuration)
@@ -133,13 +139,13 @@ void UCookingIncomeWidgetController::TryBindCustomerSpawner()
 	}
 }
 
-void UCookingIncomeWidgetController::UpdateMoneyText(int32 NewMoney)
+void UCookingIncomeWidgetController::UpdateMoneyText(int32 NewMoney, int32 PositiveGain)
 {
 	if (UCookingMainWidget* MainWidget = GetCookingMainWidget())
 	{
 		// 시작 전·종료 후: 총 소지금 / 진행 중: 시작 시점 대비 매출
 		const int32 DisplayMoney = bRoundStarted ? FMath::Max(0, NewMoney - RoundStartMoney) : NewMoney;
-		MainWidget->SetIncomeText(FText::AsNumber(DisplayMoney), bRoundStarted);
+		MainWidget->SetIncomeAmount(DisplayMoney, bRoundStarted, PositiveGain);
 		if (UWorld* World = GetWorld())
 		{
 			World->GetTimerManager().ClearTimer(MainWidgetResolveTimer);

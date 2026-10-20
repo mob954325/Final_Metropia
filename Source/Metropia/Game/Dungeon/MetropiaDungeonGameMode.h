@@ -1,4 +1,6 @@
 /*
+* [261019] 전투 결과창 표시용 처치 수 집계(AddKillCount) 추가
+* @date 2026-10-19
 * [261008] Nakama 매치 결과 전송(FinishMatch) 제거
 * @date 2026-10-08
 * [261006] CombatGameMode에 상호작용 DT 초기화 기본 컴포넌트 추가
@@ -48,7 +50,10 @@ public:
 	
 	// 시간 초기화
 	void ResetTime();
-	
+
+	// 플레이어가 적을 처치할 때 서버에서 호출해 GameState의 처치 수를 1 올린다.
+	void AddKillCount();
+
 	// 보드 타이머 핸들
 	FTimerHandle BoardTimerHandle;
 

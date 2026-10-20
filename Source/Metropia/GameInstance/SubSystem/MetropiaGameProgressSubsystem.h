@@ -1,12 +1,17 @@
+/*
+* [261014] 튜토리얼 서브시스템의 완료 ID 기록 기능(Is/Mark/Reset…ProgressCompleted)을 이관
+*/
+// @date 2026-10-14
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "MetropiaGameProgressSubsystem.generated.h"
 
-/** 
- * @brief 전투와 경영 레벨 사이에서 누적 돈과 게임 완료 상태를 유지한다. 
- * @author 이성호
+/**
+ * @brief 전투와 경영 레벨 사이에서 누적 돈과 게임 완료 상태를 유지한다.
+ * @details 튜토리얼·퀘스트 등 완료한 진행 ID도 여기에 기록한다. 실행 단발성이며 영구 저장은 SaveGame을 써야 한다.
+ * @author 이성호, 강성근
  */
 UCLASS()
 class METROPIA_API UMetropiaGameProgressSubsystem : public UGameInstanceSubsystem
@@ -40,7 +45,27 @@ public:
 	UFUNCTION(BlueprintPure, Category="Metropia|Progress")
 	bool IsFirstCookingLevelVisit() const { return CookingLevelVisitCount == 1; }
 
+	// 특정 진행 ID가 완료되었는지 확인
+	UFUNCTION(BlueprintCallable, Category="Metropia|Progress")
+	bool IsProgressCompleted(FName ProgressId) const;
+
+	// 특정 진행 ID 완료 처리
+	UFUNCTION(BlueprintCallable, Category="Metropia|Progress")
+	void MarkProgressCompleted(FName ProgressId);
+
+	// 특정 진행 ID의 완료 상태 제거. ResetProgress(새 게임 초기화)와 이름이 겹치지 않도록 Completed를 붙였다.
+	UFUNCTION(BlueprintCallable, Category="Metropia|Progress")
+	void ResetProgressCompleted(FName ProgressId);
+
+	// 모든 진행 ID의 완료 상태 제거
+	UFUNCTION(BlueprintCallable, Category="Metropia|Progress")
+	void ResetAllProgressCompleted();
+
 private:
+	// 완료한 진행 ID의 런타임 저장소
+	UPROPERTY()
+	TSet<FName> CompletedProgressIds;
+
 	UPROPERTY(Transient)
 	int32 Money = 0;
 

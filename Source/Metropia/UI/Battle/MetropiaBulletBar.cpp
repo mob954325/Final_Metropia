@@ -118,24 +118,6 @@ void UMetropiaBulletBar::NativePreConstruct()
 	SetFontSize(TextFontSize);
 }
 
-void UMetropiaBulletBar::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
-{
-	Super::NativeTick(MyGeometry, InDeltaTime);
-
-	const int32 BulletCount = GetBulletCount();
-	const int32 MagazineSize = IsValid(InventoryComponent)
-		? InventoryComponent->GetEquippedWeaponMagazineSize()
-		: 0;
-
-	// 재장전은 예비를 깎고 탄창을 채운다. 예비만 바뀌는 순간도 있으니 같이 감시한다.
-	if (BulletCount != LastDisplayedBulletCount ||
-		MagazineSize != LastDisplayedMagazineSize ||
-		GetReserveAmmoCount() != LastDisplayedReserveAmmo)
-	{
-		RefreshBulletBar();
-	}
-}
-
 void UMetropiaBulletBar::BindInventoryDelegates()
 {
 	if (!IsValid(InventoryComponent))
@@ -149,6 +131,7 @@ void UMetropiaBulletBar::BindInventoryDelegates()
 	InventoryComponent->OnItemEquipped.AddDynamic(this, &UMetropiaBulletBar::HandleInventoryItemChanged);
 	InventoryComponent->OnItemUnequipped.AddDynamic(this, &UMetropiaBulletBar::HandleInventoryItemChanged);
 	InventoryComponent->OnStackChange.AddDynamic(this, &UMetropiaBulletBar::HandleInventoryStackChanged);
+	InventoryComponent->OnSwitchedToBaseWeapon.AddDynamic(this, &UMetropiaBulletBar::HandleInventoryItemChanged);
 	BindItemStackDelegates();
 }
 
@@ -166,6 +149,7 @@ void UMetropiaBulletBar::UnbindInventoryDelegates()
 	InventoryComponent->OnItemEquipped.RemoveDynamic(this, &UMetropiaBulletBar::HandleInventoryItemChanged);
 	InventoryComponent->OnItemUnequipped.RemoveDynamic(this, &UMetropiaBulletBar::HandleInventoryItemChanged);
 	InventoryComponent->OnStackChange.RemoveDynamic(this, &UMetropiaBulletBar::HandleInventoryStackChanged);
+	InventoryComponent->OnSwitchedToBaseWeapon.RemoveDynamic(this, &UMetropiaBulletBar::HandleInventoryItemChanged);
 }
 
 void UMetropiaBulletBar::BindItemStackDelegates()
@@ -224,15 +208,47 @@ FString UMetropiaBulletBar::BuildAmmoText(int32 BulletCount, int32 DisplayMax) c
 	return AmmoText;
 }
 
-int32 UMetropiaBulletBar::GetReserveAmmoCount() const
+void UMetropiaBulletBar::ReadEquippedAmmo(int32& OutLoadedAmmo, int32& OutMagazineSize, int32& OutReserveAmmo) const
 {
-	return IsValid(InventoryComponent) ? InventoryComponent->GetEquippedWeaponReserveAmmoCount() : 0;
+	OutLoadedAmmo = 0;
+	OutMagazineSize = 0;
+	OutReserveAmmo = 0;
+
+	const UInv_InventoryItem* EquippedWeapon = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedRangedWeapon() : nullptr;
+	const FInv_WeaponAmmoFragment* AmmoFragment = IsValid(EquippedWeapon)
+		? EquippedWeapon->GetItemManifest().GetFragmentOfType<FInv_WeaponAmmoFragment>()
+		: nullptr;
+	if (!AmmoFragment)
+	{
+		return;
+	}
+
+	OutLoadedAmmo = AmmoFragment->GetLoadedAmmoCount();
+	OutMagazineSize = AmmoFragment->GetMagazineSize();
+	OutReserveAmmo = AmmoFragment->GetReserveAmmoCount();
 }
 
+/**
+ * @brief 탄약 표시를 갱신한다. 인벤토리 이벤트(발사·재장전·장착·기본 무기 복귀·습득)가 부를 때만 돈다.
+ * @details 예전에는 NativeTick이 매 프레임 장착 무기를 3번 찾았다(찾을 때마다 장착 목록 배열을 새로 만들고 인벤토리 전체를 훑는다).
+ *			멀티플레이 때는 클라이언트의 탄약이 리플리케이션으로 이벤트 없이 바뀌어 감시가 필요했지만, 싱글에서는 탄약을 바꾸는
+ *			모든 경로가 OnItemChanged / OnItemEquipped / OnItemRemoved / OnSwitchedToBaseWeapon을 방송한다. ( 261020 )
+ */
 void UMetropiaBulletBar::RefreshBulletBar()
 {
-	const int32 BulletCount = GetBulletCount();
-	const int32 EquippedMagazineSize = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedWeaponMagazineSize() : 0;
+	int32 BulletCount = 0;
+	int32 EquippedMagazineSize = 0;
+	int32 ReserveAmmo = 0;
+	ReadEquippedAmmo(BulletCount, EquippedMagazineSize, ReserveAmmo);
+
+	// 다른 아이템의 스택 변화 같은 무관한 이벤트에도 불린다. 보이는 값이 같으면 위젯을 건드리지 않는다.
+	if (BulletCount == LastDisplayedBulletCount &&
+		EquippedMagazineSize == LastDisplayedMagazineSize &&
+		ReserveAmmo == LastDisplayedReserveAmmo)
+	{
+		return;
+	}
+
 	const int32 DisplayMax = EquippedMagazineSize > 0 ? EquippedMagazineSize : MaxDisplayedBulletCount;
 	const float BulletPercent = DisplayMax > 0
 		? FMath::Clamp(static_cast<float>(BulletCount) / static_cast<float>(DisplayMax), 0.f, 1.f)
@@ -250,7 +266,7 @@ void UMetropiaBulletBar::RefreshBulletBar()
 
 	LastDisplayedBulletCount = BulletCount;
 	LastDisplayedMagazineSize = EquippedMagazineSize;
-	LastDisplayedReserveAmmo = GetReserveAmmoCount();
+	LastDisplayedReserveAmmo = ReserveAmmo;
 }
 
 void UMetropiaBulletBar::HandleInventoryItemAdded(UInv_InventoryItem* Item)

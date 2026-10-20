@@ -1,6 +1,7 @@
 /*
 * [261015] 레벨별 자동 발급·완료 3초 유지·금액 반복 분기 플로우 추가
 * [261015] 지정 레벨 진입 시 퀘스트 무조건 재발급 추가
+* [261016] 완료 퀘스트 제거 전 UI FadeOut 종료까지 대기(제한 시간 후 강제 제거)
 */
 // @date 2026-10-15
 #pragma once
@@ -26,6 +27,8 @@ struct FMetropiaQuestCategoryFlowState
 	bool bFinished = false;
 	bool bWaitingForEntry = false;
 	bool bWaitingForRemoval = false;
+	// 3초 유지가 끝나고 UI의 FadeOut이 끝나기를 기다리는 중이다. 이 동안에도 퀘스트는 제거하지 않는다.
+	bool bFadingOut = false;
 	FName NextQuestId;
 	FName RepeatOtherCategoryFromQuestId;
 	FName PendingRestartQuestId;
@@ -69,6 +72,12 @@ private:
 	void UpdateCategory(EMetropiaQuestDisplayLevel DisplayLevel);
 	void BeginCompletionDelay(EMetropiaQuestDisplayLevel DisplayLevel);
 	void HandleCompletionDelayExpired(EMetropiaQuestDisplayLevel DisplayLevel, FName CompletedQuestId);
+
+	// FadeOut 종료 알림 또는 제한 시간 만료 시 퀘스트를 제거하고 다음 퀘스트를 발급한다.
+	void FinishQuestRemoval(EMetropiaQuestDisplayLevel DisplayLevel, FName CompletedQuestId);
+
+	UFUNCTION()
+	void HandleQuestFadeOutFinished(FName QuestId);
 	void RestartOtherCategory(FName QuestId);
 	void ClearCompletionState(FMetropiaQuestCategoryFlowState& State);
 

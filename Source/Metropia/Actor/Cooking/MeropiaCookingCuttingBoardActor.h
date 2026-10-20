@@ -3,6 +3,8 @@
 * @date 2026-10-13
 * [261016] 재료를 놓은 순간부터 썰기가 끝날 때까지 플레이어 이동 잠금(bLockPlayerMovementWhileChopping) 추가
 * @date 2026-10-16
+* [261019] 마지막 타격 후 김밥 획득을 지연시키는 ChopCompleteDelay(Finishing 상태) 추가
+* @date 2026-10-19
 */
 #pragma once
 
@@ -29,7 +31,8 @@ enum class EMeropiaCookingCuttingBoardState : uint8
 	Empty,
 	IngredientPlaced,
 	Chopped,
-	Failed
+	Failed,
+	Finishing // 마지막 타격 뒤 ChopCompleteDelay 동안 김밥을 넘기기 전 대기. BP에 저장된 값이 밀리지 않도록 항상 마지막에 둔다.
 };
 
 /**
@@ -66,6 +69,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Cooking|CuttingBoard")
 	bool CanCook(AActor* Interactor) const;
+	
+	UFUNCTION(BlueprintImplementableEvent, Category="Cooking|CuttingBoard")
+	void PlaySlice(int SliceProcessCount);
 
 protected:
 	virtual void BeginPlay() override;
@@ -95,6 +101,11 @@ protected:
 	
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard")
 	int32 ChopPressesRequired = 5;
+
+	// 마지막 타격 후 김밥을 플레이어에게 넘기기까지의 지연(초). 0이면 즉시 넘긴다.
+	// 지연 동안 김밥은 도마 위에 남고, 이동 잠금(bLockPlayerMovementWhileChopping)도 유지된다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CuttingBoard", meta=(ClampMin="0.0", Units="s"))
+	float ChopCompleteDelay = 0.f;
 
 	// 아이템 식별용 태그 
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard", meta=(Categories="GameItems"))
@@ -175,6 +186,8 @@ private:
 	void PutActorOnItemPositionOffset(AMeropiaCookingItemActor* ItemACtor);
 	bool TryAcceptRawIngredient(AActor* ItemActor);
 	void AdvanceChopProgress(AActor* Interactor);
+	void CompleteChop(AActor* Interactor); // 마지막 타격 뒤 완성품 전달. 지연이 없으면 즉시, 있으면 타이머가 호출한다.
+	void OnChopCompleteDelayElapsed();
 	bool TryReplaceWithChoppedItem();
 	bool TryHandOverPlacedItem(AActor* Interactor); // 도마 위 완성품을 플레이어 손으로 넘긴다
 	void ShakeCamera(AActor* Interactor);
@@ -191,10 +204,14 @@ private:
 	// BP의 가이드 컴포넌트는 위젯 클래스 기준으로 찾아 연결한다.
 	TWeakObjectPtr<UWidgetComponent> CuttingBoardGuideComponent;
 
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, BlueprintReadOnly, meta=(AllowPrivateAccess=true))
 	TObjectPtr<AActor> PlacedItemActor;
 
 	EMeropiaCookingCuttingBoardState State = EMeropiaCookingCuttingBoardState::Empty;
 
 	int32 ChopProgress = 0;
+
+	FTimerHandle ChopCompleteTimerHandle;
+	// 지연 뒤 김밥을 받을 플레이어. 타이머 콜백은 인자를 받을 수 없어 따로 들고 있는다.
+	TWeakObjectPtr<AActor> PendingHandOverInteractor;
 };

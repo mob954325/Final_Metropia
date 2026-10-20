@@ -126,14 +126,14 @@ void UMetropiaAbilitySystemComponent::AddCharacterAbilities(const TArray<TSubcla
 				UE_LOG(LogGameplayTags, Error, TEXT("UMetropiaAbilitySystemComponent: InputTag is invalid for ability [%s]"), *GetNameSafe(AbilityClass));
 			}
 
-			UE_LOG(
-				LogGameplayTags,
-				Warning,
-				TEXT("[MetropiaGAS][GrantAbility] class=%s startupInput=%s priority=%d dynamicTags=%s"),
-				*GetNameSafe(AbilityClass),
-				*MetropiaGASDebug::TagString(InputTag),
-				MetropiaAbility->InputActivationPriority,
-				*MetropiaGASDebug::TagsString(AbilitySpec.DynamicAbilityTags));
+			// UE_LOG(
+				// LogGameplayTags,
+				// Warning,
+				// TEXT("[MetropiaGAS][GrantAbility] class=%s startupInput=%s priority=%d dynamicTags=%s"),
+				// *GetNameSafe(AbilityClass),
+				// *MetropiaGASDebug::TagString(InputTag),
+				// MetropiaAbility->InputActivationPriority,
+				// *MetropiaGASDebug::TagsString(AbilitySpec.DynamicAbilityTags));
 		}
 
 		GiveAbility(AbilitySpec);
@@ -159,7 +159,7 @@ bool UMetropiaAbilitySystemComponent::TryActivateAbilityByTag(const FGameplayTag
 	}
 
 	const bool bActivated = TryActivateAbility(AbilitySpec->Handle);
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][ActivateByTag] TryActivateAbility result=%s spec=%s"), *MetropiaGASDebug::BoolString(bActivated), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][ActivateByTag] TryActivateAbility result=%s spec=%s"), *MetropiaGASDebug::BoolString(bActivated), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
 	return bActivated;
 }
 
@@ -203,12 +203,12 @@ bool UMetropiaAbilitySystemComponent::FindActivatableAbilityHandleByInputTag(con
 	FGameplayAbilitySpec* AbilitySpec = FindActivatableInputAbilitySpec(InputTag, false);
 	if (!AbilitySpec)
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindHandleByInput] no activatable ability selected for tag=%s"), *InputTag.ToString());
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindHandleByInput] no activatable ability selected for tag=%s"), *InputTag.ToString());
 		return false;
 	}
 
 	OutHandle = AbilitySpec->Handle;
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindHandleByInput] selected spec=%s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindHandleByInput] selected spec=%s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
 	return OutHandle.IsValid();
 }
 
@@ -246,11 +246,11 @@ bool UMetropiaAbilitySystemComponent::TryActivateAbilityAsInputPressed(const TSu
 
 	if (!InputTag.IsValid())
 	{
-		UE_LOG(
-			LogGameplayTags,
-			Warning,
-			TEXT("[MetropiaGAS][InputPressedByClass] no StartupInputTag for class=%s"),
-			*GetNameSafe(AbilityClass.Get()));
+		// UE_LOG(
+			// LogGameplayTags,
+			// Warning,
+			// TEXT("[MetropiaGAS][InputPressedByClass] no StartupInputTag for class=%s"),
+			// *GetNameSafe(AbilityClass.Get()));
 		return false;
 	}
 
@@ -277,12 +277,12 @@ bool UMetropiaAbilitySystemComponent::TryActivateAbilityAsInputPressed(const TSu
 
 	if (!bActivated)
 	{
-		UE_LOG(
-			LogGameplayTags,
-			Warning,
-			TEXT("[MetropiaGAS][InputPressedByClass] class=%s did not become active (inputTag=%s)"),
-			*GetNameSafe(AbilityClass.Get()),
-			*InputTag.ToString());
+		// UE_LOG(
+			// LogGameplayTags,
+			// Warning,
+			// TEXT("[MetropiaGAS][InputPressedByClass] class=%s did not become active (inputTag=%s)"),
+			// *GetNameSafe(AbilityClass.Get()),
+			// *InputTag.ToString());
 	}
 
 	return bActivated;
@@ -297,20 +297,20 @@ void UMetropiaAbilitySystemComponent::InputTagPressed(const FGameplayTag& InputT
 	}
 
 	const FMetropiaGameplayTags& GameplayTags = FMetropiaGameplayTags::Get();
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][InputPressed] tag=%s owner=%s avatar=%s authoritative=%s abilityCount=%d rolling=%s"),
-		*InputTag.ToString(),
-		*GetNameSafe(AbilityActorInfo.IsValid() ? AbilityActorInfo->OwnerActor.Get() : nullptr),
-		*GetNameSafe(AbilityActorInfo.IsValid() ? AbilityActorInfo->AvatarActor.Get() : nullptr),
-		*MetropiaGASDebug::BoolString(IsOwnerActorAuthoritative()),
-		GetActivatableAbilities().Num(),
-		*MetropiaGASDebug::BoolString(HasMatchingGameplayTag(GameplayTags.State_Rolling)));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][InputPressed] tag=%s owner=%s avatar=%s authoritative=%s abilityCount=%d rolling=%s"),
+		// *InputTag.ToString(),
+		// *GetNameSafe(AbilityActorInfo.IsValid() ? AbilityActorInfo->OwnerActor.Get() : nullptr),
+		// *GetNameSafe(AbilityActorInfo.IsValid() ? AbilityActorInfo->AvatarActor.Get() : nullptr),
+		// *MetropiaGASDebug::BoolString(IsOwnerActorAuthoritative()),
+		// GetActivatableAbilities().Num(),
+		// *MetropiaGASDebug::BoolString(HasMatchingGameplayTag(GameplayTags.State_Rolling)));
 
 	if (HasMatchingGameplayTag(GameplayTags.State_Rolling))
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputPressed] ignored because State.Rolling is active"));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputPressed] ignored because State.Rolling is active"));
 		return;
 	}
 
@@ -325,14 +325,14 @@ void UMetropiaAbilitySystemComponent::InputTagPressed(const FGameplayTag& InputT
 
 	if (FGameplayAbilitySpec* ActiveAbilitySpec = FindActiveInputAbilitySpec(InputTag, false))
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputPressed] active spec selected: %s"), *MetropiaGASDebug::AbilitySpecString(*ActiveAbilitySpec));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputPressed] active spec selected: %s"), *MetropiaGASDebug::AbilitySpecString(*ActiveAbilitySpec));
 		HandleInputPressedForSpec(*ActiveAbilitySpec);
 		return;
 	}
 
 	if (FGameplayAbilitySpec* ActivatableAbilitySpec = FindActivatableInputAbilitySpec(InputTag, false))
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputPressed] activatable spec selected: %s"), *MetropiaGASDebug::AbilitySpecString(*ActivatableAbilitySpec));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputPressed] activatable spec selected: %s"), *MetropiaGASDebug::AbilitySpecString(*ActivatableAbilitySpec));
 		HandleInputPressedForSpec(*ActivatableAbilitySpec);
 		return;
 	}
@@ -348,20 +348,20 @@ void UMetropiaAbilitySystemComponent::InputTagHeld(const FGameplayTag& InputTag)
 		return;
 	}
 
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][InputHeld] tag=%s owner=%s avatar=%s authoritative=%s abilityCount=%d rolling=%s"),
-		*InputTag.ToString(),
-		*GetNameSafe(AbilityActorInfo.IsValid() ? AbilityActorInfo->OwnerActor.Get() : nullptr),
-		*GetNameSafe(AbilityActorInfo.IsValid() ? AbilityActorInfo->AvatarActor.Get() : nullptr),
-		*MetropiaGASDebug::BoolString(IsOwnerActorAuthoritative()),
-		GetActivatableAbilities().Num(),
-		*MetropiaGASDebug::BoolString(HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Rolling)));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][InputHeld] tag=%s owner=%s avatar=%s authoritative=%s abilityCount=%d rolling=%s"),
+		// *InputTag.ToString(),
+		// *GetNameSafe(AbilityActorInfo.IsValid() ? AbilityActorInfo->OwnerActor.Get() : nullptr),
+		// *GetNameSafe(AbilityActorInfo.IsValid() ? AbilityActorInfo->AvatarActor.Get() : nullptr),
+		// *MetropiaGASDebug::BoolString(IsOwnerActorAuthoritative()),
+		// GetActivatableAbilities().Num(),
+		// *MetropiaGASDebug::BoolString(HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Rolling)));
 
 	if (HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Rolling))
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputHeld] ignored because State.Rolling is active"));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputHeld] ignored because State.Rolling is active"));
 		return;
 	}
 
@@ -381,16 +381,16 @@ void UMetropiaAbilitySystemComponent::InputTagHeld(const FGameplayTag& InputTag)
 
 	if (!AbilitySpec)
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputHeld] no ability selected for tag=%s"), *InputTag.ToString());
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputHeld] no ability selected for tag=%s"), *InputTag.ToString());
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputHeld] spec selected: %s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputHeld] spec selected: %s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
 	AbilitySpecInputPressed(*AbilitySpec);
 	if (!AbilitySpec->IsActive())
 	{
 		const bool bActivated = TryActivateAbility(AbilitySpec->Handle);
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputHeld] TryActivateAbility result=%s spec=%s"), *MetropiaGASDebug::BoolString(bActivated), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputHeld] TryActivateAbility result=%s spec=%s"), *MetropiaGASDebug::BoolString(bActivated), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
 	}
 }
 
@@ -402,14 +402,14 @@ void UMetropiaAbilitySystemComponent::InputTagReleased(const FGameplayTag& Input
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputReleased] tag=%s"), *InputTag.ToString());
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputReleased] tag=%s"), *InputTag.ToString());
 
 	FScopedAbilityListLock ActiveScopeLoc(*this);
 	for (FGameplayAbilitySpec& abilitySpec : GetActivatableAbilities())
 	{
 		if (abilitySpec.DynamicAbilityTags.HasTagExact(InputTag) && abilitySpec.IsActive())
 		{
-			UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputReleased] releasing spec: %s"), *MetropiaGASDebug::AbilitySpecString(abilitySpec));
+			// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][InputReleased] releasing spec: %s"), *MetropiaGASDebug::AbilitySpecString(abilitySpec));
 			AbilitySpecInputReleased(abilitySpec);
 			InvokeReplicatedEvent(
 				EAbilityGenericReplicatedEvent::InputReleased,
@@ -429,7 +429,7 @@ FGameplayAbilitySpec* UMetropiaAbilitySystemComponent::SelectBestInputAbilitySpe
 	FGameplayAbilitySpec* BestAbilitySpec = nullptr;
 	int32 BestPriority = MIN_int32;
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][SelectBest] candidateCount=%d"), AbilitySpecs.Num());
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][SelectBest] candidateCount=%d"), AbilitySpecs.Num());
 	for (FGameplayAbilitySpec* AbilitySpec : AbilitySpecs)
 	{
 		if (!AbilitySpec || !AbilitySpec->Ability)
@@ -439,7 +439,7 @@ FGameplayAbilitySpec* UMetropiaAbilitySystemComponent::SelectBestInputAbilitySpe
 		}
 
 		const int32 Priority = GetInputActivationPriority(*AbilitySpec);
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][SelectBest] candidate priority=%d %s"), Priority, *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][SelectBest] candidate priority=%d %s"), Priority, *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
 		if (!BestAbilitySpec || Priority > BestPriority)
 		{
 			BestAbilitySpec = AbilitySpec;
@@ -449,11 +449,11 @@ FGameplayAbilitySpec* UMetropiaAbilitySystemComponent::SelectBestInputAbilitySpe
 
 	if (BestAbilitySpec)
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][SelectBest] selected priority=%d %s"), BestPriority, *MetropiaGASDebug::AbilitySpecString(*BestAbilitySpec));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][SelectBest] selected priority=%d %s"), BestPriority, *MetropiaGASDebug::AbilitySpecString(*BestAbilitySpec));
 	}
 	else
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][SelectBest] selected none"));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][SelectBest] selected none"));
 	}
 
 	return BestAbilitySpec;
@@ -482,20 +482,20 @@ FGameplayAbilitySpec* UMetropiaAbilitySystemComponent::FindActiveInputAbilitySpe
 {
 	TArray<FGameplayAbilitySpec*> Candidates;
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActive] tag=%s skipMelee=%s"), *InputTag.ToString(), *MetropiaGASDebug::BoolString(bSkipMeleeAbilities));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActive] tag=%s skipMelee=%s"), *InputTag.ToString(), *MetropiaGASDebug::BoolString(bSkipMeleeAbilities));
 	for (FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
 	{
 		const bool bMatchesInput = AbilitySpec.DynamicAbilityTags.HasTagExact(InputTag);
 		const bool bActive = AbilitySpec.IsActive();
 		const bool bMelee = IsMeleeAbilitySpec(AbilitySpec);
-		UE_LOG(
-			LogGameplayTags,
-			Warning,
-			TEXT("[MetropiaGAS][FindActive] inspect matches=%s active=%s melee=%s %s"),
-			*MetropiaGASDebug::BoolString(bMatchesInput),
-			*MetropiaGASDebug::BoolString(bActive),
-			*MetropiaGASDebug::BoolString(bMelee),
-			*MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+		// UE_LOG(
+			// LogGameplayTags,
+			// Warning,
+			// TEXT("[MetropiaGAS][FindActive] inspect matches=%s active=%s melee=%s %s"),
+			// *MetropiaGASDebug::BoolString(bMatchesInput),
+			// *MetropiaGASDebug::BoolString(bActive),
+			// *MetropiaGASDebug::BoolString(bMelee),
+			// *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 
 		if (!bMatchesInput || !bActive)
 		{
@@ -504,7 +504,7 @@ FGameplayAbilitySpec* UMetropiaAbilitySystemComponent::FindActiveInputAbilitySpe
 
 		if (bSkipMeleeAbilities && bMelee)
 		{
-			UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActive] skip melee spec: %s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+			// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActive] skip melee spec: %s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 			continue;
 		}
 
@@ -518,20 +518,20 @@ FGameplayAbilitySpec* UMetropiaAbilitySystemComponent::FindActivatableInputAbili
 {
 	TArray<FGameplayAbilitySpec*> Candidates;
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActivatable] tag=%s skipMelee=%s"), *InputTag.ToString(), *MetropiaGASDebug::BoolString(bSkipMeleeAbilities));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActivatable] tag=%s skipMelee=%s"), *InputTag.ToString(), *MetropiaGASDebug::BoolString(bSkipMeleeAbilities));
 	for (FGameplayAbilitySpec& AbilitySpec : GetActivatableAbilities())
 	{
 		const bool bMatchesInput = AbilitySpec.DynamicAbilityTags.HasTagExact(InputTag);
 		const bool bActive = AbilitySpec.IsActive();
 		const bool bMelee = IsMeleeAbilitySpec(AbilitySpec);
-		UE_LOG(
-			LogGameplayTags,
-			Warning,
-			TEXT("[MetropiaGAS][FindActivatable] inspect matches=%s active=%s melee=%s %s"),
-			*MetropiaGASDebug::BoolString(bMatchesInput),
-			*MetropiaGASDebug::BoolString(bActive),
-			*MetropiaGASDebug::BoolString(bMelee),
-			*MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+		// UE_LOG(
+			// LogGameplayTags,
+			// Warning,
+			// TEXT("[MetropiaGAS][FindActivatable] inspect matches=%s active=%s melee=%s %s"),
+			// *MetropiaGASDebug::BoolString(bMatchesInput),
+			// *MetropiaGASDebug::BoolString(bActive),
+			// *MetropiaGASDebug::BoolString(bMelee),
+			// *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 
 		if (!bMatchesInput || bActive)
 		{
@@ -540,17 +540,17 @@ FGameplayAbilitySpec* UMetropiaAbilitySystemComponent::FindActivatableInputAbili
 
 		if (bSkipMeleeAbilities && bMelee)
 		{
-			UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActivatable] skip melee spec: %s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+			// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActivatable] skip melee spec: %s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 			continue;
 		}
 
 		if (!CanActivateInputAbilitySpec(AbilitySpec))
 		{
-			UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActivatable] CanActivate=false spec=%s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+			// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActivatable] CanActivate=false spec=%s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 			continue;
 		}
 
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActivatable] candidate accepted: %s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][FindActivatable] candidate accepted: %s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 		Candidates.Add(&AbilitySpec);
 	}
 
@@ -561,12 +561,12 @@ bool UMetropiaAbilitySystemComponent::CanActivateInputAbilitySpec(const FGamepla
 {
 	if (!AbilitySpec.Ability || !AbilityActorInfo.IsValid())
 	{
-		UE_LOG(
-			LogGameplayTags,
-			Warning,
-			TEXT("[MetropiaGAS][CanActivateSpec] invalid abilityOrActorInfo ability=%s actorInfoValid=%s"),
-			*GetNameSafe(AbilitySpec.Ability),
-			*MetropiaGASDebug::BoolString(AbilityActorInfo.IsValid()));
+		// UE_LOG(
+			// LogGameplayTags,
+			// Warning,
+			// TEXT("[MetropiaGAS][CanActivateSpec] invalid abilityOrActorInfo ability=%s actorInfoValid=%s"),
+			// *GetNameSafe(AbilitySpec.Ability),
+			// *MetropiaGASDebug::BoolString(AbilityActorInfo.IsValid()));
 		return false;
 	}
 
@@ -578,25 +578,25 @@ bool UMetropiaAbilitySystemComponent::CanActivateInputAbilitySpec(const FGamepla
 		nullptr,
 		&OptionalRelevantTags);
 
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][CanActivateSpec] result=%s relevantTags=%s %s"),
-		*MetropiaGASDebug::BoolString(bCanActivate),
-		*MetropiaGASDebug::TagsString(OptionalRelevantTags),
-		*MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][CanActivateSpec] result=%s relevantTags=%s %s"),
+		// *MetropiaGASDebug::BoolString(bCanActivate),
+		// *MetropiaGASDebug::TagsString(OptionalRelevantTags),
+		// *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 	return bCanActivate;
 }
 
 void UMetropiaAbilitySystemComponent::HandleInputPressedForSpec(FGameplayAbilitySpec& AbilitySpec)
 {
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][HandlePressed] begin %s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][HandlePressed] begin %s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 	AbilitySpecInputPressed(AbilitySpec);
 
 	if (!AbilitySpec.IsActive())
 	{
 		const bool bActivated = TryActivateAbility(AbilitySpec.Handle);
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][HandlePressed] TryActivateAbility result=%s spec=%s"), *MetropiaGASDebug::BoolString(bActivated), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][HandlePressed] TryActivateAbility result=%s spec=%s"), *MetropiaGASDebug::BoolString(bActivated), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 		return;
 	}
 
@@ -606,13 +606,13 @@ void UMetropiaAbilitySystemComponent::HandleInputPressedForSpec(FGameplayAbility
 		{
 			if (MeleeAbility->CanBufferComboInput())
 			{
-				UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][HandlePressed] notify server melee combo input spec=%s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+				// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][HandlePressed] notify server melee combo input spec=%s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 				ServerNotifyMeleeComboInput(AbilitySpec.Handle);
 			}
 		}
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][HandlePressed] invoke replicated InputPressed event spec=%s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][HandlePressed] invoke replicated InputPressed event spec=%s"), *MetropiaGASDebug::AbilitySpecString(AbilitySpec));
 	InvokeReplicatedEvent(
 		EAbilityGenericReplicatedEvent::InputPressed,
 		AbilitySpec.Handle,
@@ -656,19 +656,19 @@ void UMetropiaAbilitySystemComponent::ServerNotifyMeleeComboInput_Implementation
 	FScopedAbilityListLock ActiveScopeLoc(*this);
 	if (!AbilitySpec->IsActive())
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][ServerMeleeCombo] spec inactive, store pending input: %s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][ServerMeleeCombo] spec inactive, store pending input: %s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
 		PendingMeleeComboInputHandle = AbilityHandle;
 		return;
 	}
 
 	if (UMetropiaMeleeAttack* MeleeAbility = Cast<UMetropiaMeleeAttack>(AbilitySpec->GetPrimaryInstance()))
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][ServerMeleeCombo] handle combo input: %s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][ServerMeleeCombo] handle combo input: %s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
 		MeleeAbility->HandleComboInput();
 		return;
 	}
 
 	// 인스턴스가 아직 없으면 콤보 입력을 대기 상태로 저장한다.
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][ServerMeleeCombo] primary instance missing, store pending input: %s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][ServerMeleeCombo] primary instance missing, store pending input: %s"), *MetropiaGASDebug::AbilitySpecString(*AbilitySpec));
 	PendingMeleeComboInputHandle = AbilityHandle;
 }

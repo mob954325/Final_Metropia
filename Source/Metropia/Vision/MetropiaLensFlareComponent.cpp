@@ -6,6 +6,7 @@
 #include "Kismet/KismetMaterialLibrary.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
+#include "Metropia/GameInstance/MetropiaMathLibrary.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
 
 DEFINE_LOG_CATEGORY(LogMetropiaLensFlare);
@@ -100,6 +101,11 @@ void UMetropiaLensFlareComponent::TickComponent(float DeltaTime, ELevelTick Tick
 	if (!bAutoDetectEnemies)
 	{
 		// 트리거 박스로만 터뜨리는 기본 동작. 레벨 전체 검색을 하지 않는다.
+		// 플레어가 끝났으면 다음 트리거까지 할 일이 없다. TriggerFlareAt이 다시 켠다. ( 261019 )
+		if (!bFlareActive && UMetropiaMathLibrary::ArePlayerOptimizationsEnabled())
+		{
+			SetComponentTickEnabled(false);
+		}
 		return;
 	}
 
@@ -124,6 +130,10 @@ void UMetropiaLensFlareComponent::TriggerFlareAt(FVector2D ScreenUV, float Inten
 	CurrentIntensityScale = FMath::Clamp(IntensityScale, 0.f, 1.f);
 	ElapsedSinceTrigger = 0.f;
 	bFlareActive = true;
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		SetComponentTickEnabled(true);
+	}
 
 	// 첫 프레임부터 위치가 맞아야 플레어가 엉뚱한 데서 시작하지 않는다.
 	PushToCollection(ComputeFlareIntensity(0.f, RampUpDuration, HoldDuration, FadeOutDuration));

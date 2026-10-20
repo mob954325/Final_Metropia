@@ -1,4 +1,9 @@
 /*
+* [261020] 이모트 표시 시 주문 위젯 즉시 숨김 및 팝업 애니메이션 재생
+* @date 2026-10-20
+*/
+
+/*
 * [261014] 모자(Crowd_Cap)를 HatSpawnChance 확률로만 머리 소켓에 붙이고, 탈락하면 모자와 아웃라인을 제거
 * @date 2026-10-14
 * [261001] 주문 표시·숨김을 위젯 애니메이션에 연결하고 Exit 완료 후 컴포넌트 숨김
@@ -514,14 +519,27 @@ void AMetropiaCookingCustomerCharacter::ShowEmote(const EMetropiaCookingEmote Em
 		return;   // 아이콘 미할당. 조용히 넘어간다.
 	}
 
+	EmoteViewerWidget->InitWidget();
 	UWorldIconWidget* IconWidget = Cast<UWorldIconWidget>(EmoteViewerWidget->GetUserWidgetObject());
 	if (!IsValid(IconWidget))
 	{
 		return;
 	}
 
+	// 주문의 Exit 연출이 남아 있어도 이모트와 겹치거나 서빙 입력을 받지 않게 한다.
+	if (IsValid(OrderViewerWidget))
+	{
+		if (UCustomerOrderWidget* OrderWidget = Cast<UCustomerOrderWidget>(OrderViewerWidget->GetUserWidgetObject()))
+		{
+			OrderWidget->HideOrder();
+		}
+		OrderViewerWidget->SetVisibility(false);
+	}
+
 	IconWidget->SetIcon(*FoundIcon);
+	IconWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
 	EmoteViewerWidget->SetVisibility(true);
+	IconWidget->PlayPopupAnimation();
 
 	if (UWorld* World = GetWorld())
 	{

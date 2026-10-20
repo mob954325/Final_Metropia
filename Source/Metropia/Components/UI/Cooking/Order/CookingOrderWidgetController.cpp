@@ -1,4 +1,14 @@
 /*
+* [261020] 테이블 번호를 주문 모델에 전달하고 목록 항목 클릭을 기존 서빙 요청에 연결
+* @date 2026-10-20
+*/
+
+/*
+* [261016] 아이템 카탈로그의 표시 이름을 우선 조회해 주문 모델의 요리 이름에 반영
+* @date 2026-10-16
+*/
+
+/*
 * [260923] 주문 모델 목록 관리 및 CookingMainWidget ListView 동기화 구현
 * [260923] 손님 도착 델리게이트 구독 및 주문 모델 생성
 * [260923] 손님 목록을 통한 델리게이트 해제 책임 제거
@@ -17,11 +27,18 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Items/Components/Inv_ItemComponent.h"
+#include "Items/Fragments/Inv_FragmentTags.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
+#include "ItemSubsystem/Inv_ItemSubsystemTypes.h"
 #include "Items/Manifest/Inv_ItemManifest.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
+#include "Metropia/Actor/Cooking/MeropiaCookingCustomerTableActor.h"
+#include "Metropia/Audio/MetropiaCookingSoundIds.h"
+#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/Player/Cooking/MeropiaCookingPlayerController.h"
 #include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Metropia/Game/Cooking/MeropiaCookingGameMode.h"
 #include "Metropia/UI/Cooking/MainOverlay/Order/Model/OrderEntryObject.h"
 #include "Metropia/UI/Cooking/MainOverlay/Order/MetropiaOrderEntryWidget.h"
 #include "Metropia/UI/Cooking/MainOverlay/CookingMainWidget.h"
@@ -51,6 +68,11 @@ void UCookingOrderWidgetController::EndPlay(const EEndPlayReason::Type EndPlayRe
 	{
 		World->GetTimerManager().ClearTimer(MainWidgetResolveTimer);
 		World->GetTimerManager().ClearTimer(StressUpdateTimer);
+	}
+
+	if (UCommonListView* OrdersListView = GetOrdersListView())
+	{
+		OrdersListView->OnItemClicked().RemoveAll(this);
 	}
 
 	OrderItems.Reset();
@@ -161,8 +183,11 @@ void UCookingOrderWidgetController::HandleCustomerReachedTable(
 		return;
 	}
 
+	const AMeropiaCookingCustomerTableActor* Table = Customer->GetAssignedTable();
+	OrderEntry->CustomerNumber = IsValid(Table) ? Table->GetCustomerNumber() : 0;
 	OrderEntry->StressValue = 1.0f;
 	OrderEntry->Image_Food = GetItemIcon(Order.ItemActor);
+	OrderEntry->FoodName = GetItemName(this, Order.ItemActor);
 	OrderEntry->Model_Ingredients.Reset();
 
 	// AddOrder 전에 채워야 엔트리 위젯의 NativeOnListItemObjectSet에서 재료 목록이 보인다.
@@ -186,6 +211,25 @@ void UCookingOrderWidgetController::HandleCustomerLeavedTable(
 		UOrderEntryObject* Entry = OrderEntry->Get();
 		CustomerOrders.Remove(CustomerKey);
 		RemoveOrder(Entry);
+	}
+}
+
+void UCookingOrderWidgetController::HandleOrderClicked(UObject* Item)
+{
+	UOrderEntryObject* OrderEntry = Cast<UOrderEntryObject>(Item);
+	if (!IsValid(OrderEntry))
+	{
+		return;
+	}
+
+	// 퇴장 중인 항목은 이미 맵에서 제거되므로 서빙 대상으로 다시 선택되지 않는다.
+	const TWeakObjectPtr<AMetropiaCookingCustomerCharacter>* Customer =
+		CustomerOrders.FindKey(TWeakObjectPtr<UOrderEntryObject>(OrderEntry));
+	AMeropiaCookingPlayerController* PlayerController = Cast<AMeropiaCookingPlayerController>(GetOwner());
+	if (Customer && Customer->IsValid() && IsValid(PlayerController)
+		&& PlayerController->RequestServeCustomer(Customer->Get()))
+	{
+		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::UI_Select, FVector::ZeroVector);
 	}
 }
 
@@ -240,6 +284,12 @@ void UCookingOrderWidgetController::RefreshOrders()
 
 	if (UCommonListView* OrdersListView = GetOrdersListView())
 	{
+		OrdersListView->SetVisibility(ESlateVisibility::Visible);
+		if (!OrdersListView->OnItemClicked().IsBoundToObject(this))
+		{
+			OrdersListView->OnItemClicked().AddUObject(this, &ThisClass::HandleOrderClicked);
+		}
+
 		const TArray<UObject*> ExistingItems = OrdersListView->GetListItems();
 		for (UObject* ExistingItem : ExistingItems)
 		{
@@ -294,4 +344,33 @@ UTexture2D* UCookingOrderWidgetController::GetItemIcon(TSubclassOf<AMetropiaItem
 	const FInv_ItemManifest Manifest = ItemDefaultObject->GetItemComponent()->GetItemManifest();
 	const FInv_ImageFragment* ImageFragment = UMetropiaBlueprintFunctionLibrary::FindIconFragmentOrNull(Manifest);
 	return ImageFragment ? ImageFragment->GetIcon() : nullptr;
+}
+
+FText UCookingOrderWidgetController::GetItemName(const UObject* WorldContextObject, TSubclassOf<AMetropiaItemActor> ItemClass)
+{
+	const AMetropiaItemActor* ItemDefaultObject = ItemClass.GetDefaultObject();
+	if (!IsValid(ItemDefaultObject) || !IsValid(ItemDefaultObject->GetItemComponent()))
+	{
+		return FText::GetEmpty();
+	}
+
+	const FInv_ItemManifest& Manifest = ItemDefaultObject->GetItemComponent()->GetItemManifest();
+	const UWorld* World = IsValid(WorldContextObject) ? WorldContextObject->GetWorld() : nullptr;
+	const AMeropiaCookingGameMode* GameMode = IsValid(World)
+		? World->GetAuthGameMode<AMeropiaCookingGameMode>() : nullptr;
+	if (const FInv_ItemBridgeFragment* BridgeFragment = Manifest.GetFragmentOfType<FInv_ItemBridgeFragment>())
+	{
+		if (IsValid(GameMode))
+		{
+			const FText CatalogName = GameMode->FindItemName(BridgeFragment->GetExternalItemId());
+			if (!CatalogName.IsEmpty())
+			{
+				return CatalogName;
+			}
+		}
+	}
+
+	const FInv_TextFragment* NameFragment = UMetropiaBlueprintFunctionLibrary::FindTextFragmentByTagOrNull(
+		Manifest, FragmentTags::ItemNameFragment);
+	return NameFragment ? NameFragment->GetText() : FText::GetEmpty();
 }

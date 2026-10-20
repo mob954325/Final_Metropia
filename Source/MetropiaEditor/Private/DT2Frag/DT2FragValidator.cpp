@@ -1,4 +1,9 @@
 /*
+* [260915] 빈 대상 변수 목록의 헤더 기본값 처리 및 실패 로그 추가
+*/
+// @date 2026-09-15
+
+/*
 * [260914] 단순 카탈로그 전환 및 스키마 불필요 설정 제거
 */
 // @date 2026-09-14
@@ -87,26 +92,24 @@ void FDT2FragValidator::ValidateMapping(const UDT2FragMappingAsset* Mapping,
 				InOut.bAborted = true;
 			}
 
-			if (Row.TargetProperties.Num() == 0)
-			{
-				InOut.Add(EDT2FragGrade::Failed, NAME_None, Label, TEXT("TargetProperties 가 비어 있다."));
-				InOut.bAborted = true;
-			}
-
-			for (const FName& PropName : Row.TargetProperties)
+			for (const FName& PropName : Row.GetResolvedTargetProperties())
 			{
 				const FProperty* Prop = Row.FragmentStruct->FindPropertyByName(PropName);
 				if (!Prop)
 				{
-					InOut.Add(EDT2FragGrade::Failed, NAME_None, Label,
-						FString::Printf(TEXT("%s 에 '%s' 필드가 없다."),
-							*Row.FragmentStruct->GetName(), *PropName.ToString()));
+					const FString Error = FString::Printf(TEXT("%s 에 '%s' 필드가 없다. SheetHeader: '%s'%s"),
+						*Row.FragmentStruct->GetName(), *PropName.ToString(), *Row.SheetHeader,
+						Row.TargetProperties.IsEmpty() ? TEXT(" (TargetProperties가 비어 있어 헤더명을 사용함)") : TEXT(""));
+					InOut.Add(EDT2FragGrade::Failed, NAME_None, Label, Error);
+					UE_LOG(LogMetropiaSheetTool, Error, TEXT("%s"), *Error);
 					InOut.bAborted = true;
 				}
 				else if (Prop->HasAnyPropertyFlags(CPF_Transient))
 				{
-					InOut.Add(EDT2FragGrade::Failed, NAME_None, Label,
-						FString::Printf(TEXT("'%s' 는 Transient 라 저장되지 않는다."), *PropName.ToString()));
+					const FString Error = FString::Printf(TEXT("%s의 '%s' 는 Transient 라 저장되지 않는다. SheetHeader: '%s'"),
+						*Row.FragmentStruct->GetName(), *PropName.ToString(), *Row.SheetHeader);
+					InOut.Add(EDT2FragGrade::Failed, NAME_None, Label, Error);
+					UE_LOG(LogMetropiaSheetTool, Error, TEXT("%s"), *Error);
 					InOut.bAborted = true;
 				}
 			}

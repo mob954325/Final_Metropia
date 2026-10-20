@@ -1,6 +1,7 @@
 /*
 * [261015] 카테고리별 자동 발급·완료 3초 유지·보유 금액에 따른 양쪽 카테고리 반복 구현
 * [261015] LevelEntryQuestIds에 지정한 레벨 진입 시 퀘스트 무조건 재발급
+* [261016] 완료 퀘스트 제거 전 UI FadeOut 종료까지 대기(제한 시간 후 강제 제거)
 */
 // @date 2026-10-15
 #include "MetropiaQuestFlowSubsystem.h"
@@ -26,6 +27,7 @@ void UMetropiaQuestFlowSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 	}
 
 	QuestSubsystem->OnQuestUpdated.AddUniqueDynamic(this, &UMetropiaQuestFlowSubsystem::HandleQuestUpdated);
+	QuestSubsystem->OnQuestFadeOutFinished.AddUniqueDynamic(this, &UMetropiaQuestFlowSubsystem::HandleQuestFadeOutFinished);
 	WorldInitializedHandle = FWorldDelegates::OnWorldInitializedActors.AddUObject(this, &UMetropiaQuestFlowSubsystem::HandleWorldInitializedActors);
 	if (UWorld* World = GetWorld(); IsValid(World) && World->IsGameWorld() && World->HasBegunPlay())
 	{
@@ -41,6 +43,7 @@ void UMetropiaQuestFlowSubsystem::Deinitialize()
 	if (IsValid(QuestSubsystem))
 	{
 		QuestSubsystem->OnQuestUpdated.RemoveDynamic(this, &UMetropiaQuestFlowSubsystem::HandleQuestUpdated);
+		QuestSubsystem->OnQuestFadeOutFinished.RemoveDynamic(this, &UMetropiaQuestFlowSubsystem::HandleQuestFadeOutFinished);
 	}
 	ClearCompletionState(CookingState);
 	ClearCompletionState(DungeonState);
@@ -311,12 +314,47 @@ void UMetropiaQuestFlowSubsystem::ClearCompletionState(FMetropiaQuestCategoryFlo
 {
 	GetGameInstance()->GetTimerManager().ClearTimer(State.RemovalTimer);
 	State.bWaitingForRemoval = false;
+	State.bFadingOut = false;
 	State.NextQuestId = NAME_None;
 	State.RepeatOtherCategoryFromQuestId = NAME_None;
 	State.PendingRestartQuestId = NAME_None;
 }
 
 void UMetropiaQuestFlowSubsystem::HandleCompletionDelayExpired(EMetropiaQuestDisplayLevel DisplayLevel, FName CompletedQuestId)
+{
+	FMetropiaQuestCategoryFlowState& State = GetState(DisplayLevel);
+	if (!bFlowValid || !State.bWaitingForRemoval || State.bFadingOut || State.CurrentQuestId != CompletedQuestId)
+	{
+		return;
+	}
+
+	// 3초 유지가 끝나면 바로 제거하지 않고 UI가 FadeOut을 마치기를 기다린다. UI가 없거나 연출이 끝나지 않으면 제한 시간에 제거한다.
+	const float FadeOutTimeout = GetDefault<UMetropiaQuestSettings>()->FadeOutTimeout;
+	if (FadeOutTimeout <= 0.0f)
+	{
+		FinishQuestRemoval(DisplayLevel, CompletedQuestId);
+		return;
+	}
+	State.bFadingOut = true;
+	GetGameInstance()->GetTimerManager().SetTimer(State.RemovalTimer,
+		FTimerDelegate::CreateUObject(this, &UMetropiaQuestFlowSubsystem::FinishQuestRemoval, DisplayLevel, CompletedQuestId), FadeOutTimeout, false);
+	QuestSubsystem->NotifyQuestFadeOutStarted(CompletedQuestId);
+}
+
+void UMetropiaQuestFlowSubsystem::HandleQuestFadeOutFinished(FName QuestId)
+{
+	for (EMetropiaQuestDisplayLevel Level : {EMetropiaQuestDisplayLevel::Cooking, EMetropiaQuestDisplayLevel::Dungeon})
+	{
+		const FMetropiaQuestCategoryFlowState& State = GetState(Level);
+		if (State.bFadingOut && State.CurrentQuestId == QuestId)
+		{
+			FinishQuestRemoval(Level, QuestId);
+			return;
+		}
+	}
+}
+
+void UMetropiaQuestFlowSubsystem::FinishQuestRemoval(EMetropiaQuestDisplayLevel DisplayLevel, FName CompletedQuestId)
 {
 	FMetropiaQuestCategoryFlowState& State = GetState(DisplayLevel);
 	if (!bFlowValid || !State.bWaitingForRemoval || State.CurrentQuestId != CompletedQuestId)

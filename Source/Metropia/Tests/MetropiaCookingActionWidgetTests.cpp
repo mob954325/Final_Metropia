@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "TimerManager.h"
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -352,6 +353,106 @@ bool FMetropiaCuttingBoardHandOverTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("Board rejects once the food is gone"), Interact());
 		TestTrue(TEXT("Board resets instead of staying stuck"), Board->GetState() == EMeropiaCookingCuttingBoardState::Empty);
 	}
+
+	World->EndPlay(EEndPlayReason::Quit);
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
+	return true;
+}
+
+// ChopCompleteDelay가 있으면 마지막 타격 뒤 김밥이 도마 위에 남아 있다가 지연이 끝나야 손으로 넘어가는지 확인한다.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCuttingBoardChopCompleteDelayTest,
+	"Metropia.Cooking.CuttingBoard.ChopCompleteDelay",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCuttingBoardChopCompleteDelayTest::RunTest(const FString& Parameters)
+{
+	FEditorScriptExecutionGuard ScriptExecutionGuard;
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+	GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+	AMeropiaCookingCuttingBoardActor* Board = World->SpawnActor<AMeropiaCookingCuttingBoardActor>();
+	APawn* Pawn = World->SpawnActor<APawn>();
+	USphereComponent* Sphere = NewObject<USphereComponent>(Pawn);
+	Pawn->SetRootComponent(Sphere);
+	Pawn->AddInstanceComponent(Sphere);
+	Sphere->RegisterComponent();
+	APlayerController* Controller = World->SpawnActor<APlayerController>();
+	ULocalPlayer* LocalPlayer = NewObject<ULocalPlayer>(GEngine);
+	LocalPlayer->PlayerController = Controller;
+	Controller->Player = LocalPlayer;
+	World->AddController(Controller);
+	Controller->Possess(Pawn);
+	UMeropiaCookingHeldItemComponent* Held = NewObject<UMeropiaCookingHeldItemComponent>(Pawn);
+	Pawn->AddInstanceComponent(Held);
+	Held->RegisterComponent();
+
+	auto SetTag = [Board](const TCHAR* Name, const TCHAR* Tag)
+	{
+		*FindFProperty<FStructProperty>(Board->GetClass(), Name)->ContainerPtrToValuePtr<FGameplayTag>(Board)
+			= FGameplayTag::RequestGameplayTag(Tag);
+	};
+	SetTag(TEXT("KimbapIngredientTag"), TEXT("GameItems.Ingredients.Kimbap"));
+	SetTag(TEXT("VegetableIngredientTag"), TEXT("GameItems.Ingredients.Vegetable"));
+	SetTag(TEXT("MeatIngredientTag"), TEXT("GameItems.Ingredients.Meat"));
+	SetTag(TEXT("EctoplasmIngredientTag"), TEXT("GameItems.Ingredients.Ectoplasm"));
+	for (const TCHAR* Name : { TEXT("NormalKimbap"), TEXT("VegitableKimbap"), TEXT("MeatKimbap"),
+		TEXT("VegitableMeatKimbap"), TEXT("EctoplasmKimbap"), TEXT("MeatEctoplasmKimbap") })
+	{
+		FindFProperty<FClassProperty>(Board->GetClass(), Name)->SetObjectPropertyValue_InContainer(
+			Board, AMeropiaCookingItemActor::StaticClass());
+	}
+	constexpr int32 ChopPresses = 3;
+	constexpr float Delay = 0.5f;
+	FindFProperty<FIntProperty>(Board->GetClass(), TEXT("ChopPressesRequired"))
+		->SetPropertyValue_InContainer(Board, ChopPresses);
+	FindFProperty<FFloatProperty>(Board->GetClass(), TEXT("ChopCompleteDelay"))
+		->SetPropertyValue_InContainer(Board, Delay);
+
+	auto AddIngredient = [World, Held](const TCHAR* Tag)
+	{
+		AMeropiaCookingItemActor* Item = World->SpawnActor<AMeropiaCookingItemActor>();
+		FInv_ItemManifest& Manifest = Item->GetItemComponent()->GetItemManifestMutable();
+		*FindFProperty<FStructProperty>(FInv_ItemManifest::StaticStruct(), TEXT("ItemType"))
+			->ContainerPtrToValuePtr<FGameplayTag>(&Manifest) = FGameplayTag::RequestGameplayTag(Tag);
+		Held->TryPickUp(Item);
+		return Item;
+	};
+	auto Interact = [Board, Pawn]()
+	{
+		return IMetropiaWorldInteractableInterface::Execute_TryWorldInteract(Board, Pawn);
+	};
+	auto CountFinishedFood = [Held]()
+	{
+		int32 Count = 0;
+		for (const AMeropiaCookingItemActor* Item : Held->GetHeldAllItem())
+		{
+			Count += Item->GetItemComponent()->GetItemManifest().GetItemType().IsValid() ? 0 : 1;
+		}
+		return Count;
+	};
+
+	World->InitializeActorsForPlay(FURL());
+	World->GetWorldSettings()->NotifyBeginPlay();
+
+	AddIngredient(TEXT("GameItems.Ingredients.Kimbap"));
+	TestTrue(TEXT("Recipe is accepted"), Interact());
+	for (int32 Press = 0; Press < ChopPresses; ++Press)
+	{
+		Interact();
+	}
+
+	// 마지막 타격 직후: 김밥은 도마 위에 남고 아직 손에 없다.
+	TestTrue(TEXT("Board waits in Finishing after the last press"), Board->GetState() == EMeropiaCookingCuttingBoardState::Finishing);
+	TestEqual(TEXT("Food is not handed over yet"), CountFinishedFood(), 0);
+	TestEqual(TEXT("Hand is still empty"), Held->GetHeldAllItem().Num(), 0);
+	TestFalse(TEXT("Presses are ignored while finishing"), Interact());
+	TestTrue(TEXT("Board is still Finishing after an ignored press"), Board->GetState() == EMeropiaCookingCuttingBoardState::Finishing);
+	TestEqual(TEXT("Food is still not handed over"), CountFinishedFood(), 0);
+
+	// 지연이 끝나면 김밥이 손으로 넘어가고 도마가 빈다.
+	World->GetTimerManager().Tick(Delay + 0.1f);
+	TestTrue(TEXT("Board is empty after the delay"), Board->GetState() == EMeropiaCookingCuttingBoardState::Empty);
+	TestEqual(TEXT("Food is in hand after the delay"), CountFinishedFood(), 1);
 
 	World->EndPlay(EEndPlayReason::Quit);
 	GEngine->DestroyWorldContext(World);

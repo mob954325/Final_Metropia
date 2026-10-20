@@ -230,6 +230,12 @@ public:
 	bool GetCurvedMuzzleAimLocation(const FVector& MuzzleLocation, FVector& OutTarget) const;
 
 	/**
+	 * 앞 벡터 근접 조준(bBendUpperBodyForNearAim=false)의 목표점. 월드 없이 테스트한다. ( 261019 )
+	 * CloseBlendAlpha 0(반경 안): 총구 높이에서 정면 수평으로. 1(반경 밖): AimLocation 그대로. 사이는 두 방향을 섞는다.
+	 */
+	static FVector ComputeForwardNearAimTarget(const FVector& MuzzleLocation, const FVector& AimLocation, const FVector& Forward, float CloseBlendAlpha);
+
+	/**
 	 * 캐릭터에 너무 가까운 커서는 겨누지 않는다. 커서(바닥)가 중심에서 MinDistance 안이면 두 조준점을
 	 * 같은 방향 원 가장자리로 민다. ( KAN-944 )
 	 *
@@ -619,6 +625,14 @@ protected:
 	float CloseAimRadius = UMetropiaMathLibrary::DefaultCloseAimRadius;
 
 	/**
+	 * 커서가 가까울 때(CloseAimRadius 안) 상체를 숙여 바닥 커서를 겨눌지. ( 261019 )
+	 * false: 예전처럼 총구 높이에서 캐릭터 정면(앞 벡터)으로 수평으로 쭉 쏜다. 상체를 숙이지 않는다. 레이저·탄이 같이 따른다.
+	 * true : KAN-944 동작. 커서까지 거리에 따라 상체를 숙이고 레이저·탄이 바닥 커서를 겨눈다.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim")
+	bool bBendUpperBodyForNearAim = false;
+
+	/**
 	 * 커서까지의 바닥 거리(cm, X)에 따라 얼마나 숙일지(0~1, Y). 1이면 MaxNearAimPitchDegrees까지 숙인다. ( KAN-944 )
 	 * 커브 에디터에서 키와 탄젠트를 직접 만져 숙이는 속도를 맞춘다. 키가 없으면 기본 S자(350cm→30cm)를 쓴다.
 	 * 기울기가 가파른 구간이 "확 숙이는" 구간이다. 넓고 완만하게 둘수록 천천히 숙인다.
@@ -806,6 +820,9 @@ protected:
 private:
 	void RefreshPresentation();
 	void ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName, const FTransform& RelativeTransform);
+
+	// 무기 메시는 애님이 있거나 물리로 떨어질 때만 틱한다. 장착·사망 때 다시 판단한다. ( 261019 )
+	void RefreshWeaponTickState();
 	void UpdateMouseBeamEnabled();
 	void UpdateRangedAimCameraOffset(float DeltaTime);
 	bool GetRangedAimCameraWorldOffset(FVector& OutWorldOffset) const;

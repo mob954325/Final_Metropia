@@ -4,6 +4,8 @@
 * @date 2026-10-13
 * [261016] 재료를 놓은 순간부터 썰기가 끝날 때까지 플레이어 이동 잠금 추가
 * @date 2026-10-16
+* [261019] 마지막 타격 후 김밥 획득 지연(ChopCompleteDelay, Finishing 상태) 추가
+* @date 2026-10-19
 */
 #include "MeropiaCookingCuttingBoardActor.h"
 
@@ -14,6 +16,7 @@
 #include "Components/WidgetComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "TimerManager.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
 #include "Metropia/Character/MeropiaCookingLevelCharacter.h"
 #include "Metropia/CollisionChannels.h"
@@ -129,6 +132,8 @@ void AMeropiaCookingCuttingBoardActor::ReleaseChopperMovement()
 
 void AMeropiaCookingCuttingBoardActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(ChopCompleteTimerHandle);
+	PendingHandOverInteractor.Reset();
 	ReleaseChopperMovement();
 	UnbindFocusedHeldComponent();
 	Super::EndPlay(EndPlayReason);
@@ -193,6 +198,11 @@ bool AMeropiaCookingCuttingBoardActor::TryWorldInteract_Implementation(AActor* I
 			AdvanceChopProgress(Interactor);			
 			ShakeCamera(Interactor);
 			return true;
+		}
+	case EMeropiaCookingCuttingBoardState::Finishing:
+		{
+			// 마지막 타격 뒤 지연 중이다. 타이머가 끝날 때까지 F 입력은 무시한다.
+			return false;
 		}
 	case EMeropiaCookingCuttingBoardState::Chopped:
 		{
@@ -293,6 +303,7 @@ void AMeropiaCookingCuttingBoardActor::AdvanceChopProgress(AActor* Interactor)
 		return;
 	}
 
+	PlaySlice(ChopProgress); // 김밥 액터 시퀀스 재생 (261019 : 이성호)
 	++ChopProgress;
 	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_Chop, FVector::ZeroVector);
 	UE_LOG(LogTemp, Display, TEXT("Chop Progress : %d"), ChopProgress);
@@ -302,10 +313,46 @@ void AMeropiaCookingCuttingBoardActor::AdvanceChopProgress(AActor* Interactor)
 	}
 	
 	// 손질 완료
-	UMeropiaCookingHeldItemComponent* HeldItemComponent = Interactor->FindComponentByClass<UMeropiaCookingHeldItemComponent>();
+	if (ChopCompleteDelay > 0.f)
+	{
+		// 지연 동안 김밥은 도마 위에 남고 이동 잠금도 유지된다(SetState는 Finishing에서 잠금을 풀지 않는다).
+		SetState(EMeropiaCookingCuttingBoardState::Finishing);
+		PendingHandOverInteractor = Interactor;
+		GetWorldTimerManager().SetTimer(ChopCompleteTimerHandle, this,
+			&ThisClass::OnChopCompleteDelayElapsed, ChopCompleteDelay, false);
+		return;
+	}
+
+	CompleteChop(Interactor);
+}
+
+void AMeropiaCookingCuttingBoardActor::OnChopCompleteDelayElapsed()
+{
+	if (State != EMeropiaCookingCuttingBoardState::Finishing)
+	{
+		return;
+	}
+
+	AActor* Interactor = PendingHandOverInteractor.Get();
+	PendingHandOverInteractor.Reset();
+	CompleteChop(Interactor);
+}
+
+void AMeropiaCookingCuttingBoardActor::CompleteChop(AActor* Interactor)
+{
+	// Finishing에서 이 함수를 벗어날 때는 반드시 상태를 바꿔야 한다. 남겨 두면 도마가 영구히 막히고 이동 잠금도 풀리지 않는다.
+	const bool bFinishing = State == EMeropiaCookingCuttingBoardState::Finishing;
+
+	UMeropiaCookingHeldItemComponent* HeldItemComponent = IsValid(Interactor)
+		? Interactor->FindComponentByClass<UMeropiaCookingHeldItemComponent>() : nullptr;
 	if (!IsValid(HeldItemComponent))
 	{
-		UE_LOG(LogTemp, Error, TEXT("MeropiaCookingCuttingBoardActor::AdvanceChopProgress : interactor has no UMeropiaCookingHeldItemComponent"));
+		UE_LOG(LogTemp, Error, TEXT("MeropiaCookingCuttingBoardActor::CompleteChop : interactor has no UMeropiaCookingHeldItemComponent"));
+		if (bFinishing)
+		{
+			// 지연 중에 플레이어가 사라졌다면 완성품을 도마 위에 두고 다음 사람이 가져가게 한다.
+			SetState(EMeropiaCookingCuttingBoardState::Chopped);
+		}
 		return;
 	}
 	// 빈 슬롯이 있어도 완성 음식과 재료는 함께 들 수 없어서, 연타 중 재료를 집은 플레이어는 김밥을 바로 받지 못한다.
@@ -314,15 +361,15 @@ void AMeropiaCookingCuttingBoardActor::AdvanceChopProgress(AActor* Interactor)
 		return;
 	}
 
-	if (HeldItemComponent->IsFull() || !HeldItemComponent->CanHoldTogetherWithItem(PlacedItemActor))
+	if (bFinishing || HeldItemComponent->IsFull() || !HeldItemComponent->CanHoldTogetherWithItem(PlacedItemActor))
 	{
 		// 손에 자리가 없거나 들고 있는 재료와 함께 들 수 없으면 완성품을 도마 위에 둔 채 대기한다.
-		// 손을 비운 뒤 F키로 가져간다. IngredientPlaced에 남겨 두면 이동 잠금이 풀리지 않는다.
+		// 손을 비운 뒤 F키로 가져간다. IngredientPlaced/Finishing에 남겨 두면 이동 잠금이 풀리지 않는다.
 		SetState(EMeropiaCookingCuttingBoardState::Chopped);
 		return;
 	}
 
-	UE_LOG(LogTemp, Error, TEXT("MeropiaCookingCuttingBoardActor::AdvanceChopProgress : interactor failed to pick up item"));
+	UE_LOG(LogTemp, Error, TEXT("MeropiaCookingCuttingBoardActor::CompleteChop : interactor failed to pick up item"));
 }
 
 bool AMeropiaCookingCuttingBoardActor::TryHandOverPlacedItem(AActor* Interactor)
@@ -525,7 +572,9 @@ float AMeropiaCookingCuttingBoardActor::GetCookingProgressRatio_Implementation()
 
 bool AMeropiaCookingCuttingBoardActor::IsCookingProgressActive_Implementation() const
 {
-	return State == EMeropiaCookingCuttingBoardState::IngredientPlaced;
+	// 마지막 타격 뒤 지연 동안에도 가득 찬 진행바를 보여준다.
+	return State == EMeropiaCookingCuttingBoardState::IngredientPlaced
+		|| State == EMeropiaCookingCuttingBoardState::Finishing;
 }
 
 bool AMeropiaCookingCuttingBoardActor::RefreshGuideIcon()
@@ -572,7 +621,9 @@ void AMeropiaCookingCuttingBoardActor::SetState(const EMeropiaCookingCuttingBoar
 {
 	State = NewState;
 	// 완료(수령/대기)나 비움 등 썰기 상태를 벗어나는 모든 경로에서 이동 잠금을 푼다.
-	if (NewState != EMeropiaCookingCuttingBoardState::IngredientPlaced)
+	// 마지막 타격 뒤 지연(Finishing) 동안에는 김밥을 받을 때까지 잠금을 유지한다.
+	if (NewState != EMeropiaCookingCuttingBoardState::IngredientPlaced
+		&& NewState != EMeropiaCookingCuttingBoardState::Finishing)
 	{
 		ReleaseChopperMovement();
 	}

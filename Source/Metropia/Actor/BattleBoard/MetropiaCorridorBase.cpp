@@ -85,6 +85,13 @@ void AMetropiaCorridorBase::OnActorTriggerBeginOverlap(UPrimitiveComponent* Over
 	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
 	const FHitResult& SweepResult)
 {
+	// 같은 액터의 다른 컴포넌트(메시, 콜리전 등)가 CheckInsideTriggerVolume과 겹쳐도 BeginOverlap이 호출된다.
+	// 이때 OtherActor == this 이므로 자기 자신에게 Attach 하려는 시도를 막는다.
+	if (!IsValid(OtherActor) || OtherActor == this)
+	{
+		return;
+	}
+
 	AMetropiaCharacter* Character = Cast<AMetropiaCharacter>(OtherActor);
 	if (Character)
 	{
@@ -105,7 +112,7 @@ void AMetropiaCorridorBase::OnActorTriggerBeginOverlap(UPrimitiveComponent* Over
 		OtherActor->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
 	}
 
-	OverlappingActors.Add(OtherActor);
+	OverlappingActors.AddUnique(OtherActor);
 	
 	// character일때는 movementBase를 사용해 붙인다
 	// static일 때는 attach한다.

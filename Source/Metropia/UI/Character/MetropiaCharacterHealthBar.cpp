@@ -222,8 +222,8 @@ void UMetropiaCharacterHealthBar::RefreshHealthBar()
 
 void UMetropiaCharacterHealthBar::HandleHealthChanged(const FOnAttributeChangeData& Data)
 {
-	UE_LOG(LogTemp, Warning, TEXT("HandleHealthChanged: Owner=%s Old=%f New=%f MaxHealth=%f Percent=%f"),
-		*GetNameSafe(OwnerCharacter), Data.OldValue, Data.NewValue, GetMaxHealth(), GetHealthPercent());
+	// UE_LOG(LogTemp, Warning, TEXT("HandleHealthChanged: Owner=%s Old=%f New=%f MaxHealth=%f Percent=%f"),
+		// *GetNameSafe(OwnerCharacter), Data.OldValue, Data.NewValue, GetMaxHealth(), GetHealthPercent());
 
 	RefreshHealthBar();
 

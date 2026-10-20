@@ -1,4 +1,6 @@
 /*
+* [261020] 플레이 테스트용 재료 재고 999 채우기 옵션(bUnlimitedIngredientStock) 추가
+* [261016] 주문 UI에서 카탈로그의 요리 이름을 조회하는 함수 추가
 * [261006] 요리 레벨에서도 DT_InteractionData가 적용되도록 상호작용 DT 초기화 컴포넌트 추가
 * @date 2026-10-06
 */
@@ -73,6 +75,8 @@ public:
 	UFUNCTION(BlueprintPure, Category="Cooking|Money")
 	int32 FindItemPrice(FName ItemId) const;
 
+	FText FindItemName(FName ItemId) const;
+
 	UPROPERTY(BlueprintAssignable, Category="Cooking|Money")
 	FOnCookingMoneyChanged OnMoneyChanged;
 
@@ -116,6 +120,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Cooking")
 	TObjectPtr<UDataTable> ItemCatalogDataTable;
 
+	// 플레이 테스트용. 켜면 BeginPlay에서 모든 재료 재고를 999개로 채운다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|Debug")
+	bool bUnlimitedIngredientStock = false;
+
 private:		
 	UPROPERTY(VisibleAnywhere, Category="Cooking|Score")
 	int32 Score = 0;
@@ -126,4 +134,6 @@ private:
 	FMetropiaCookingItemSales& FindOrAddItemSales(FName ItemId);
 
 	FTimerHandle ClockTimerHandle;
+
+	void FillIngredientStockForPlayTest() const;
 };

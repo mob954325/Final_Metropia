@@ -3,6 +3,7 @@
 * [261015] 카테고리별 순서·금액 분기 FlowDataAsset 설정 추가
 * [261015] 영업 종료 버튼에서 완료할 상호작용 퀘스트 ID 목록 설정 추가
 * [261015] 던전 결과창(탈출 성공·실패) 표시 시 완료할 상호작용 퀘스트 ID 목록 설정 추가
+* [261016] 제거 전 FadeOut 연출 대기 제한 시간 설정 추가
 */
 // @date 2026-10-01
 // @date 2026-10-15
@@ -41,6 +42,11 @@ public:
 	// 영업 종료 버튼을 누르면 이 중 활성인 INTERACT 퀘스트를 완료한다. 비어 있으면 통지하지 않는다.
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest|Cooking")
 	TArray<FName> BusinessFinishedQuestIds;
+
+	// 완료한 퀘스트를 제거하기 전에 UI의 FadeOut이 끝나기를 기다리는 최대 시간(초). 이 시간이 지나면 연출이 끝나지 않아도 제거한다.
+	// 0 이하이면 기다리지 않고 바로 제거한다.
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest", meta=(ClampMin="0.0"))
+	float FadeOutTimeout = 2.0f;
 
 	// 던전 결과창(탈출 성공·실패 모두)이 뜨면 이 중 활성인 INTERACT 퀘스트를 완료한다. 비어 있으면 통지하지 않는다.
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest|Dungeon")

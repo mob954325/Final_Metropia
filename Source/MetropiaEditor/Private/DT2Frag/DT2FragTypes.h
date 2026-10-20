@@ -1,4 +1,9 @@
 /*
+* [260915] 고급 매핑 옵션 접기 및 시트 헤더 기반 대상 변수 기본값 추가
+*/
+// @date 2026-09-15
+
+/*
 * [260914] 단순 카탈로그 전환 및 스키마 불필요 설정 제거
 */
 // @date 2026-09-14
@@ -71,13 +76,24 @@ struct FDT2FragMapping
 	FGameplayTag FragmentTag;
 
 	// 값 하나를 여러 필드에 넣을 수 있다.
-	UPROPERTY(EditAnywhere, Category = "DT2Frag")
+	// [260915] 비워 두면 SheetHeader와 같은 이름의 Fragment 변수를 사용한다.
+	UPROPERTY(EditAnywhere, AdvancedDisplay, Category = "DT2Frag", meta = (ToolTip = "Fragment 변수명 목록입니다. 비워 두면 SheetHeader와 같은 이름의 변수를 사용합니다."))
 	TArray<FName> TargetProperties;
 
 	// 시트 셀이 기본값이어도 덮어쓴다. 행별 예외가 필요할 때만 true.
 	// [260914] 실제 동작: true면 빈 값, 0, None, 0.0을 건너뛴다. false면 반영한다.
-	UPROPERTY(EditAnywhere, Category = "DT2Frag", meta = (ToolTip = "체크하면 빈 값, 0, None, 0.0인 셀을 건너뜁니다."))
+	UPROPERTY(EditAnywhere, AdvancedDisplay, Category = "DT2Frag", meta = (ToolTip = "체크하면 빈 값, 0, None, 0.0인 셀을 건너뜁니다."))
 	bool bSkipWhenSourceIsDefault = false;
+
+	// 검사와 적용 계획이 같은 대상 변수명을 사용한다.
+	TArray<FName> GetResolvedTargetProperties() const
+	{
+		if (TargetProperties.IsEmpty())
+		{
+			return { FName(*SheetHeader) };
+		}
+		return TargetProperties;
+	}
 };
 
 // Planner 가 만들고 Applier 가 실행하는 단위 동작.

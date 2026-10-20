@@ -1,3 +1,7 @@
+/*
+* [261014] 튜토리얼 서브시스템의 완료 ID 기록 기능(Is/Mark/Reset…ProgressCompleted)을 이관
+*/
+// @date 2026-10-14
 #include "MetropiaGameProgressSubsystem.h"
 
 void UMetropiaGameProgressSubsystem::SetMoney(int32 NewMoney)
@@ -36,4 +40,45 @@ void UMetropiaGameProgressSubsystem::ResetProgress()
 	Money = 0;
 	bGameCompleted = false;
 	CookingLevelVisitCount = 0;
+}
+
+bool UMetropiaGameProgressSubsystem::IsProgressCompleted(FName ProgressId) const
+{
+	if (ProgressId.IsNone())
+	{
+		return false;
+	}
+
+	return CompletedProgressIds.Contains(ProgressId);
+}
+
+void UMetropiaGameProgressSubsystem::MarkProgressCompleted(FName ProgressId)
+{
+	if (ProgressId.IsNone())
+	{
+		return;
+	}
+
+	CompletedProgressIds.Add(ProgressId);
+
+	UE_LOG(LogTemp, Log, TEXT("Progress Completed: %s"), *ProgressId.ToString());
+}
+
+void UMetropiaGameProgressSubsystem::ResetProgressCompleted(FName ProgressId)
+{
+	if (ProgressId.IsNone())
+	{
+		return;
+	}
+
+	CompletedProgressIds.Remove(ProgressId);
+
+	UE_LOG(LogTemp, Log, TEXT("Progress Completed Reset: %s"), *ProgressId.ToString());
+}
+
+void UMetropiaGameProgressSubsystem::ResetAllProgressCompleted()
+{
+	CompletedProgressIds.Empty();
+
+	UE_LOG(LogTemp, Log, TEXT("All Completed Progress Reset."));
 }

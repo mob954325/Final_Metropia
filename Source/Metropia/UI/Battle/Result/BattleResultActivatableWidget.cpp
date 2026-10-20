@@ -5,10 +5,12 @@
 * [261002] 영상은 CombatSystemWidgetController에서 맵별로 받아 InitializeResult에서 재생, 열기 실패 시 영상 URL 출력
 * [261002] BP_Exit의 CreateWidget 경로에서도 재생되도록 InitializeResult를 PlayPathHistoryVideo로 바꾸고 NativeConstruct에서 호출
 * [261015] 결과창(탈출 성공·실패)이 뜨면 설정된 탈출 INTERACT 퀘스트 완료 통지
+* [261019] 총 소요시간(MM:SS)과 처치 수를 GameState에서 읽어 표시(ShowBattleStats)
 * @date 2026-09-30
 * @date 2026-10-01
 * @date 2026-10-02
 * @date 2026-10-15
+* @date 2026-10-19
 */
 
 // Fill out your copyright notice in the Description page of Project Settings.
@@ -23,6 +25,7 @@
 #include "AbilitySystemBlueprintLibrary.h"
 
 #include "Components/Button.h"
+#include "Components/TextBlock.h"
 #include "Engine/GameInstance.h"
 #include "FileMediaSource.h"
 #include "GameFramework/PlayerController.h"
@@ -35,6 +38,7 @@
 #include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
+#include "Metropia/Game/Dungeon/MetropiaDungeonGameState.h"
 #include "Metropia/Quest/MetropiaQuestSettings.h"
 #include "Metropia/UI/Common/Button/MetropiaButton.h"
 #include "Metropia/UI/Common/Media/MetropiaMediaImage.h"
@@ -59,6 +63,7 @@ void UBattleResultActivatableWidget::NativeConstruct()
 
 	// 위젯을 만든 경로(ShowBattleResult의 AddWidget, BP_Exit의 CreateWidget)와 무관하게 화면에 구성될 때 한 번 재생한다.
 	PlayPathHistoryVideo();
+	ShowBattleStats();
 
 	// 결과창이 떠 있는 동안 총/수류탄이 나가지 않게 막는다. ( 261016 : KAN-992 )
 	SetBattleResultInputBlocked(true);
@@ -154,6 +159,22 @@ void UBattleResultActivatableWidget::PlayPathHistoryVideo()
 		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this,
 			FString::Printf(TEXT("PlayPathHistoryVideo::PathHistoryVideo Open Failed!! %s"), *PathHistoryVideo->GetUrl()));
 	}
+}
+
+void UBattleResultActivatableWidget::ShowBattleStats()
+{
+	const AMetropiaDungeonGameState* GameState = GetWorld()->GetGameState<AMetropiaDungeonGameState>();
+	if (!IsValid(GameState))
+	{
+		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("ShowBattleStats::DungeonGameState Not Found!!"));
+		return;
+	}
+
+	// 게임모드 타이머가 1초마다 올리는 경과 시간(초)이다. 이름과 달리 남은 시간이 아니다.
+	const int32 TotalSeconds = FMath::Max(0, GameState->GetLeftBoardTime());
+	TextBlock_TotalTime->SetText(FText::FromString(
+		FString::Printf(TEXT("%02d:%02d"), TotalSeconds / 60, TotalSeconds % 60)));
+	TextBlock_KillCount->SetText(FText::AsNumber(GameState->GetKillCount()));
 }
 
 void UBattleResultActivatableWidget::HandleContinueButtonClicked()

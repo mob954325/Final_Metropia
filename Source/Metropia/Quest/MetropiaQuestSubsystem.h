@@ -6,6 +6,7 @@
 * [261015] 상호작용 퀘스트 발급·완료 조회 및 SetQuestFinished 추가
 * [261015] 카테고리당 한 건 발급 및 플로우 완료 잠금·내부 제거 지원
 * [261015] 몬스터 처치 통지와 플레이어 인벤토리 보유 수량 기반 아이템 퀘스트 갱신 추가
+* [261016] 제거 전 FadeOut 연출 시작·종료 알림(OnQuestFadeOutStarted/Finished) 추가
 */
 // @date 2026-10-01
 // @date 2026-10-06
@@ -27,6 +28,9 @@ struct FWorldContext;
 
 // 퀘스트 발급, 제거, 달성 카운트가 실제로 바뀐 직후에 호출된다.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnMetropiaQuestUpdated);
+
+// 퀘스트 제거 직전의 FadeOut 연출 시작·종료를 알린다. 퀘스트 ID를 함께 전달한다.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMetropiaQuestFadeOut, FName, QuestId);
 
 /**
  * @brief 퀘스트 발급과 달성 카운트를 관리하는 게임 인스턴스 서브시스템
@@ -50,6 +54,21 @@ public:
 	// 진행 중인 퀘스트 목록이나 달성 카운트가 바뀌면 브로드캐스트한다.
 	UPROPERTY(BlueprintAssignable, Category="Metropia|Quest")
 	FOnMetropiaQuestUpdated OnQuestUpdated;
+
+	// 플로우가 퀘스트를 제거하기 직전에 보낸다. 퀘스트 UI는 이때 FadeOut을 재생하고 끝나면 NotifyQuestFadeOutFinished를 호출한다.
+	UPROPERTY(BlueprintAssignable, Category="Metropia|Quest")
+	FOnMetropiaQuestFadeOut OnQuestFadeOutStarted;
+
+	// UI의 FadeOut 연출이 끝났을 때 보낸다. 플로우가 이 알림을 받아 퀘스트를 제거한다.
+	UPROPERTY(BlueprintAssignable, Category="Metropia|Quest")
+	FOnMetropiaQuestFadeOut OnQuestFadeOutFinished;
+
+	// FadeOut 연출 시작을 알린다. 구독한 UI가 없어도 호출할 수 있으며, 종료 알림이 없으면 플로우의 제한 시간에 제거된다.
+	void NotifyQuestFadeOutStarted(FName QuestId);
+
+	// FadeOut 연출 종료를 알린다. 해당 퀘스트가 FadeOut 중이 아니면 플로우가 무시한다.
+	UFUNCTION(BlueprintCallable, Category="Metropia|Quest")
+	void NotifyQuestFadeOutFinished(FName QuestId);
 
 	// DT에 있는 퀘스트를 진행 목록에 추가한다. DT에 없거나 이미 진행 중이면 거짓.
 	// 실패하면 사유(세팅 미지정, 이미 진행 중, DT에 없음)를 PrintStringWithClass로 화면과 로그에 출력한다.

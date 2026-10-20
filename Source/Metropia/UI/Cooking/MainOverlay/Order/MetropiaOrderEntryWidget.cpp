@@ -1,4 +1,19 @@
 /*
+* [261020] 주문 모델의 손님 번호 표시 및 재료 목록의 서빙 클릭 가로채기 방지
+* @date 2026-10-20
+*/
+
+/*
+* [261016] 주문 모델 설정 시 요리 이름을 갱신하고 잘못된 모델은 문구를 비움
+* @date 2026-10-16
+*/
+
+/*
+* [261016] 서빙 버튼의 색상·활성 상태·입력 사운드 로직을 제거하고 카드 표시만 유지
+* @date 2026-10-16
+*/
+
+/*
 * [261006] 위젯 활성 상태 조회를 GetIsEnabled로 수정해 C3861 오류 해결
 * [261006] 호버 시 SFX_Cook_FridgeOpen, 누름 시 SFX_Cook_CoinGain 재생
 * [261006] 주문 버튼·서빙 문구 바인딩 및 BP 설정 색상으로 비활성·활성·호버 표시
@@ -24,48 +39,20 @@
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/RetainerBox.h"
-#include "Input/Reply.h"
-#include "InputCoreTypes.h"
-#include "Metropia/Audio/MetropiaCookingSoundIds.h"
-#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Components/TextBlock.h"
 #include "Metropia/UI/Common/GuageBar/MetropiaGuageBar.h"
 #include "Metropia/UI/Cooking/OrderListView/Model/IngredientEntryObject.h"
 #include "Model/OrderEntryObject.h"
-
-void UMetropiaOrderEntryWidget::NativePreConstruct()
-{
-	Super::NativePreConstruct();
-	UpdateOrderButtonColor();
-}
-
-void UMetropiaOrderEntryWidget::SetOrderButtonEnabled(bool bEnabled)
-{
-	if (bOrderButtonEnabled == bEnabled)
-	{
-		return;
-	}
-	bOrderButtonEnabled = bEnabled;
-	if (!bEnabled)
-	{
-		SetHovered(false);
-	}
-	UpdateOrderButtonColor();
-}
-
-void UMetropiaOrderEntryWidget::UpdateOrderButtonColor()
-{
-	if (IsValid(Image_OrderButton))
-	{
-		const FLinearColor Color = !bOrderButtonEnabled ? OrderButtonDisabledColor
-			: (bIsOrderHovered ? OrderButtonHoveredColor : OrderButtonActiveColor);
-		Image_OrderButton->SetColorAndOpacity(Color);
-	}
-}
 
 void UMetropiaOrderEntryWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	ResetHoverState();
+	if (IsValid(CommonListView_Ingredients))
+	{
+		// 재료 위에서 눌러도 바깥 주문 목록의 OnItemClicked로 전달한다.
+		CommonListView_Ingredients->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UMetropiaOrderEntryWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
@@ -80,40 +67,14 @@ void UMetropiaOrderEntryWidget::NativeOnMouseLeave(const FPointerEvent& InMouseE
 	SetHovered(false);
 }
 
-FReply UMetropiaOrderEntryWidget::NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
-{
-	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
-	{
-		PlayPressedSound();
-	}
-
-	return Super::NativeOnPreviewMouseButtonDown(InGeometry, InMouseEvent);
-}
-
-void UMetropiaOrderEntryWidget::PlayPressedSound()
-{
-	if (!GetIsEnabled() || !bOrderButtonEnabled || bIsExiting || ActivePresentationAnimation)
-	{
-		return;
-	}
-
-	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::UI_Select, FVector::ZeroVector);
-}
-
 void UMetropiaOrderEntryWidget::SetHovered(bool bHovered)
 {
-	bHovered = bHovered && bOrderButtonEnabled;
 	if ((bHovered && (bIsExiting || ActivePresentationAnimation)) || bIsOrderHovered == bHovered)
 	{
 		return;
 	}
 
 	bIsOrderHovered = bHovered;
-	UpdateOrderButtonColor();
-	if (bHovered)
-	{
-		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::UI_Hover, FVector::ZeroVector);
-	}
 
 	if (IsValid(RetainerBox_Outline))
 	{
@@ -142,7 +103,6 @@ void UMetropiaOrderEntryWidget::NativeOnEntryReleased()
 {
 	StopPresentationAnimations();
 	bIsExiting = false;
-	bOrderButtonEnabled = true;
 	ResetHoverState();
 	IUserObjectListEntry::NativeOnEntryReleased();
 }
@@ -150,7 +110,6 @@ void UMetropiaOrderEntryWidget::NativeOnEntryReleased()
 void UMetropiaOrderEntryWidget::ResetHoverState()
 {
 	bIsOrderHovered = false;
-	UpdateOrderButtonColor();
 
 	if (Animation_Hover)
 	{
@@ -178,6 +137,17 @@ void UMetropiaOrderEntryWidget::NativeOnListItemObjectSet(UObject* ListItemObjec
 	if (IsValid(Image_FoodIcon))
 	{
 		Image_FoodIcon->SetBrushFromTexture(IsValid(ModelObject) ? ModelObject->Image_Food.Get() : nullptr);
+	}
+
+	if (IsValid(TextBlock_FoodName))
+	{
+		TextBlock_FoodName->SetText(IsValid(ModelObject) ? ModelObject->FoodName : FText::GetEmpty());
+	}
+
+	if (IsValid(TextBlock_CustomerNumber))
+	{
+		TextBlock_CustomerNumber->SetText(IsValid(ModelObject) && ModelObject->CustomerNumber > 0
+			? FText::AsNumber(ModelObject->CustomerNumber) : FText::GetEmpty());
 	}
 
 	UpdateStressValue(IsValid(ModelObject) ? ModelObject->StressValue : 0.0f);

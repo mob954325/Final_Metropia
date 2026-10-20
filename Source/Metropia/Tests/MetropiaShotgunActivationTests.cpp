@@ -232,6 +232,8 @@ struct FFixture
 				if (Mesh->GetAnimInstance())
 				{
 					Mesh->TickAnimation(DeltaTime, false);
+					// 몽타주 종료/블렌드아웃 이벤트와 노티파이는 포즈 평가 이후에 내보내진다.
+					Mesh->RefreshBoneTransforms();
 				}
 			}
 		}
@@ -661,10 +663,7 @@ bool FMetropiaShotgunAimSequenceSearchTest::RunTest(const FString& Parameters)
 	return Violations.IsEmpty();
 }
 
-// [미완성] 이 구역(Metropia.Shotgun.Grenade.*)의 테스트는 기본 실행(EngineFilter)에서 뺐다(StressFilter).
-// 테스트 월드에서는 몽타주가 블렌드아웃 시작 이후 끝까지 진행되지 않아(ProbeMontageEndDelegateFires 참고)
-// 몽타주 종료 델리게이트가 나가지 않는다. 그래서 샷건/수류탄 어빌리티가 "안 끝난 것처럼" 보이지만
-// 게임 버그가 아니라 테스트 환경의 한계다. 몽타주 수명을 끝까지 돌릴 수 있게 된 뒤에 결과를 믿을 것.// ---- 공격 유지 -> Q(수류탄) -> 다시 클릭 ---------------------------------------------------------
+// ---- 공격 유지 -> Q(수류탄) -> 다시 클릭 ---------------------------------------------------------
 // 실제 플레이어 BP(몽타주/애님 포함)와 월드 틱으로 진행한다. 상태 변화는 AddInfo로 모두 남긴다.
 namespace MetropiaShotgunActivationTests
 {
@@ -744,7 +743,7 @@ void RunHoldFireGrenadeClickScenario(FAutomationTestBase& Test, bool bReleaseFir
 // 이게 실패하면 아래 수류탄 시나리오의 "남아 있음"은 수류탄과 무관하게 샷건 종료 경로 문제이거나 테스트 환경 문제다.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaShotgunRealMontageSingleClickTest,
 	"Metropia.Shotgun.Grenade.BaselineSingleClickEndsWithMontage",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::StressFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FMetropiaShotgunRealMontageSingleClickTest::RunTest(const FString& Parameters)
 {
@@ -771,51 +770,9 @@ bool FMetropiaShotgunRealMontageSingleClickTest::RunTest(const FString& Paramete
 	return !HasAnyErrors();
 }
 
-// 탐침: 테스트 환경이 몽타주 종료 델리게이트를 내보내는지 확인한다. 어빌리티가 걸어 둔 종료 델리게이트를
-// 이 테스트의 람다로 덮어쓰므로, 어빌리티 동작은 보지 않고 엔진/하네스만 본다.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaShotgunMontageEndProbeTest,
-	"Metropia.Shotgun.Grenade.ProbeMontageEndDelegateFires",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::StressFilter)
-
-bool FMetropiaShotgunMontageEndProbeTest::RunTest(const FString& Parameters)
-{
-	using namespace MetropiaShotgunActivationTests;
-	FFixture Fixture(/*bRealCharacter=*/true);
-	if (!TestTrue(TEXT("Fixture ready with the real player blueprint"), Fixture.IsReady()))
-	{
-		return false;
-	}
-	Fixture.AddWeapon(ShotgunItemId, 8, 32, 24);
-	Fixture.ASC->InputTagPressed(Fixture.LMB);
-	Fixture.ASC->InputTagReleased(Fixture.LMB);
-
-	UAnimInstance* AnimInstance = Fixture.Player->GetMesh()->GetAnimInstance();
-	UAnimMontage* Montage = AnimInstance ? const_cast<UAnimMontage*>(AnimInstance->GetCurrentActiveMontage()) : nullptr;
-	if (!TestNotNull(TEXT("A montage is playing after the click"), Montage))
-	{
-		return false;
-	}
-
-	int32 EndedCount = 0;
-	int32 BlendOutCount = 0;
-	bool bEndedInterrupted = false;
-	FOnMontageEnded EndedDelegate;
-	EndedDelegate.BindLambda([&](UAnimMontage*, bool bInterrupted) { ++EndedCount; bEndedInterrupted = bInterrupted; });
-	AnimInstance->Montage_SetEndDelegate(EndedDelegate, Montage);
-	FOnMontageBlendingOutStarted BlendOutDelegate;
-	BlendOutDelegate.BindLambda([&](UAnimMontage*, bool) { ++BlendOutCount; });
-	AnimInstance->Montage_SetBlendingOutDelegate(BlendOutDelegate, Montage);
-
-	Fixture.Step(1.0f, []() {});
-	AddInfo(FString::Printf(TEXT("after 1.0s: endedCalls=%d (interrupted=%d) blendOutCalls=%d montagePlaying=%d"),
-		EndedCount, bEndedInterrupted, BlendOutCount, Fixture.IsMontagePlaying()));
-	TestTrue(TEXT("Montage end delegate fires when the montage finishes"), EndedCount > 0);
-	return !HasAnyErrors();
-}
-
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaShotgunGrenadeHeldFireTest,
 	"Metropia.Shotgun.Grenade.HoldFireThenGrenadeKeepHoldingThenClick",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::StressFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FMetropiaShotgunGrenadeHeldFireTest::RunTest(const FString& Parameters)
 {
@@ -825,11 +782,88 @@ bool FMetropiaShotgunGrenadeHeldFireTest::RunTest(const FString& Parameters)
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaShotgunGrenadeReleaseDuringTest,
 	"Metropia.Shotgun.Grenade.HoldFireThenGrenadeReleaseDuringThenClick",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::StressFilter)
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FMetropiaShotgunGrenadeReleaseDuringTest::RunTest(const FString& Parameters)
 {
 	MetropiaShotgunActivationTests::RunHoldFireGrenadeClickScenario(*this, /*bReleaseFireDuringGrenade=*/true);
+	return !HasAnyErrors();
+}
+
+// ---- 회귀: 몽타주 도중(특히 블렌드아웃 단계)에 다른 몽타주가 끼어들어도 샷건이 끝나야 한다 ------------------
+// 샷건은 OnBlendOut을 듣지 않고 OnCompleted로만 끝난다. PlayMontageAndWait는 bAllowInterruptAfterBlendOut가
+// false면 블렌드아웃이 시작된 뒤의 중단을 알리지 않아서, 그 구간(몽타주 0.533초 중 0.283초 이후)에 수류탄/구르기
+// 몽타주가 들어오면 어빌리티가 활성으로 남고 이후 클릭이 모두 막혔다.
+namespace MetropiaShotgunActivationTests
+{
+// 샷건 몽타주와 같은 슬롯 그룹이라 서로를 끊는 수류탄 몽타주를 쓴다. 구르기 몽타주는 다른 그룹이라
+// 동시에 재생되어(끊지 않아) 이 시나리오의 인터럽트로 쓸 수 없다.
+constexpr const TCHAR* InterruptingMontagePath = TEXT("/Game/Assets/Characters/Byori/Anims/Ability/AM_Byori_Granade.AM_Byori_Granade");
+
+void RunMontageInterruptScenario(FAutomationTestBase& Test, float InterruptAtSeconds, bool bExpectBlendOutPhase)
+{
+	FFixture Fixture(/*bRealCharacter=*/true);
+	if (!Test.TestTrue(TEXT("Fixture ready with the real player blueprint"), Fixture.IsReady()))
+	{
+		return;
+	}
+	Fixture.AddWeapon(ShotgunItemId, 8, 32, 24);
+	UAnimMontage* InterruptingMontage = LoadObject<UAnimMontage>(nullptr, InterruptingMontagePath);
+	if (!Test.TestNotNull(TEXT("Interrupting montage loads"), InterruptingMontage))
+	{
+		return;
+	}
+
+	Fixture.ASC->InputTagPressed(Fixture.LMB);
+	Fixture.ASC->InputTagReleased(Fixture.LMB);
+	Fixture.Step(InterruptAtSeconds, []() {});
+
+	UAnimInstance* AnimInstance = Fixture.Player->GetMesh()->GetAnimInstance();
+	if (!Test.TestNotNull(TEXT("Anim instance exists"), AnimInstance))
+	{
+		return;
+	}
+	// 블렌드아웃 중인 몽타주는 "활성 몽타주"로 잡히지 않는다. 이걸로 지금 어느 단계인지 확인한다.
+	const bool bInBlendOutPhase = AnimInstance->GetCurrentActiveMontage() == nullptr;
+	Test.AddInfo(FString::Printf(TEXT("Before interrupt (t=%.2f): %s"), InterruptAtSeconds, *Fixture.StateString()));
+	Test.TestEqual(TEXT("Shotgun montage is in the expected phase when interrupted"), bInBlendOutPhase, bExpectBlendOutPhase);
+	Test.TestTrue(TEXT("Shotgun ability is still active when interrupted"), Fixture.ShotgunSpec() && Fixture.ShotgunSpec()->IsActive());
+
+	// 다른 몽타주(수류탄, 구르기 등)가 같은 슬롯에서 시작되는 것과 같다.
+	AnimInstance->Montage_Play(InterruptingMontage);
+	// 인터럽트 이후 1초 동안 0.1초 단위로 상태를 남긴다. "곧 끝나는지"와 "영영 안 끝나는지"를 가르기 위함이다.
+	for (int32 Index = 1; Index <= 10; ++Index)
+	{
+		Fixture.Step(0.1f, []() {});
+		Test.AddInfo(FString::Printf(TEXT("After interrupt +%.1fs: %s"), 0.1f * Index, *Fixture.StateString()));
+	}
+	Test.TestFalse(TEXT("Shotgun ability ends when another montage interrupts it"),
+		Fixture.ShotgunSpec() && Fixture.ShotgunSpec()->IsActive());
+
+	const int32 Before = Fixture.ActivationCount;
+	Fixture.ASC->InputTagPressed(Fixture.LMB);
+	Fixture.ASC->InputTagReleased(Fixture.LMB);
+	Test.TestTrue(TEXT("The next click starts a new shot"), Fixture.ActivationCount > Before);
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaShotgunInterruptEarlyTest,
+	"Metropia.Shotgun.Interrupt.EarlyPhaseInterruptEndsAbility",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaShotgunInterruptEarlyTest::RunTest(const FString& Parameters)
+{
+	MetropiaShotgunActivationTests::RunMontageInterruptScenario(*this, /*InterruptAtSeconds=*/0.1f, /*bExpectBlendOutPhase=*/false);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaShotgunInterruptBlendOutTest,
+	"Metropia.Shotgun.Interrupt.BlendOutPhaseInterruptEndsAbility",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaShotgunInterruptBlendOutTest::RunTest(const FString& Parameters)
+{
+	MetropiaShotgunActivationTests::RunMontageInterruptScenario(*this, /*InterruptAtSeconds=*/0.4f, /*bExpectBlendOutPhase=*/true);
 	return !HasAnyErrors();
 }
 

@@ -1,11 +1,16 @@
 /**
  * [261006]
- * 하이라이트 비활성화, 상호작용 인터페이스 내용 제거 
+ * 하이라이트 비활성화, 상호작용 인터페이스 내용 제거
+ * [261019]
+ * 로컬 플레이어가 아이템을 들고 있을 때 쓰레기통 위에 "G 버리기" 안내 위젯 표시
+ * 아이템을 버릴 때 안내 위젯 점멸 트리거 추가
+ * @date 2026-10-19
  */
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "GameFramework/Actor.h"
 #include "Metropia/Interface/MeropiaCookingItemReceiverInterface.h"
 #include "Metropia/Interface/MetropiaInteractableInterface.h"
@@ -18,6 +23,8 @@ class UMaterialInterface;
 class UMeshComponent;
 class UMeropiaCookingHeldItemComponent;
 class USphereComponent;
+class UTexture2D;
+class UWidgetComponent;
 /**
  * @brief 장사 레벨에 사용할 쓰레기통 엑터로 아이템을 감지하면 해당 아이템 엑터를 제거한다.
  * @details DropPointBillboard 위치가 캐릭터가 버린 아이템이 떨어지는 지점이다.
@@ -77,6 +84,29 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="TrashCan|Drop")
 	TObjectPtr<UBillboardComponent> DropPointBillboard;
 
+	// 아이템을 들고 있을 때 쓰레기통 위에 보이는 "G 버리기" 안내 위젯. WidgetClass는 BP에서
+	// UMetropiaInteractionActionWidget 기반 WBP(BP_InteractionActionWidget)로 지정한다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="TrashCan|Prompt")
+	TObjectPtr<UWidgetComponent> PromptWidget;
+
+	// 안내 위젯에 표시할 키의 입력 액션 행(IADT_Interaction의 Discard)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="TrashCan|Prompt",
+		meta=(RowType="/Script/CommonUI.CommonInputActionDataBase"))
+	FDataTableRowHandle PromptInputAction;
+
+	// 안내 위젯에 표시할 문장
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="TrashCan|Prompt")
+	FText PromptText;
+
+	// 안내 위젯에 표시할 아이콘(선택)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="TrashCan|Prompt")
+	TObjectPtr<UTexture2D> PromptIcon;
+
+	// 아이템을 버릴 때 안내 위젯을 점멸시킨다. 마지막 아이템을 버려 위젯이 숨겨져야 하는 경우에도 점멸이 끝날 때까지는 보인다.
+	// 서버에서 버리기가 실행될 때 호출되므로 쓰레기통이 복제되지 않는 한 서버(호스트) 화면에서만 보인다.
+	UFUNCTION(BlueprintCallable, Category="TrashCan|Prompt")
+	void PlayPromptFlash();
+
 	// 아이템이 떨어지는 데 걸리는 시간(초). 이 시간이 지나면 제거된다. 0 이하면 즉시 제거한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="TrashCan|Drop", meta=(ClampMin="0.0"))
 	float DiscardDestroyDelay = 0.3f;
@@ -113,6 +143,17 @@ private:
 	void RefreshFocusHighlight();
 	void UnbindFocusedHeldComponent();
 
+	// 안내 위젯에 키/문장/아이콘을 전달한다.
+	void ApplyPromptContent();
+
+	// 로컬 플레이어(첫 PlayerController의 Pawn)의 HeldComponent를 찾아 구독한다. 늦은 빙의에 대비해 타이머가 반복 호출한다.
+	void RefreshPromptHeldComponent();
+	void UnbindPromptHeldComponent();
+
+	// 로컬 플레이어가 아이템을 들고 있을 때만 안내 위젯을 보여준다.
+	UFUNCTION()
+	void RefreshPromptVisibility();
+
 	TArray<FFallingItem> FallingItems;
 
 	// 하이라이트 기준이 되는 플레이어의 HeldComponent. 들고 있는 아이템이 바뀔 때마다 하이라이트를 갱신한다.
@@ -120,6 +161,14 @@ private:
 	TWeakObjectPtr<UMeropiaCookingHeldItemComponent> FocusedHeldComponent;
 	bool bIsFocused = false;
 	FTimerHandle LocalPlayerRefreshTimer;
+
+	// 안내 위젯 표시 기준이 되는 로컬 플레이어의 HeldComponent. 하이라이트용 FocusedHeldComponent와 별개다.
+	TWeakObjectPtr<UMeropiaCookingHeldItemComponent> PromptHeldComponent;
+	FTimerHandle PromptRefreshTimer;
+
+	// 점멸이 끝나는 월드 시간. 이 시간 전까지는 아이템을 들고 있지 않아도 안내 위젯을 숨기지 않는다.
+	float PromptFlashEndTime = 0.f;
+	FTimerHandle PromptFlashEndTimer;
 
 	// BeginPlay에 캡처하는 메시 원본 상대 스케일. 펄스는 항상 이 값을 기준으로 적용/복원한다.
 	FVector MeshBaseScale = FVector::OneVector;

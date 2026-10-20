@@ -140,6 +140,8 @@ void UMetropiaLifeStateComponent::HandleDeath()
 		if (USkeletalMeshComponent* Weapon = CombatComponent->GetWeaponComponent())
 		{
 			Weapon->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+			// 플레이어 무기는 평소 틱을 끈다(애님이 없어서). 물리로 떨어지려면 다시 켜야 한다. ( 261019 )
+			Weapon->SetComponentTickEnabled(true);
 			Weapon->SetSimulatePhysics(true);
 			Weapon->SetEnableGravity(true);
 			Weapon->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);

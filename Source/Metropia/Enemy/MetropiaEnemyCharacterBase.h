@@ -1,7 +1,9 @@
 ﻿/*
 * [261015] 퀘스트 처치 집계용 몬스터 식별 GameplayTag 추가
+* [261019] 플레이어 처치 시 DungeonGameMode 처치 수 집계(NotifyKillCountByPlayer) 추가
 */
 // @date 2026-10-15
+// @date 2026-10-19
 #pragma once
 
 #include "CoreMinimal.h"
@@ -347,4 +349,7 @@ private:
 
 	// 플레이어가 처치했을 때만 퀘스트 처치 수를 알린다. 열차·자폭 등 SourceActor가 플레이어 폰이 아니면 제외한다.
 	void NotifyQuestKilledByPlayer(const AActor* SourceActor) const;
+
+	// 플레이어가 처치했을 때만 DungeonGameMode의 처치 수를 올린다. 서버에서만 GameMode가 있어 클라이언트에서는 무시된다.
+	void NotifyKillCountByPlayer(const AActor* SourceActor) const;
 };

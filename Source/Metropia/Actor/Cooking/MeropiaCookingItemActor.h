@@ -52,6 +52,10 @@ public:
 	
 	UFUNCTION(BlueprintCallable, Category="Cooking|Item")
 	void PlayPlacePopAnimation();
+	
+	// 음식 썰리는 애니메이션을 위한 블루프린트 구현 함수
+	UFUNCTION(BlueprintImplementableEvent, BlueprintCallable, Category="Cooking|Item")
+	void PlaySliceAnimation(int index);
 
 	// 연출 구간의 스케일 배율. StartScale에서 시작해 45% 지점에서 Overshoot을 찍고
 	// 1로 수렴한다. Duration이 0 이하이거나 Elapsed가 Duration 이상이면 정확히 1이다.
@@ -63,7 +67,7 @@ public:
 	TSubclassOf<AMeropiaCookingItemActor> ChoppedItemActorClass; // 손질된 아이템
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Item")
-	TSubclassOf<AMeropiaCookingItemActor> CookedItemActorClass; // 요리된 아이템
+	TSubclassOf<AMeropiaCookingItemActor> CookedItemActorClass; // 요리된 아이템	
 
 protected:
 	virtual void BeginPlay() override;

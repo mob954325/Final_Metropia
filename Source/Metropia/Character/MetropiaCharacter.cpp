@@ -35,6 +35,7 @@
 #include "Metropia/Components/GAS/MetropiaLifeStateComponent.h"
 #include "Metropia/Components/Combat/CombatDeathEffectController.h"
 #include "Metropia/Components/Character/MetropiaWorldMinimapComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
 #include "Metropia/Components/BattleBoard/MetropiaBattleBoardMapComponent.h"
 #include "Metropia/Components/Character/MetropiaCombatMouseChasing.h"
 #include "Metropia/Components/Character/MetropiaNoiseComponent.h"
@@ -69,6 +70,18 @@ namespace MetropiaCharacterWeapon
 {
 	const FName DefaultWeaponSocketName(TEXT("WeaponHandSocket"));
 }
+
+// 성능 측정용. 외곽선 메시 비용을 재기 위한 비트 플래그: 1 그림자 끔, 2 레이트레이싱 제외, 4 숨김. 기본 0. ( 261019 )
+static TAutoConsoleVariable<int32> CVarMetropiaOutlineExperiment(
+	TEXT("Metropia.Perf.OutlineExperiment"),
+	0,
+	TEXT("성능 측정용 외곽선 메시 실험(비트): 1 그림자 끔, 2 레이트레이싱 제외, 4 숨김. BeginPlay에서만 읽는다."));
+
+// 성능 측정용. 1이면 미니맵 씬 캡처의 매 프레임 촬영을 멈춘다(미니맵 담당자에게 넘길 비용 측정). 기본 0. ( 261019 )
+static TAutoConsoleVariable<int32> CVarMetropiaDisableMinimapCapture(
+	TEXT("Metropia.Perf.DisableMinimapCapture"),
+	0,
+	TEXT("성능 측정용: 1이면 미니맵 씬 캡처의 매 프레임 촬영을 멈춘다. BeginPlay에서만 읽는다."));
 
 // 성능 측정용. 1이면 로컬 플레이어가 우클릭 없이 계속 조준 상태다(자동 측정에서 조준 중 비용을 잰다). ( 261016 )
 static TAutoConsoleVariable<int32> CVarMetropiaForceRangedAim(
@@ -199,6 +212,29 @@ void AMetropiaCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 void AMetropiaCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	RefreshWeaponTickState();
+
+	// 성능 측정용: 외곽선 메시 비용을 따로 재려고 둔다. 기본 0이면 아무것도 바꾸지 않는다. ( 261019 )
+	if (const int32 OutlineExperiment = CVarMetropiaOutlineExperiment.GetValueOnGameThread(); OutlineExperiment != 0 && CharacterOutline)
+	{
+		if (OutlineExperiment & 1) { CharacterOutline->SetCastShadow(false); }
+		if (OutlineExperiment & 2) { CharacterOutline->bVisibleInRayTracing = false; CharacterOutline->MarkRenderStateDirty(); }
+		if (OutlineExperiment & 4) { CharacterOutline->SetVisibility(false); }
+	}
+
+	// 성능 측정용: 미니맵 캡처가 매 프레임 장면을 다시 그리는 비용을 재려고 캡처만 멈춘다(미니맵 화면이 멈춘다). 기본 0. ( 261019 )
+	if (CVarMetropiaDisableMinimapCapture.GetValueOnGameThread() != 0)
+	{
+		if (const UMetropiaWorldMinimapComponent* Minimap = FindComponentByClass<UMetropiaWorldMinimapComponent>())
+		{
+			if (Minimap->SceneCaptureComponent)
+			{
+				Minimap->SceneCaptureComponent->bCaptureEveryFrame = false;
+				Minimap->SceneCaptureComponent->bCaptureOnMovement = false;
+			}
+		}
+	}
 
 	if (MouseAimPlaneComponent)
 	{
@@ -776,6 +812,22 @@ void AMetropiaCharacter::ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FN
 	{
 		UpdateMouseBeamEnabled();
 	}
+
+	RefreshWeaponTickState();
+}
+
+void AMetropiaCharacter::RefreshWeaponTickState()
+{
+	if (!IsValid(Weapon))
+	{
+		return;
+	}
+
+	// 무기 메시는 애님 클래스가 없어 포즈가 바뀌지 않는다. 그런데도 매 프레임 포즈 계산과 본 갱신을 돌고 있었다.
+	// 본체 소켓에 붙어 있으므로 위치는 본체 본이 갱신될 때 따라간다. 애님이 있거나 물리로 떨어질 때만 틱한다. ( 261019 )
+	const bool bNeedsTick = Weapon->GetAnimInstance() != nullptr || Weapon->IsSimulatingPhysics()
+		|| !UMetropiaMathLibrary::ArePlayerOptimizationsEnabled();
+	Weapon->SetComponentTickEnabled(bNeedsTick);
 }
 
 void AMetropiaCharacter::OnRep_EquippedWeaponVisualState()
@@ -1251,6 +1303,15 @@ bool AMetropiaCharacter::GetCurvedMuzzleAimLocation(const FVector& MuzzleLocatio
 
 	OutTarget = AimLocation;
 	const float CursorDistance = FVector::Dist2D(GetActorLocation(), CursorLocation);
+
+	// 앞 벡터 모드: 가까운 커서에서 숙이지 않고 총구 높이 정면으로 쭉 쏜다. 레이저와 탄이 모두 이 함수를 거친다. ( 261019 )
+	if (!bBendUpperBodyForNearAim)
+	{
+		const float CloseBlendAlpha = UMetropiaMathLibrary::ComputeCloseAimBlendAlpha(CursorDistance, CloseAimRadius);
+		OutTarget = ComputeForwardNearAimTarget(MuzzleLocation, AimLocation, GetActorForwardVector(), CloseBlendAlpha);
+		return true;
+	}
+
 	const float Weight = GetSmoothedNearAimPitchWeight(CursorDistance);
 	// 매 프레임 불러 거른 값이 이어지게 한다. 멀면 상한 그대로라 결과에 영향이 없다.
 	const float MaxPitch = GetNearAimMaxPitchDegrees(CursorDistance);
@@ -1304,8 +1365,43 @@ FVector AMetropiaCharacter::ComputeAimFacingLocation(const FVector& AimLocation,
 		AimLocation.Z);
 }
 
+FVector AMetropiaCharacter::ComputeForwardNearAimTarget(
+	const FVector& MuzzleLocation, const FVector& AimLocation, const FVector& Forward, const float CloseBlendAlpha)
+{
+	if (CloseBlendAlpha >= 1.f)
+	{
+		return AimLocation;
+	}
+
+	// 정면 벡터에 기울기가 섞여도 수평으로만 쏜다. 숙이지 않는 것이 이 모드의 목적이다.
+	FVector ForwardDirection = FVector(Forward.X, Forward.Y, 0.f).GetSafeNormal();
+	if (ForwardDirection.IsNearlyZero())
+	{
+		ForwardDirection = FVector::ForwardVector;
+	}
+
+	// 반경 가장자리 띠에서는 조준 방향과 섞는다. 경계에서 한 번에 바꾸면 레이저·탄이 툭 꺾인다.
+	FVector Direction = ForwardDirection;
+	if (CloseBlendAlpha > 0.f)
+	{
+		const FVector AimDirection = (AimLocation - MuzzleLocation).GetSafeNormal();
+		const FVector Blended = FMath::Lerp(ForwardDirection, AimDirection, CloseBlendAlpha).GetSafeNormal();
+		if (!Blended.IsNearlyZero())
+		{
+			Direction = Blended;
+		}
+	}
+	return MuzzleLocation + Direction * UMetropiaMathLibrary::CloseAimFarDistance;
+}
+
 float AMetropiaCharacter::GetNearAimPitchDegrees() const
 {
+	// 앞 벡터 모드에서는 상체를 숙이지 않는다. ( 261019 )
+	if (!bBendUpperBodyForNearAim)
+	{
+		return 0.f;
+	}
+
 	FVector AimLocation = FVector::ZeroVector;
 	FVector CursorLocation = FVector::ZeroVector;
 	if (!GetMouseAimTargetLocation(AimLocation, UMetropiaMathLibrary::DefaultAimHeightOffset, &CursorLocation))
@@ -1456,9 +1552,12 @@ FRotator AMetropiaCharacter::GetUpperBodyAimRotation() const
 
 	if (CVarMetropiaRollAimLog.GetValueOnGameThread() != 0 && ShouldUseAimPose())
 	{
-		UE_LOG(LogTemp, Log, TEXT("[RollAim] frame=%llu hold=%d pitch=%.1f yaw=%.1f pitchCorr=%.1f yawCorr=%.1f"),
+		// 몸 방향(actorYaw)과 조준 방향(aimYaw)도 남긴다. 사격 순간 상체 yaw가 한 프레임 튀는 원인을 가르기 위해서다.
+		FVector DebugAimDirection = FVector::ZeroVector;
+		const float DebugAimYaw = GetRangedAimWorldDirection(DebugAimDirection) ? DebugAimDirection.Rotation().Yaw : 0.f;
+		UE_LOG(LogTemp, Log, TEXT("[RollAim] frame=%llu hold=%d pitch=%.1f yaw=%.1f pitchCorr=%.1f yawCorr=%.1f center=%.2f actorYaw=%.2f aimYaw=%.2f fire=%d"),
 			GFrameCounter, IsRollingForAimCorrection() ? 1 : 0, LastAppliedUpperBodyPitch, LastAppliedUpperBodyYaw,
-			NearAimPoseCorrection, NearAimYawCorrection);
+			NearAimPoseCorrection, NearAimYawCorrection, CenterAimYaw, GetActorRotation().Yaw, DebugAimYaw, bIsFireAimPose ? 1 : 0);
 	}
 
 	return ComputeUpperBodyAimRotation(

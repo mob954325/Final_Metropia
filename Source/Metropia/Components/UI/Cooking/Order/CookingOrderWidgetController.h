@@ -1,4 +1,14 @@
 /*
+* [261020] 주문 목록 항목 클릭의 서빙 요청 핸들러 추가
+* @date 2026-10-20
+*/
+
+/*
+* [261016] 주문 아이템의 카탈로그 표시 이름을 조회하는 공용 함수 추가
+* @date 2026-10-16
+*/
+
+/*
 * [260923] 요리 메인 위젯 주문 목록의 프레젠터 컴포넌트 추가
 * [260923] 손님 도착 델리게이트를 구독해 주문 모델 생성
 * [260923] 손님 목록을 통한 델리게이트 해제 책임 제거
@@ -44,6 +54,7 @@ public:
 	void RefreshOrders();
 
 	static UTexture2D* GetItemIcon(TSubclassOf<AMetropiaItemActor> ItemClass);
+	static FText GetItemName(const UObject* WorldContextObject, TSubclassOf<AMetropiaItemActor> ItemClass);
 
 protected:
 	virtual void BeginPlay() override;
@@ -56,6 +67,7 @@ private:
 	UFUNCTION()
 	void HandleCustomerLeavedTable(AMetropiaCookingCustomerCharacter* Customer, FMetropiaCookingOrderDef Order);
 	void UpdateOrderStressValues();
+	void HandleOrderClicked(UObject* Item);
 
 	UCommonListView* GetOrdersListView() const;
 

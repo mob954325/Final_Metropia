@@ -1,4 +1,19 @@
 /*
+* [261020] 주문 목록의 TextBlock_CustomerNumber를 BindWidget으로 연결
+* @date 2026-10-20
+*/
+
+/*
+* [261016] TextBlock_FoodName을 주문 모델의 요리 이름과 연결
+* @date 2026-10-16
+*/
+
+/*
+* [261016] 서빙 버튼 바인딩·상태·사운드를 독립 ServeButtonWidget으로 이동
+* @date 2026-10-16
+*/
+
+/*
 * [261006] 주문 엔트리의 호버·누름 SFX 재생 및 부모 입력 전달 함수 추가
 * [261006] 주문 버튼·서빙 문구 바인딩 및 BP 설정 색상으로 비활성·활성·호버 표시
 * @date 2026-10-06
@@ -30,10 +45,10 @@
 class UCommonListView;
 class UMetropiaGuageBar;
 class UImage;
+class UTextBlock;
 class UOverlay;
 class URetainerBox;
 class UWidgetAnimation;
-class UTextBlock;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnOrderPresentationFinished, bool /* bExitAnimation */);
 
@@ -49,12 +64,6 @@ public:
 	/* @Briefs 부모 위젯에서 전달하거나 엔트리 자체에서 감지한 호버 상태를 적용한다. */
 	void SetHovered(bool bHovered);
 
-	/* @Briefs 부모가 입력을 받는 주문 위젯에서도 엔트리의 누름 사운드를 재생한다. */
-	void PlayPressedSound();
-
-	UFUNCTION(BlueprintCallable, Category="Cooking|Order|Button")
-	void SetOrderButtonEnabled(bool bEnabled);
-
 	float PlayEnterAnimation();
 	void SetAnimateOnItemSet(bool bEnabled) { bAnimateOnItemSet = bEnabled; }
 	FOnOrderPresentationFinished OnPresentationFinished;
@@ -63,26 +72,9 @@ public:
 	float PlayExitAnimation();
 
 protected:
-	// HUD 등 기존 BP에서도 재사용할 수 있도록 새 바인딩은 선택 사항으로 둔다.
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
-	TObjectPtr<UImage> Image_OrderButton;
-
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
-	TObjectPtr<UTextBlock> TextBlock_Server;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Order|Button")
-	FLinearColor OrderButtonDisabledColor = FLinearColor(0.35f, 0.35f, 0.35f, 1.0f);
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Order|Button")
-	FLinearColor OrderButtonActiveColor = FLinearColor::White;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Order|Button")
-	FLinearColor OrderButtonHoveredColor = FLinearColor(1.0f, 0.85f, 0.45f, 1.0f);
-	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
-	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnEntryReleased() override;
 	virtual void OnAnimationFinished_Implementation(const UWidgetAnimation* Animation) override;
 
@@ -106,6 +98,12 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
 	TObjectPtr<UImage> Image_FoodIcon;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
+	TObjectPtr<UTextBlock> TextBlock_FoodName;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	TObjectPtr<UTextBlock> TextBlock_CustomerNumber;
 	
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
 	TObjectPtr<UMetropiaGuageBar> GuageBar_Stress;
@@ -114,7 +112,6 @@ protected:
 	TObjectPtr<UCommonListView> CommonListView_Ingredients;
 
 private:
-	void UpdateOrderButtonColor();
 	void ResetHoverState();
 	void StopPresentationAnimations();
 
@@ -123,6 +120,5 @@ private:
 
 	bool bIsExiting = false;
 	bool bIsOrderHovered = false;
-	bool bOrderButtonEnabled = true;
 	bool bAnimateOnItemSet = true;
 };

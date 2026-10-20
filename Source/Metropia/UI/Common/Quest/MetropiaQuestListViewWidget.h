@@ -2,9 +2,11 @@
 * [261006] 퀘스트 목록 위젯 베이스 클래스 추가 (ListView_Quest 바인딩)
 * [261006] 퀘스트 서브시스템 OnQuestUpdated에 바인딩해 변경 시에만 목록 갱신
 * [261015] 현재 레벨 종류와 DT DisplayLevel이 일치하는 퀘스트만 표시
+* [261016] 퀘스트별 데이터 객체 유지로 엔트리 추가 시 FadeIn, 제거 직전 FadeOut 재생
 */
 // @date 2026-10-06
 // @date 2026-10-15
+// @date 2026-10-16
 #pragma once
 
 #include "CoreMinimal.h"
@@ -13,6 +15,7 @@
 #include "MetropiaQuestListViewWidget.generated.h"
 
 class UListView;
+class UMetropiaQuestEntryData;
 class UMetropiaQuestSubsystem;
 
 /**
@@ -42,5 +45,15 @@ private:
 	// 현재 GameMode 종류로 Dungeon/Cooking을 구분한다. 다른 레벨이면 거짓.
 	bool TryGetCurrentDisplayLevel(EMetropiaQuestDisplayLevel& OutLevel) const;
 
+	// 플로우가 퀘스트를 제거하기 직전에 호출된다. 보이는 퀘스트면 엔트리의 FadeOut을 재생하고,
+	// 이 목록에 없는 퀘스트면 연출할 것이 없으므로 바로 종료를 알린다.
+	UFUNCTION()
+	void HandleQuestFadeOutStarted(FName QuestId);
+
 	TWeakObjectPtr<UMetropiaQuestSubsystem> QuestSubsystem;
+
+	// 현재 목록의 아이템. 퀘스트마다 한 번 만들어 유지하므로 새 퀘스트만 엔트리가 추가되어 FadeIn이 재생되고,
+	// FadeOut 시작 시 퀘스트 ID로 엔트리 위젯을 찾는 데도 쓴다.
+	UPROPERTY(Transient)
+	TMap<FName, TObjectPtr<UMetropiaQuestEntryData>> EntryDataByQuestId;
 };

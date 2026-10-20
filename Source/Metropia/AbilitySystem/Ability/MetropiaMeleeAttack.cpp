@@ -104,20 +104,20 @@ bool UMetropiaMeleeAttack::CanActivateAbility(
 	const bool bSuperCanActivate = Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags);
 	const bool bHasEquippedMeleeWeapon = HasEquippedMeleeWeapon(ActorInfo);
 	const bool bCanActivate = bSuperCanActivate && bHasEquippedMeleeWeapon;
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Melee][CanActivate] ability=%s class=%s super=%s hasMeleeWeapon=%s result=%s startupInput=%s priority=%d blockedTags=%s avatar=%s owner=%s"),
-		*GetNameSafe(this),
-		*GetNameSafe(GetClass()),
-		*MetropiaMeleeAttackTags::BoolString(bSuperCanActivate),
-		*MetropiaMeleeAttackTags::BoolString(bHasEquippedMeleeWeapon),
-		*MetropiaMeleeAttackTags::BoolString(bCanActivate),
-		*MetropiaMeleeAttackTags::TagString(StartupInputTag),
-		InputActivationPriority,
-		*ActivationBlockedTags.ToStringSimple(),
-		*GetNameSafe(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr),
-		*GetNameSafe(ActorInfo ? ActorInfo->OwnerActor.Get() : nullptr));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Melee][CanActivate] ability=%s class=%s super=%s hasMeleeWeapon=%s result=%s startupInput=%s priority=%d blockedTags=%s avatar=%s owner=%s"),
+		// *GetNameSafe(this),
+		// *GetNameSafe(GetClass()),
+		// *MetropiaMeleeAttackTags::BoolString(bSuperCanActivate),
+		// *MetropiaMeleeAttackTags::BoolString(bHasEquippedMeleeWeapon),
+		// *MetropiaMeleeAttackTags::BoolString(bCanActivate),
+		// *MetropiaMeleeAttackTags::TagString(StartupInputTag),
+		// InputActivationPriority,
+		// *ActivationBlockedTags.ToStringSimple(),
+		// *GetNameSafe(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr),
+		// *GetNameSafe(ActorInfo ? ActorInfo->OwnerActor.Get() : nullptr));
 	return bCanActivate;
 }
 
@@ -133,18 +133,18 @@ void UMetropiaMeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Hand
                                         const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo,
                                         const FGameplayEventData* TriggerEventData)
 {
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Melee][Activate] begin ability=%s class=%s avatar=%s authoritative=%s comboTagCount=%d currentCombo=%d startupInput=%s priority=%d"),
-		*GetNameSafe(this),
-		*GetNameSafe(GetClass()),
-		*GetNameSafe(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr),
-		*MetropiaMeleeAttackTags::BoolString(ActorInfo && ActorInfo->AvatarActor.IsValid() && ActorInfo->AvatarActor->HasAuthority()),
-		ComboMontageTags.Num(),
-		CurrentComboIndex,
-		*MetropiaMeleeAttackTags::TagString(StartupInputTag),
-		InputActivationPriority);
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Melee][Activate] begin ability=%s class=%s avatar=%s authoritative=%s comboTagCount=%d currentCombo=%d startupInput=%s priority=%d"),
+		// *GetNameSafe(this),
+		// *GetNameSafe(GetClass()),
+		// *GetNameSafe(ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr),
+		// *MetropiaMeleeAttackTags::BoolString(ActorInfo && ActorInfo->AvatarActor.IsValid() && ActorInfo->AvatarActor->HasAuthority()),
+		// ComboMontageTags.Num(),
+		// CurrentComboIndex,
+		// *MetropiaMeleeAttackTags::TagString(StartupInputTag),
+		// InputActivationPriority);
 
 	if (!IsEquippedWeapon())
 	{
@@ -160,7 +160,7 @@ void UMetropiaMeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][Activate] CommitAbility succeeded"));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][Activate] CommitAbility succeeded"));
 
 	if (ComboMontageTags.Num() == 0)
 	{
@@ -171,7 +171,7 @@ void UMetropiaMeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 			MetropiaMeleeAttackTags::ResolveTag(GameplayTags.Montage_Attack_3, TEXT("Montage.Attack.3"))
 		};
 		ComboMontageTags.RemoveAll([](const FGameplayTag& Tag) { return !Tag.IsValid(); });
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][Activate] initialized combo montage tags count=%d"), ComboMontageTags.Num());
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][Activate] initialized combo montage tags count=%d"), ComboMontageTags.Num());
 	}
 
 	if (ComboMontageTags.Num() == 0)
@@ -195,7 +195,7 @@ void UMetropiaMeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 		bComboInputBuffered = MetropiaASC->ConsumePendingMeleeComboInput(CurrentSpecHandle);
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][Activate] play combo montage buffered=%s comboIndex=%d"), *MetropiaMeleeAttackTags::BoolString(bComboInputBuffered), CurrentComboIndex);
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][Activate] play combo montage buffered=%s comboIndex=%d"), *MetropiaMeleeAttackTags::BoolString(bComboInputBuffered), CurrentComboIndex);
 
 	PlayComboMontage();
 }
@@ -203,18 +203,18 @@ void UMetropiaMeleeAttack::ActivateAbility(const FGameplayAbilitySpecHandle Hand
 void UMetropiaMeleeAttack::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
 {
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Melee][EndAbility] ability=%s class=%s replicate=%s cancelled=%s comboIndex=%d buffered=%s canQueue=%s expired=%s"),
-		*GetNameSafe(this),
-		*GetNameSafe(GetClass()),
-		*MetropiaMeleeAttackTags::BoolString(bReplicateEndAbility),
-		*MetropiaMeleeAttackTags::BoolString(bWasCancelled),
-		CurrentComboIndex,
-		*MetropiaMeleeAttackTags::BoolString(bComboInputBuffered),
-		*MetropiaMeleeAttackTags::BoolString(bCanQueueNextCombo),
-		*MetropiaMeleeAttackTags::BoolString(bComboWindowExpired));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Melee][EndAbility] ability=%s class=%s replicate=%s cancelled=%s comboIndex=%d buffered=%s canQueue=%s expired=%s"),
+		// *GetNameSafe(this),
+		// *GetNameSafe(GetClass()),
+		// *MetropiaMeleeAttackTags::BoolString(bReplicateEndAbility),
+		// *MetropiaMeleeAttackTags::BoolString(bWasCancelled),
+		// CurrentComboIndex,
+		// *MetropiaMeleeAttackTags::BoolString(bComboInputBuffered),
+		// *MetropiaMeleeAttackTags::BoolString(bCanQueueNextCombo),
+		// *MetropiaMeleeAttackTags::BoolString(bComboWindowExpired));
 	UnbindMontageDelegates();
 	ClearComboWindowTimers();
 
@@ -230,7 +230,7 @@ void UMetropiaMeleeAttack::EndAbility(const FGameplayAbilitySpecHandle Handle, c
 void UMetropiaMeleeAttack::InputPressed(const FGameplayAbilitySpecHandle Handle,
 	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo)
 {
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][InputPressed] ability=%s active=%s comboIndex=%d"), *GetNameSafe(this), *MetropiaMeleeAttackTags::BoolString(IsActive()), CurrentComboIndex);
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][InputPressed] ability=%s active=%s comboIndex=%d"), *GetNameSafe(this), *MetropiaMeleeAttackTags::BoolString(IsActive()), CurrentComboIndex);
 	Super::InputPressed(Handle, ActorInfo, ActivationInfo);
 	HandleComboInput();
 }
@@ -244,12 +244,12 @@ void UMetropiaMeleeAttack::HandleComboInput()
 {
 	if (!CanBufferComboInput())
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][ComboInput] cannot buffer combo currentCombo=%d tagCount=%d expired=%s"), CurrentComboIndex, ComboMontageTags.Num(), *MetropiaMeleeAttackTags::BoolString(bComboWindowExpired));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][ComboInput] cannot buffer combo currentCombo=%d tagCount=%d expired=%s"), CurrentComboIndex, ComboMontageTags.Num(), *MetropiaMeleeAttackTags::BoolString(bComboWindowExpired));
 		return;
 	}
 
 	bComboInputBuffered = true;
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][ComboInput] buffered canQueue=%s currentCombo=%d"), *MetropiaMeleeAttackTags::BoolString(bCanQueueNextCombo), CurrentComboIndex);
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][ComboInput] buffered canQueue=%s currentCombo=%d"), *MetropiaMeleeAttackTags::BoolString(bCanQueueNextCombo), CurrentComboIndex);
 
 	if (bCanQueueNextCombo)
 	{
@@ -260,7 +260,7 @@ void UMetropiaMeleeAttack::HandleComboInput()
 bool UMetropiaMeleeAttack::IsEquippedWeapon()
 {
 	const bool bIsEquippedWeapon = HasEquippedMeleeWeapon(GetCurrentActorInfo());
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][IsEquippedWeapon] result=%s"), *MetropiaMeleeAttackTags::BoolString(bIsEquippedWeapon));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][IsEquippedWeapon] result=%s"), *MetropiaMeleeAttackTags::BoolString(bIsEquippedWeapon));
 	return bIsEquippedWeapon;
 }
 
@@ -280,7 +280,7 @@ bool UMetropiaMeleeAttack::HasEquippedMeleeWeapon(const FGameplayAbilityActorInf
 		return false;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] inventory=%s equippedCount=%d weaponTag=%s"), *GetNameSafe(InventoryComponent), InventoryComponent->GetEquippedItems().Num(), *WeaponItemType.ToString());
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] inventory=%s equippedCount=%d weaponTag=%s"), *GetNameSafe(InventoryComponent), InventoryComponent->GetEquippedItems().Num(), *WeaponItemType.ToString());
 	bool bHasMeleeWeapon = false;
 	for (const UInv_InventoryItem* EquippedItem : InventoryComponent->GetEquippedItems())
 	{
@@ -292,39 +292,39 @@ bool UMetropiaMeleeAttack::HasEquippedMeleeWeapon(const FGameplayAbilityActorInf
 
 		const FInv_ItemManifest& ItemManifest = EquippedItem->GetItemManifest();
 		const FInv_WeaponAmmoFragment* AmmoFragment = ItemManifest.GetFragmentOfType<FInv_WeaponAmmoFragment>();
-		UE_LOG(
-			LogGameplayTags,
-			Warning,
-			TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] inspect item=%s itemType=%s hasAmmoFragment=%s rangedFragmentValid=%s"),
-			*GetNameSafe(EquippedItem),
-			*MetropiaMeleeAttackTags::TagString(ItemManifest.GetItemType()),
-			*MetropiaMeleeAttackTags::BoolString(AmmoFragment != nullptr),
-			*MetropiaMeleeAttackTags::BoolString(AmmoFragment && AmmoFragment->IsValidRangedWeapon()));
+		// UE_LOG(
+			// LogGameplayTags,
+			// Warning,
+			// TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] inspect item=%s itemType=%s hasAmmoFragment=%s rangedFragmentValid=%s"),
+			// *GetNameSafe(EquippedItem),
+			// *MetropiaMeleeAttackTags::TagString(ItemManifest.GetItemType()),
+			// *MetropiaMeleeAttackTags::BoolString(AmmoFragment != nullptr),
+			// *MetropiaMeleeAttackTags::BoolString(AmmoFragment && AmmoFragment->IsValidRangedWeapon()));
 		if (AmmoFragment && AmmoFragment->IsValidRangedWeapon())
 		{
-			UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] ranged weapon fragment found, melee=false item=%s ammoType=%s cost=%d"), *GetNameSafe(EquippedItem), *MetropiaMeleeAttackTags::TagString(AmmoFragment->GetAmmoItemType()), AmmoFragment->GetAmmoCostPerShot());
+			// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] ranged weapon fragment found, melee=false item=%s ammoType=%s cost=%d"), *GetNameSafe(EquippedItem), *MetropiaMeleeAttackTags::TagString(AmmoFragment->GetAmmoItemType()), AmmoFragment->GetAmmoCostPerShot());
 			return false;
 		}
 
 		if (ItemManifest.GetItemType().MatchesTag(WeaponItemType))
 		{
-			UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] item type matches weapon tag item=%s"), *GetNameSafe(EquippedItem));
+			// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] item type matches weapon tag item=%s"), *GetNameSafe(EquippedItem));
 			bHasMeleeWeapon = true;
 			continue;
 		}
 
 		if (const FInv_EquipmentFragment* EquipmentFragment = ItemManifest.GetFragmentOfType<FInv_EquipmentFragment>())
 		{
-			UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] equipmentType=%s item=%s"), *MetropiaMeleeAttackTags::TagString(EquipmentFragment->GetEquipmentType()), *GetNameSafe(EquippedItem));
+			// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] equipmentType=%s item=%s"), *MetropiaMeleeAttackTags::TagString(EquipmentFragment->GetEquipmentType()), *GetNameSafe(EquippedItem));
 			if (EquipmentFragment->GetEquipmentType().MatchesTag(WeaponItemType))
 			{
-				UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] equipment type matches weapon tag item=%s"), *GetNameSafe(EquippedItem));
+				// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] equipment type matches weapon tag item=%s"), *GetNameSafe(EquippedItem));
 				bHasMeleeWeapon = true;
 			}
 		}
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] result=%s"), *MetropiaMeleeAttackTags::BoolString(bHasMeleeWeapon));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][HasEquippedMeleeWeapon] result=%s"), *MetropiaMeleeAttackTags::BoolString(bHasMeleeWeapon));
 	return bHasMeleeWeapon;
 }
 
@@ -338,7 +338,7 @@ bool UMetropiaMeleeAttack::HasEquippedMeleeWeapon(const FGameplayAbilityActorInf
 */
 void UMetropiaMeleeAttack::PlayComboMontage()
 {
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][PlayComboMontage] begin comboIndex=%d tagCount=%d"), CurrentComboIndex, ComboMontageTags.Num());
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][PlayComboMontage] begin comboIndex=%d tagCount=%d"), CurrentComboIndex, ComboMontageTags.Num());
 
 	AActor* Avatar = GetAvatarActorFromActorInfo();
 	ACharacter* Character = Cast<ACharacter>(Avatar);
@@ -365,7 +365,7 @@ void UMetropiaMeleeAttack::PlayComboMontage()
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][PlayComboMontage] montage found tag=%s montage=%s socketTag=%s"), *MontageTag.ToString(), *GetNameSafe(MontageTagContainer.Montage), *MetropiaMeleeAttackTags::TagString(MontageTagContainer.SocketTag));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][PlayComboMontage] montage found tag=%s montage=%s socketTag=%s"), *MontageTag.ToString(), *GetNameSafe(MontageTagContainer.Montage), *MetropiaMeleeAttackTags::TagString(MontageTagContainer.SocketTag));
 
 	UAnimInstance* AnimInstance = Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr;
 	if (!AnimInstance)
@@ -394,14 +394,14 @@ void UMetropiaMeleeAttack::PlayComboMontage()
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][PlayComboMontage] Montage_Play succeeded montage=%s result=%f"), *GetNameSafe(MontageTagContainer.Montage), PlayResult);
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][PlayComboMontage] Montage_Play succeeded montage=%s result=%f"), *GetNameSafe(MontageTagContainer.Montage), PlayResult);
 
 	CurrentAnimInstance = AnimInstance;
 	CurrentMontage = MontageTagContainer.Montage;
 	if (FAnimMontageInstance* MontageInstance = AnimInstance->GetActiveInstanceForMontage(MontageTagContainer.Montage))
 	{
 		CurrentMontageInstanceID = MontageInstance->GetInstanceID();
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][PlayComboMontage] active montage instance id=%d"), CurrentMontageInstanceID);
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][PlayComboMontage] active montage instance id=%d"), CurrentMontageInstanceID);
 	}
 	else
 	{
@@ -433,7 +433,7 @@ void UMetropiaMeleeAttack::PlayComboMontage()
 */
 void UMetropiaMeleeAttack::OnAttackMontageEnded(UAnimMontage* Montage, bool bInterrupted)
 {
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][MontageEnded] montage=%s interrupted=%s buffered=%s comboIndex=%d"), *GetNameSafe(Montage), *MetropiaMeleeAttackTags::BoolString(bInterrupted), *MetropiaMeleeAttackTags::BoolString(bComboInputBuffered), CurrentComboIndex);
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][MontageEnded] montage=%s interrupted=%s buffered=%s comboIndex=%d"), *GetNameSafe(Montage), *MetropiaMeleeAttackTags::BoolString(bInterrupted), *MetropiaMeleeAttackTags::BoolString(bComboInputBuffered), CurrentComboIndex);
 
 	UnbindMontageDelegates();
 	ClearComboWindowTimers();
@@ -497,7 +497,7 @@ void UMetropiaMeleeAttack::PerformHitCheck()
 	}
 
 	// 이 로그가 0이면 충돌 자체가 안 잡히는 것
-	UE_LOG(LogTemp, Warning, TEXT("Overlap count: %d"), Overlaps.Num());
+	// UE_LOG(LogTemp, Warning, TEXT("Overlap count: %d"), Overlaps.Num());
 
 	TSet<AActor*> DamagedActors;
 	for (const FOverlapResult& Overlap : Overlaps)
@@ -519,7 +519,7 @@ void UMetropiaMeleeAttack::PerformHitCheck()
 		}
 
 		// 이 로그가 안 찍히면 HitActor 필터에서 걸리는 것
-		UE_LOG(LogTemp, Warning, TEXT("Hit actor: %s"), *HitActor->GetName());
+		// UE_LOG(LogTemp, Warning, TEXT("Hit actor: %s"), *HitActor->GetName());
 
 		DamagedActors.Add(HitActor);
 		CallDamage(HitActor);
@@ -528,19 +528,19 @@ void UMetropiaMeleeAttack::PerformHitCheck()
 
 void UMetropiaMeleeAttack::OnMontageNotifyBeginReceived(FName NotifyName, const FBranchingPointNotifyPayload& BranchingPointNotifyPayload)
 {
-	UE_LOG(
-		LogGameplayTags,
-		Warning,
-		TEXT("[MetropiaGAS][Melee][NotifyBegin] notify=%s payloadInstance=%d expectedInstance=%d currentMontage=%s"),
-		*NotifyName.ToString(),
-		BranchingPointNotifyPayload.MontageInstanceID,
-		CurrentMontageInstanceID,
-		*GetNameSafe(CurrentMontage.Get()));
+	// UE_LOG(
+		// LogGameplayTags,
+		// Warning,
+		// TEXT("[MetropiaGAS][Melee][NotifyBegin] notify=%s payloadInstance=%d expectedInstance=%d currentMontage=%s"),
+		// *NotifyName.ToString(),
+		// BranchingPointNotifyPayload.MontageInstanceID,
+		// CurrentMontageInstanceID,
+		// *GetNameSafe(CurrentMontage.Get()));
 
 	// ComboBegin Notify를 받으면 다음 타 입력 가능 상태로 바꿉니다
 	if (!IsNotifyValid(BranchingPointNotifyPayload))
 	{
-		UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][NotifyBegin] ignored invalid notify instance"));
+		// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][NotifyBegin] ignored invalid notify instance"));
 		return;
 	}
 
@@ -581,7 +581,7 @@ void UMetropiaMeleeAttack::OnMontageNotifyEndReceived(FName NotifyName, const FB
 void UMetropiaMeleeAttack::OpenComboWindow()
 {
 	bCanQueueNextCombo = true;
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][ComboWindow] open comboIndex=%d buffered=%s"), CurrentComboIndex, *MetropiaMeleeAttackTags::BoolString(bComboInputBuffered));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][ComboWindow] open comboIndex=%d buffered=%s"), CurrentComboIndex, *MetropiaMeleeAttackTags::BoolString(bComboInputBuffered));
 
 	if (bComboInputBuffered && CurrentComboIndex + 1 < ComboMontageTags.Num())
 	{
@@ -593,7 +593,7 @@ void UMetropiaMeleeAttack::CloseComboWindow()
 {
 	bCanQueueNextCombo = false;
 	bComboWindowExpired = true;
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][ComboWindow] close comboIndex=%d"), CurrentComboIndex);
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][ComboWindow] close comboIndex=%d"), CurrentComboIndex);
 }
 
 /**
@@ -605,7 +605,7 @@ void UMetropiaMeleeAttack::CloseComboWindow()
 */
 void UMetropiaMeleeAttack::AdvanceComboOrEnd()
 {
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][AdvanceCombo] begin comboIndex=%d tagCount=%d"), CurrentComboIndex, ComboMontageTags.Num());
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][AdvanceCombo] begin comboIndex=%d tagCount=%d"), CurrentComboIndex, ComboMontageTags.Num());
 
 	if (CurrentComboIndex + 1 < ComboMontageTags.Num())
 	{
@@ -626,7 +626,7 @@ void UMetropiaMeleeAttack::AdvanceComboOrEnd()
 		return;
 	}
 
-	UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][AdvanceCombo] no next combo"));
+	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Melee][AdvanceCombo] no next combo"));
 }
 
 bool UMetropiaMeleeAttack::IsNotifyValid(const FBranchingPointNotifyPayload& BranchingPointNotifyPayload) const

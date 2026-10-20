@@ -1,4 +1,6 @@
 /*
+* [261020] 플레이 테스트용 재료 재고 999 채우기 옵션(bUnlimitedIngredientStock) 추가
+* [261016] 설정된 아이템 카탈로그의 DisplayName을 주문 UI에 제공
 * [261015] 영업 종료 시 금액 초기화 전에 설정된 상호작용 퀘스트 완료 통지
 * [261006] 요리 레벨 시작 BGM을 BGM_Cooking_Before로 변경
 * [261006] 요리 레벨에서도 DT_InteractionData가 적용되도록 상호작용 DT 초기화 컴포넌트 추가
@@ -24,6 +26,7 @@
 #include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingClockSubsystem.h"
+#include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
 #include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
 #include "Metropia/Quest/MetropiaQuestSettings.h"
 
@@ -31,6 +34,9 @@ namespace MeropiaCookingGameMode_Private
 {
 	// 하루를 아주 짧게 설정해도 타이머가 프레임당 수십 번 도는 일이 없도록 하한을 둔다.
 	constexpr float MinClockTimerRate = 0.01f;
+
+	// bUnlimitedIngredientStock가 켜졌을 때 재료별로 채우는 재고 개수.
+	constexpr int32 PlayTestIngredientStock = 999;
 }
 
 AMeropiaCookingGameMode::AMeropiaCookingGameMode()
@@ -49,6 +55,13 @@ void AMeropiaCookingGameMode::PostInitializeComponents()
 	{
 		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("PostInit::ItemCatalog Not Exist!!"));
 	}
+}
+
+FText AMeropiaCookingGameMode::FindItemName(FName ItemId) const
+{
+	const FInv_ItemCatalogRow* ItemRow = IsValid(ItemCatalogDataTable) && !ItemId.IsNone()
+		? ItemCatalogDataTable->FindRow<FInv_ItemCatalogRow>(ItemId, TEXT("CookingOrderName"), false) : nullptr;
+	return ItemRow ? ItemRow->DisplayName : FText::GetEmpty();
 }
 
 /**
@@ -130,10 +143,41 @@ void AMeropiaCookingGameMode::BeginPlay()
 		}
 	}
 
+	if (bUnlimitedIngredientStock)
+	{
+		FillIngredientStockForPlayTest();
+	}
+
 	StartClock();
 
 	UMetropiaSoundFunctionLibrary::PlayBGM(this, MetropiaCookingSoundIds::BGM_Before);
 	UMetropiaSoundFunctionLibrary::PlayAMB(this, MetropiaCookingSoundIds::AMB_Kitchen);
+}
+
+/**
+ * @brief 재료 3종의 재고가 999보다 적으면 999가 되도록 채운다.
+ * @details 서브시스템에 설정 API가 없어 AddStock으로 부족분만 더한다. 이미 999 이상이면 그대로 둔다.
+ *          AddStock이 OnStockChanged를 방송하므로 스포너의 재고 표시도 함께 갱신된다.
+ */
+void AMeropiaCookingGameMode::FillIngredientStockForPlayTest() const
+{
+	UGameInstance* OwningGameInstance = GetGameInstance();
+	UMeropiaCookingIngredientStockSubsystem* Stock = IsValid(OwningGameInstance)
+		? OwningGameInstance->GetSubsystem<UMeropiaCookingIngredientStockSubsystem>() : nullptr;
+	if (!IsValid(Stock))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("MeropiaCookingGameMode : IngredientStockSubsystem is unavailable, the play test stock was not filled."));
+		return;
+	}
+
+	for (const EMeropiaCookingIngredientType Type : {
+		EMeropiaCookingIngredientType::Vegetable,
+		EMeropiaCookingIngredientType::Meat,
+		EMeropiaCookingIngredientType::Ectoplasm })
+	{
+		Stock->AddStock(Type, MeropiaCookingGameMode_Private::PlayTestIngredientStock);
+	}
 }
 
 void AMeropiaCookingGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)

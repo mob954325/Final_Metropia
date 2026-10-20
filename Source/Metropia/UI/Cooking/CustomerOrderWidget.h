@@ -1,4 +1,29 @@
 /*
+* [261020] 손님 번호 TextBlock_CustomerNumber의 BindWidget 및 갱신 함수 추가
+* @date 2026-10-20
+*/
+
+/*
+* [261020] 주문 표시 시 재생할 팝업 애니메이션(Anim_Popup) 선택 바인딩 추가
+* @date 2026-10-20
+*/
+
+/*
+* [261016] 주문 아이콘 누름·뗌 연출용 BP 이벤트(OnOrderPressed/OnOrderReleased) 추가
+* @date 2026-10-16
+*/
+
+/*
+* [261016] 직접 배치한 WBP_ServeButton의 클릭과 서빙 가능 상태를 고객 주문에 연결
+* @date 2026-10-16
+*/
+
+/*
+* [261016] 원형 주문 아이콘의 음식 이미지·인내심 게이지 바인딩 및 기존 엔트리 선택 바인딩
+* @date 2026-10-16
+*/
+
+/*
 * [261006] 음식 소지 여부에 따른 HitTest 차단과 주문 버튼 활성 상태 동기화
 * @date 2026-10-06
 */
@@ -20,6 +45,11 @@ class AMeropiaCookingPlayerController;
 class AMetropiaCookingCustomerCharacter;
 class UMetropiaOrderEntryWidget;
 class UOrderEntryObject;
+class UImage;
+class UWidgetAnimation;
+class UTextBlock;
+class UMetropiaThrottleBarWidget;
+class UMetropiaServeButtonWidget;
 
 DECLARE_MULTICAST_DELEGATE(FOnCustomerOrderHidden);
 
@@ -57,20 +87,51 @@ protected:
 	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual FReply NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
+	/* @Briefs 서빙 가능한 좌클릭을 눌렀을 때 호출된다. 눌림 연출용. */
+	UFUNCTION(BlueprintImplementableEvent, Category="Cooking|Customer|Order")
+	void OnOrderPressed();
+
+	/* @Briefs OnOrderPressed 이후 같은 아이콘 위에서 좌클릭을 뗐을 때 서빙 직전에 호출된다. 눌림 복귀 연출용. */
+	UFUNCTION(BlueprintImplementableEvent, Category="Cooking|Customer|Order")
+	void OnOrderReleased();
+
 	// 주문 목록(HUD)과 같은 엔트리 위젯을 손님 머리 위에서도 쓴다.
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	// [261016] 원형 아이콘에서는 제거하며 기존 엔트리를 쓰는 BP만 선택적으로 연결한다.
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
 	TObjectPtr<UMetropiaOrderEntryWidget> OrderEntryWidget;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	TObjectPtr<UTextBlock> TextBlock_CustomerNumber;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
+	TObjectPtr<UImage> Image_FoodIcon;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
+	TObjectPtr<UMetropiaThrottleBarWidget> ThrottleBar_Patience;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
+	TObjectPtr<UMetropiaServeButtonWidget> WBP_ServeButton;
+
+	// 주문이 표시될 때(ShowOrder) 재생한다. BP에 같은 이름의 애니메이션이 없으면 건너뛴다.
+	UPROPERTY(BlueprintReadOnly, Transient, meta=(BindWidgetAnimOptional))
+	TObjectPtr<UWidgetAnimation> Anim_Popup;
 
 private:
 	AMeropiaCookingPlayerController* GetCookingPlayerController() const;
 	bool HasHeldFood() const;
 	void RefreshInteractionState();
+	int32 RefreshCustomerNumber();
 	void HandlePresentationFinished(bool bExitAnimation);
+
+	UFUNCTION()
+	void HandleServeButtonClicked();
 
 	bool bOrderShown = false;
 	bool bPresentationTransitioning = false;
+	bool bOrderPressed = false;
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<AMetropiaCookingCustomerCharacter> Customer;

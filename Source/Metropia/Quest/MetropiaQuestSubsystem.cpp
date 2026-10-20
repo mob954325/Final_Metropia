@@ -6,6 +6,7 @@
 * [261015] 상호작용 퀘스트의 외부 완료·미완료 설정 처리
 * [261015] 카테고리 중복 발급 차단 및 완료 유지 중 외부 변경·제거 차단
 * [261015] 몬스터 처치 통지와 인벤토리 보유 수량 기반 아이템 퀘스트 갱신
+* [261016] 제거 전 FadeOut 연출 시작·종료 알림 전달
 */
 // @date 2026-10-01
 // @date 2026-10-06
@@ -158,6 +159,16 @@ bool UMetropiaQuestSubsystem::SetQuestFinished(FName QuestId, bool bFinished)
 int32 UMetropiaQuestSubsystem::NotifyQuestTriggerReached(FName TriggerId)
 {
 	return CompleteEventQuests(EMetropiaQuestCompleteType::REACH_POSITION, TriggerId, GetActiveQuests());
+}
+
+void UMetropiaQuestSubsystem::NotifyQuestFadeOutStarted(FName QuestId)
+{
+	OnQuestFadeOutStarted.Broadcast(QuestId);
+}
+
+void UMetropiaQuestSubsystem::NotifyQuestFadeOutFinished(FName QuestId)
+{
+	OnQuestFadeOutFinished.Broadcast(QuestId);
 }
 
 int32 UMetropiaQuestSubsystem::NotifyMonsterKilled(FGameplayTag MonsterTag)

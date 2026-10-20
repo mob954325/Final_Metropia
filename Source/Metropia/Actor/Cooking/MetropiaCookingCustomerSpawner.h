@@ -7,6 +7,7 @@
 * [261013] 에디터 PIE 테스트용 bSkipFirstVisitRestriction 디버그 플래그 추가
 * [261013] 영업 라운드 중 A/D 이동에 쓸 MoveStopPoints 추가
 * [261014] 손님 스폰 간격을 랜덤으로 조절하는 SpawnDelayMin/SpawnDelayMax, bSpawnFirstCustomerImmediately 추가
+* [261019] 두 번째 손님 클래스 SecondCustomerClass와 스폰 확률 SecondCustomerSpawnChance 추가
 */
 
 #pragma once
@@ -78,9 +79,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TArray<FMetropiaCookingOrderDef> CookingOrders;
 	
+	// 기본 손님 클래스. SecondCustomerClass가 당첨되지 않았을 때 스폰된다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner")
-	TSubclassOf<AMetropiaCookingCustomerCharacter> CustomerClass;	
-	
+	TSubclassOf<AMetropiaCookingCustomerCharacter> CustomerClass;
+
+	// 두 번째 손님 클래스. 비어 있으면 항상 CustomerClass만 스폰한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner")
+	TSubclassOf<AMetropiaCookingCustomerCharacter> SecondCustomerClass;
+
+	// 손님을 스폰할 때 SecondCustomerClass가 선택될 확률 (0.0 ~ 1.0). 0이면 CustomerClass만, 1이면 SecondCustomerClass만 스폰한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", ClampMax="1.0", UIMin="0.0", UIMax="1.0"))
+	float SecondCustomerSpawnChance = 0.5f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TObjectPtr<ATargetPoint> SpawnSceneComponent; // 월드에서 지정한다.
 	
@@ -127,6 +137,8 @@ private:
 	void ScheduleNextSpawn();
 	// [SpawnDelayMin, SpawnDelayMax] 사이의 랜덤 스폰 딜레이(초). 0초 타이머는 등록되지 않으므로 항상 0보다 크다.
 	float GetRandomSpawnDelay() const;
+	// SecondCustomerSpawnChance에 따라 이번에 스폰할 손님 클래스를 고른다. 둘 중 하나만 설정돼 있으면 그 클래스를 쓴다.
+	TSubclassOf<AMetropiaCookingCustomerCharacter> PickRandomCustomerClass() const;
 	bool TryGetRandomOrder(FMetropiaCookingOrderDef& OutOrder) const;
 	// 대기 중인 손님들이 아직 서빙받지 못한 주문들이 요구하는 재고 합계
 	TMap<EMeropiaCookingIngredientType, int32> CollectOutstandingStockDemand() const;
