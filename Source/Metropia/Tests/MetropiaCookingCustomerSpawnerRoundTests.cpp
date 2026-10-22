@@ -4,11 +4,18 @@
 #include "Engine/Engine.h"
 #include "Engine/BlockingVolume.h"
 #include "Components/BrushComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/TargetPoint.h"
+#include "GameFramework/Character.h"
+#include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingCustomerTableActor.h"
+#include "Metropia/Actor/Cooking/MetropiaCookingShutterActor.h"
 #include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
+#include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
 #include "Metropia/UI/Cooking/MetropiaCookingResultWidget.h"
 #include "TimerManager.h"
 
@@ -355,6 +362,477 @@ bool FMetropiaCookingCustomerSpawnerDepartureDelayTest::RunTest(const FString& P
 	TestEqual(TEXT("A second departure keeps the existing delay timer"),
 		Fixture.World->GetTimerManager().GetTimerRemaining(Fixture.Spawner->SpawnDelayTimerHandle),
 		RemainingAfterAdvance);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerEarlyStopTest,
+	"Metropia.Cooking.CustomerSpawner.EarlyStopPreservesRoundAndRejectsDepartureRestart",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerEarlyStopTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+	Fixture.Spawner->SpawnDuration = 10.0f;
+	Fixture.Spawner->SpawnStopRemainingSeconds = 3.0f;
+	Fixture.Spawner->bSpawnFirstCustomerImmediately = false;
+	Fixture.Spawner->SpawnDelayMin = 9.0f;
+	Fixture.Spawner->SpawnDelayMax = 9.0f;
+	Fixture.Spawner->TableActors.Add(Fixture.World->SpawnActor<AMeropiaCookingCustomerTableActor>());
+	Fixture.Spawner->StartSpawning();
+	AMetropiaCookingCustomerCharacter* Customer = Fixture.World->SpawnActor<AMetropiaCookingCustomerCharacter>();
+	Fixture.Spawner->SpawnedCustomers.Add(Customer);
+	Fixture.Advance(6.0f);
+	TestTrue(TEXT("Spawning is allowed before Duration minus N"), Fixture.Spawner->bSpawningActive);
+	Fixture.Advance(1.01f);
+	TestTrue(TEXT("Spawn window expires at Duration minus N"), Fixture.Spawner->bSpawnTimeElapsed);
+	TestFalse(TEXT("Early stop disables spawning"), Fixture.Spawner->bSpawningActive);
+	TestFalse(TEXT("Early stop cancels the pending spawn"),
+		Fixture.World->GetTimerManager().TimerExists(Fixture.Spawner->SpawnDelayTimerHandle));
+	TestTrue(TEXT("Business remains active after early stop"), Fixture.Spawner->bRoundActive);
+	TestNull(TEXT("Early stop does not show results"), Fixture.Spawner->ResultWidget.Get());
+	TestFalse(TEXT("Existing customers remain after early stop"), Customer->IsActorBeingDestroyed());
+	TestTrue(TEXT("Business end timer retains its original deadline"), FMath::IsNearlyEqual(
+		Fixture.World->GetTimerManager().GetTimerRemaining(Fixture.Spawner->SpawnEndTimer), 2.99f, 0.01f));
+
+	// 손님 퇴장 알림이 도착해도 마감된 스폰을 다시 시작할 수 없다.
+	struct FDepartureParameters
+	{
+		AMetropiaCookingCustomerCharacter* Character;
+	} DepartureParameters{Customer};
+	Fixture.Spawner->ProcessEvent(Fixture.Spawner->FindFunctionChecked(TEXT("OnCustomerDestroyed")),
+		&DepartureParameters);
+	TestFalse(TEXT("Departure cannot resume expired spawning"), Fixture.Spawner->bSpawningActive);
+	TestFalse(TEXT("Departure cannot schedule another spawn"),
+		Fixture.World->GetTimerManager().TimerExists(Fixture.Spawner->SpawnDelayTimerHandle));
+	Fixture.Advance(3.0f);
+	TestFalse(TEXT("Business ends at the original deadline"), Fixture.Spawner->bRoundActive);
+	TestNotNull(TEXT("Results appear at the original deadline"), Fixture.Spawner->ResultWidget.Get());
+	TestFalse(TEXT("Business end clears the stop timer"),
+		Fixture.World->GetTimerManager().TimerExists(Fixture.Spawner->SpawnStopTimer));
+
+	Fixture.Spawner->ResultWidget->RemoveFromParent();
+	Fixture.Spawner->StartSpawning();
+	TestFalse(TEXT("Next round resets the expired state"), Fixture.Spawner->bSpawnTimeElapsed);
+	TestTrue(TEXT("Next round schedules spawning again"),
+		Fixture.World->GetTimerManager().TimerExists(Fixture.Spawner->SpawnDelayTimerHandle));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerImmediateStopTest,
+	"Metropia.Cooking.CustomerSpawner.StopRemainingAtLeastDurationBlocksFirstSpawn",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerImmediateStopTest::RunTest(const FString& Parameters)
+{
+	for (const float StopRemaining : {10.0f, 15.0f})
+	{
+		for (const bool bImmediate : {false, true})
+		{
+			MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+			Fixture.Spawner->SpawnDuration = 10.0f;
+			Fixture.Spawner->SpawnStopRemainingSeconds = StopRemaining;
+			Fixture.Spawner->bSpawnFirstCustomerImmediately = bImmediate;
+			Fixture.Spawner->StartSpawning();
+			TestTrue(TEXT("N at least Duration closes the spawn window immediately"), Fixture.Spawner->bSpawnTimeElapsed);
+			TestFalse(TEXT("First spawn is disabled"), Fixture.Spawner->bSpawningActive);
+			TestTrue(TEXT("No customer was spawned"), Fixture.Spawner->SpawnedCustomers.IsEmpty());
+			TestFalse(TEXT("First spawn has no pending delay"),
+				Fixture.World->GetTimerManager().TimerExists(Fixture.Spawner->SpawnDelayTimerHandle));
+			TestFalse(TEXT("No zero or negative stop timer is registered"),
+				Fixture.World->GetTimerManager().TimerExists(Fixture.Spawner->SpawnStopTimer));
+			TestTrue(TEXT("Business continues for its full duration"), Fixture.Spawner->bRoundActive);
+			TestNull(TEXT("Immediate spawn stop does not show results"), Fixture.Spawner->ResultWidget.Get());
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerStopRemainingDefaultTest,
+	"Metropia.Cooking.CustomerSpawner.ZeroOrNegativeStopRemainingPreservesFullSpawnWindow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerStopRemainingDefaultTest::RunTest(const FString& Parameters)
+{
+	for (const float StopRemaining : {0.0f, -3.0f})
+	{
+		MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+		TestEqual(TEXT("Default stop remaining preserves existing behavior"), Fixture.Spawner->SpawnStopRemainingSeconds, 0.0f);
+		Fixture.Spawner->SpawnDuration = 10.0f;
+		Fixture.Spawner->SpawnStopRemainingSeconds = StopRemaining;
+		Fixture.Spawner->bSpawnFirstCustomerImmediately = false;
+		Fixture.Spawner->SpawnDelayMin = 20.0f;
+		Fixture.Spawner->SpawnDelayMax = 20.0f;
+		Fixture.Spawner->StartSpawning();
+		TestEqual(TEXT("Stop timer uses the full duration for zero or negative N"),
+			Fixture.World->GetTimerManager().GetTimerRemaining(Fixture.Spawner->SpawnStopTimer), 10.0f);
+		Fixture.Advance(9.0f);
+		TestTrue(TEXT("Spawning remains enabled before business ends"), Fixture.Spawner->bSpawningActive);
+		Fixture.Advance(1.01f);
+		TestFalse(TEXT("Spawning stops at business end"), Fixture.Spawner->bSpawningActive);
+		TestFalse(TEXT("Business end clears the stop timer even at the same deadline"),
+			Fixture.World->GetTimerManager().TimerExists(Fixture.Spawner->SpawnStopTimer));
+	}
+	return true;
+}
+
+namespace MetropiaCookingCustomerSpawnerTimingTests
+{
+// 요리 레벨 방문 횟수를 가진 GameInstance 위에 스포너를 둔다. 월드를 직접 만드는 FScopedRound에는 GameInstance가 없다.
+struct FScopedTimingSession
+{
+	FEditorScriptExecutionGuard ScriptExecutionGuard;
+	UGameInstance* GameInstance = NewObject<UGameInstance>(GEngine);
+	UWorld* World = nullptr;
+	UMetropiaGameProgressSubsystem* Progress = nullptr;
+	AMetropiaCookingCustomerSpawner* Spawner = nullptr;
+
+	FScopedTimingSession()
+	{
+		GameInstance->InitializeStandalone();
+		World = GameInstance->GetWorld();
+		Progress = GameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>();
+		Spawner = World->SpawnActor<AMetropiaCookingCustomerSpawner>();
+	}
+
+	~FScopedTimingSession()
+	{
+		GameInstance->Shutdown();
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+	}
+};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerFirstStartTimingTest,
+	"Metropia.Cooking.CustomerSpawner.FirstCookingVisitUsesFirstStartTiming",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerFirstStartTimingTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerTimingTests::FScopedTimingSession Fixture;
+	TestNotNull(TEXT("Progress subsystem exists"), Fixture.Progress);
+	if (!Fixture.Progress)
+	{
+		return false;
+	}
+
+	// 두 방문의 값을 서로 다르게 두고, 첫 시작 값은 지연 스폰으로 둬서 타이머로 관찰한다.
+	Fixture.Spawner->FirstStartTiming.SpawnDuration = 30.0f;
+	Fixture.Spawner->FirstStartTiming.SpawnDelayMin = 1.5f;
+	Fixture.Spawner->FirstStartTiming.SpawnDelayMax = 1.5f;
+	Fixture.Spawner->FirstStartTiming.bSpawnFirstCustomerImmediately = false;
+	Fixture.Spawner->SpawnDuration = 100.0f;
+	Fixture.Spawner->SpawnDelayMin = 4.0f;
+	Fixture.Spawner->SpawnDelayMax = 4.0f;
+	Fixture.Spawner->bSpawnFirstCustomerImmediately = false;
+
+	Fixture.Progress->RegisterCookingLevelVisit();
+	TestTrue(TEXT("Setup is the first cooking visit"), Fixture.Progress->IsFirstCookingLevelVisit());
+	Fixture.Spawner->StartSpawning();
+	TestEqual(TEXT("First visit uses the first-start business duration"),
+		Fixture.World->GetTimerManager().GetTimerRemaining(Fixture.Spawner->SpawnEndTimer), 30.0f);
+	TestTrue(TEXT("First visit delays the first customer"),
+		Fixture.World->GetTimerManager().TimerExists(Fixture.Spawner->SpawnDelayTimerHandle));
+	TestEqual(TEXT("First visit uses the first-start spawn delay"),
+		Fixture.World->GetTimerManager().GetTimerRemaining(Fixture.Spawner->SpawnDelayTimerHandle), 1.5f);
+
+	// 영업을 끝내고 두 번째 방문의 장사를 시작한다. 비공개 UFUNCTION은 ProcessEvent로 호출해 영업 종료 타이머를 대신한다.
+	Fixture.Spawner->ProcessEvent(Fixture.Spawner->FindFunctionChecked(TEXT("HandleOnSpawnEnd")), nullptr);
+	TestFalse(TEXT("First business round has ended"), Fixture.Spawner->bRoundActive);
+
+	Fixture.Progress->RegisterCookingLevelVisit();
+	TestFalse(TEXT("Setup is no longer the first cooking visit"), Fixture.Progress->IsFirstCookingLevelVisit());
+	Fixture.Spawner->StartSpawning();
+	TestEqual(TEXT("Later visit uses the regular business duration"),
+		Fixture.World->GetTimerManager().GetTimerRemaining(Fixture.Spawner->SpawnEndTimer), 100.0f);
+	TestEqual(TEXT("Later visit uses the regular spawn delay"),
+		Fixture.World->GetTimerManager().GetTimerRemaining(Fixture.Spawner->SpawnDelayTimerHandle), 4.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerShutterTest,
+	"Metropia.Cooking.CustomerSpawner.ShuttersOpenDuringBusinessAndCloseAfterExit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerShutterTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+	AMetropiaCookingShutterActor* First = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	AMetropiaCookingShutterActor* Second = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	Fixture.Spawner->ShutterActors.Add(First);
+	Fixture.Spawner->ShutterActors.Add(Second);
+	// 비어 있는 칸과 파괴된 셔터가 섞여 있어도 나머지 셔터는 전환되어야 한다.
+	Fixture.Spawner->ShutterActors.Add(nullptr);
+	Fixture.Spawner->ShutterActors.Add(Fixture.World->SpawnActor<AMetropiaCookingShutterActor>());
+	Fixture.Spawner->ShutterActors.Last()->Destroy();
+
+	Fixture.Spawner->DispatchBeginPlay();
+	TestTrue(TEXT("Shutters are active before business starts"), First->IsShutterActive() && Second->IsShutterActive());
+
+	Fixture.Spawner->StartSpawning();
+	TestFalse(TEXT("Business start deactivates the first shutter"), First->IsShutterActive());
+	TestFalse(TEXT("Business start deactivates every shutter"), Second->IsShutterActive());
+
+	Fixture.Advance(0.11f);
+	TestFalse(TEXT("Business end alone keeps the shutters open until the result is confirmed"),
+		First->IsShutterActive());
+	TestNotNull(TEXT("Business end shows the result"), Fixture.Spawner->ResultWidget.Get());
+	TestTrue(TEXT("The spawner listens for the result confirmation"),
+		Fixture.Spawner->ResultWidget->OnCookingExit.IsBound());
+
+	// 종료 시퀀스가 지정되지 않은 레벨은 확인 버튼 즉시 셔터를 활성화한다.
+	Fixture.Spawner->ResultWidget->OnCookingExit.Broadcast(false, 0);
+	TestTrue(TEXT("Confirming the result activates the first shutter"), First->IsShutterActive());
+	TestTrue(TEXT("Confirming the result activates every shutter"), Second->IsShutterActive());
+	TestFalse(TEXT("Missing sequence does not leave the spawner locked"), Fixture.Spawner->bExitSequencePlaying);
+
+	Fixture.Spawner->ResultWidget->RemoveFromParent();
+	Fixture.Spawner->StartSpawning();
+	TestFalse(TEXT("Next business round deactivates the shutters again"), First->IsShutterActive());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerSkipRestrictionShutterTest,
+	"Metropia.Cooking.CustomerSpawner.SkipFirstVisitRestrictionStartsWithShuttersInactive",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerSkipRestrictionShutterTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+	AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	Fixture.Spawner->ShutterActors.Add(Shutter);
+	Fixture.Spawner->bSkipFirstVisitRestriction = true;
+
+	Fixture.Spawner->DispatchBeginPlay();
+	TestFalse(TEXT("Skipping the first visit restriction starts with the shutter inactive"), Shutter->IsShutterActive());
+
+	Fixture.Spawner->StartSpawning();
+	TestFalse(TEXT("Business start keeps the shutter inactive"), Shutter->IsShutterActive());
+
+	// 시작 시에만 비활성화하므로 영업 종료 후에는 정상적으로 활성화된다.
+	Fixture.Advance(0.11f);
+	Fixture.Spawner->ResultWidget->OnCookingExit.Broadcast(false, 0);
+	TestTrue(TEXT("Confirming the result activates the shutter as usual"), Shutter->IsShutterActive());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerLaterVisitShutterTest,
+	"Metropia.Cooking.CustomerSpawner.LaterCookingVisitStartsWithShuttersInactive",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerLaterVisitShutterTest::RunTest(const FString& Parameters)
+{
+	// 첫 방문은 기존처럼 셔터가 켜진 채 시작하고 다음 프레임에 플레이어를 옮긴다.
+	{
+		MetropiaCookingCustomerSpawnerTimingTests::FScopedTimingSession Fixture;
+		if (!TestNotNull(TEXT("Progress subsystem exists"), Fixture.Progress))
+		{
+			return false;
+		}
+		AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+		Fixture.Spawner->ShutterActors.Add(Shutter);
+		Fixture.Progress->RegisterCookingLevelVisit();
+
+		Fixture.Spawner->DispatchBeginPlay();
+		TestTrue(TEXT("The first visit starts with the shutter active"), Shutter->IsShutterActive());
+	}
+
+	// 첫 방문이 아니면 셔터가 꺼진 채 시작하고, 영업 후에는 정상적으로 활성화된다.
+	{
+		MetropiaCookingCustomerSpawnerTimingTests::FScopedTimingSession Fixture;
+		if (!TestNotNull(TEXT("Progress subsystem exists"), Fixture.Progress))
+		{
+			return false;
+		}
+		AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+		Fixture.Spawner->ShutterActors.Add(Shutter);
+		Fixture.Progress->RegisterCookingLevelVisit();
+		Fixture.Progress->RegisterCookingLevelVisit();
+		TestFalse(TEXT("Setup is not the first cooking visit"), Fixture.Progress->IsFirstCookingLevelVisit());
+
+		Fixture.Spawner->DispatchBeginPlay();
+		TestFalse(TEXT("A later visit starts with the shutter inactive"), Shutter->IsShutterActive());
+
+		Fixture.Spawner->ActivateShutters();
+		TestTrue(TEXT("Business end activates the shutter as usual"), Shutter->IsShutterActive());
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerShutterBeginPlayOrderTest,
+	"Metropia.Cooking.CustomerSpawner.ShutterBeginPlayAfterSpawnerKeepsSpawnerDecision",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerShutterBeginPlayOrderTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+	AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	Fixture.Spawner->ShutterActors.Add(Shutter);
+	Fixture.Spawner->bSkipFirstVisitRestriction = true;
+
+	// 레벨에서는 스포너의 BeginPlay가 셔터보다 먼저 올 수 있다. 셔터가 뒤늦게 BeginPlay해도 결정이 유지되어야 한다.
+	Fixture.Spawner->DispatchBeginPlay();
+	TestFalse(TEXT("Spawner turns the shutter off at its BeginPlay"), Shutter->IsShutterActive());
+	Shutter->DispatchBeginPlay();
+	TestFalse(TEXT("Shutter BeginPlay after the spawner does not turn it back on"), Shutter->IsShutterActive());
+	TestTrue(TEXT("The shutter mesh stays hidden"), Shutter->GetShutterMesh()->bHiddenInGame);
+
+	// 반대로 셔터가 먼저 BeginPlay해도 같은 결과여야 한다.
+	AMetropiaCookingShutterActor* EarlyShutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	Fixture.Spawner->ShutterActors.Add(EarlyShutter);
+	EarlyShutter->DispatchBeginPlay();
+	Fixture.Spawner->SetShuttersActive(false);
+	TestFalse(TEXT("Shutter that began first also follows the spawner"), EarlyShutter->IsShutterActive());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerShutterTeleportTest,
+	"Metropia.Cooking.CustomerSpawner.TeleportsPlayerOnFirstShutterActivationAfterBusiness",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerShutterTeleportTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+	AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	Fixture.Spawner->ShutterActors.Add(Shutter);
+	ATargetPoint* Point = Fixture.World->SpawnActor<ATargetPoint>(FVector(500.0, 200.0, 100.0), FRotator::ZeroRotator);
+	Fixture.Spawner->ShutterTeleportPoint = Point;
+
+	ACharacter* Character = Fixture.World->SpawnActor<ACharacter>(FVector(0.0, 0.0, 200.0), FRotator(0.0, 45.0, 0.0));
+	Fixture.PlayerController->Possess(Character);
+	if (!TestTrue(TEXT("The test player is possessed"), Fixture.PlayerController->GetPawn() == Character))
+	{
+		return false;
+	}
+	const FVector Start = Character->GetActorLocation();
+
+	const float HalfHeight = Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector Expected(500.0, 200.0, 100.0 + HalfHeight);
+
+	// 레벨 시작 시 셔터가 활성화되면 BeginPlay 안이 아니라 다음 프레임에 옮긴다.
+	Fixture.Spawner->DispatchBeginPlay();
+	TestTrue(TEXT("BeginPlay itself does not move the player"), Character->GetActorLocation().Equals(Start, 1.0));
+	Fixture.Advance(0.0f);
+	TestTrue(TEXT("The player is moved on the next frame after BeginPlay"),
+		Character->GetActorLocation().Equals(Expected, 1.0));
+	Character->SetActorLocation(Start);
+
+	// 영업 중에 셔터가 비활성화되어도 옮기지 않고, 영업 후 첫 활성화에서 옮긴다.
+	Fixture.Spawner->StartSpawning();
+	TestTrue(TEXT("Business start does not move the player"), Character->GetActorLocation().Equals(Start, 1.0));
+	Fixture.Spawner->ActivateShutters();
+	TestTrue(TEXT("First activation after business moves the player to the point"),
+		Character->GetActorLocation().Equals(Expected, 1.0));
+	TestEqual(TEXT("Teleport keeps the facing"), Character->GetActorRotation().Yaw, 45.0, 0.1);
+	TestTrue(TEXT("The shutter is activated"), Shutter->IsShutterActive());
+
+	// 시퀀스 이벤트 뒤에 안전망이 다시 호출되어도 플레이어를 다시 끌어오지 않는다.
+	const FVector Moved(-300.0, 0.0, 200.0);
+	Character->SetActorLocation(Moved);
+	Fixture.Spawner->ActivateShutters();
+	TestTrue(TEXT("A repeated activation does not teleport again"), Character->GetActorLocation().Equals(Moved, 1.0));
+
+	// 다음 영업을 마치면 다시 옮긴다.
+	Fixture.Spawner->ResultWidget->RemoveFromParent();
+	Fixture.Spawner->StartSpawning();
+	Fixture.Spawner->ActivateShutters();
+	TestTrue(TEXT("The next business teleports the player again"), Character->GetActorLocation().Equals(Expected, 1.0));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerStartTeleportSkippedTest,
+	"Metropia.Cooking.CustomerSpawner.StartTeleportIsSkippedWhenShuttersStartInactiveOrBusinessBegins",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerStartTeleportSkippedTest::RunTest(const FString& Parameters)
+{
+	// 첫 방문 제한을 건너뛰면 셔터가 꺼진 채 시작하므로 옮기지 않는다.
+	{
+		MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+		AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+		Fixture.Spawner->ShutterActors.Add(Shutter);
+		Fixture.Spawner->ShutterTeleportPoint = Fixture.World->SpawnActor<ATargetPoint>(FVector(500.0, 200.0, 100.0), FRotator::ZeroRotator);
+		Fixture.Spawner->bSkipFirstVisitRestriction = true;
+		ACharacter* Character = Fixture.World->SpawnActor<ACharacter>(FVector(0.0, 0.0, 200.0), FRotator::ZeroRotator);
+		Fixture.PlayerController->Possess(Character);
+		const FVector Start = Character->GetActorLocation();
+
+		Fixture.Spawner->DispatchBeginPlay();
+		Fixture.Advance(0.0f);
+		TestFalse(TEXT("The shutter starts inactive with the skip flag"), Shutter->IsShutterActive());
+		TestTrue(TEXT("Skipping the first visit restriction does not move the player"),
+			Character->GetActorLocation().Equals(Start, 1.0));
+	}
+
+	// BeginPlay와 같은 프레임에 영업이 시작되면 셔터가 꺼져 있으므로 다음 프레임에 옮기지 않는다.
+	{
+		MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+		AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+		Fixture.Spawner->ShutterActors.Add(Shutter);
+		Fixture.Spawner->ShutterTeleportPoint = Fixture.World->SpawnActor<ATargetPoint>(FVector(500.0, 200.0, 100.0), FRotator::ZeroRotator);
+		ACharacter* Character = Fixture.World->SpawnActor<ACharacter>(FVector(0.0, 0.0, 200.0), FRotator::ZeroRotator);
+		Fixture.PlayerController->Possess(Character);
+		const FVector Start = Character->GetActorLocation();
+
+		Fixture.Spawner->DispatchBeginPlay();
+		Fixture.Spawner->StartSpawning();
+		Fixture.Advance(0.0f);
+		TestTrue(TEXT("A business started before the next frame keeps the player in place"),
+			Character->GetActorLocation().Equals(Start, 1.0));
+		TestFalse(TEXT("The shutter stays inactive during the business"), Shutter->IsShutterActive());
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerShutterTeleportNoPointTest,
+	"Metropia.Cooking.CustomerSpawner.ShutterActivationWithoutTeleportPointKeepsPlayerInPlace",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerShutterTeleportNoPointTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+	AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	Fixture.Spawner->ShutterActors.Add(Shutter);
+	ACharacter* Character = Fixture.World->SpawnActor<ACharacter>(FVector(0.0, 0.0, 200.0), FRotator::ZeroRotator);
+	Fixture.PlayerController->Possess(Character);
+	const FVector Start = Character->GetActorLocation();
+
+	Fixture.Spawner->StartSpawning();
+	Fixture.Spawner->ActivateShutters();
+	TestTrue(TEXT("No teleport point leaves the player in place"), Character->GetActorLocation().Equals(Start, 1.0));
+	TestTrue(TEXT("The shutter is still activated"), Shutter->IsShutterActive());
+	TestFalse(TEXT("The pending flag is consumed even without a point"), Fixture.Spawner->bShutterTeleportPending);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerExitSequenceLockTest,
+	"Metropia.Cooking.CustomerSpawner.ExitSequenceBlocksNewBusinessUntilFinished",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerExitSequenceLockTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+	AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	Fixture.Spawner->ShutterActors.Add(Shutter);
+	Shutter->SetShutterActive(false);
+
+	// 종료 시퀀스가 재생 중인 상태를 재현한다. 결과창이 닫혀 있어도 새 영업은 시작할 수 없다.
+	Fixture.Spawner->bExitSequencePlaying = true;
+	TestFalse(TEXT("Interaction is rejected during the exit sequence"),
+		Fixture.Spawner->TryWorldInteract_Implementation(Fixture.PlayerController));
+	Fixture.Spawner->StartSpawning();
+	TestFalse(TEXT("Business cannot start during the exit sequence"), Fixture.Spawner->bRoundActive);
+
+	Fixture.Spawner->ProcessEvent(Fixture.Spawner->FindFunctionChecked(TEXT("HandleExitSequenceFinished")), nullptr);
+	TestFalse(TEXT("Finishing the sequence releases the lock"), Fixture.Spawner->bExitSequencePlaying);
+	TestTrue(TEXT("Finishing the sequence activates the shutters"), Shutter->IsShutterActive());
+
+	Shutter->SetShutterActive(false);
+	Fixture.Spawner->ProcessEvent(Fixture.Spawner->FindFunctionChecked(TEXT("HandleExitSequenceFinished")), nullptr);
+	TestFalse(TEXT("A duplicate finish notification is ignored"), Shutter->IsShutterActive());
+
+	Fixture.Spawner->StartSpawning();
+	TestTrue(TEXT("Business can start after the sequence"), Fixture.Spawner->bRoundActive);
 	return true;
 }
 

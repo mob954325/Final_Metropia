@@ -1,14 +1,17 @@
 /*
 * [261006] 보유 재고 개수 복제 및 아이콘 위젯 개수 표시 추가
 * [261016] 완성 음식을 들고 있으면 재고 차감 전에 재료 집기를 막음
+* [261020] 영업 라운드 중에만 재료를 집을 수 있도록 제한
 */
 #include "MetropiaIngredientSpawner.h"
 
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/GameInstance.h"
+#include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
+#include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/UI/Cooking/MetropiaCookingStockIconWidget.h"
@@ -24,6 +27,9 @@ void AMetropiaIngredientSpawner::GetLifetimeReplicatedProps(
 void AMetropiaIngredientSpawner::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// 포커스 표시는 각 머신의 로컬 시각 요소이므로 권한과 상관없이 바인딩한다.
+	BindCustomerSpawner();
 
 	if (HasAuthority())
 	{
@@ -52,6 +58,12 @@ void AMetropiaIngredientSpawner::BeginPlay()
 
 void AMetropiaIngredientSpawner::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (AMetropiaCookingCustomerSpawner* CustomerSpawner = CachedCustomerSpawner.Get())
+	{
+		CustomerSpawner->OnCustomerSpawnStartSignature.RemoveDynamic(this, &ThisClass::HandleCustomerSpawnStart);
+		CustomerSpawner->OnCustomerSpawnEndSignature.RemoveDynamic(this, &ThisClass::HandleCustomerSpawnEnd);
+	}
+
 	if (UGameInstance* GameInstance = GetGameInstance())
 	{
 		if (UMeropiaCookingIngredientStockSubsystem* StockSubsystem =
@@ -66,6 +78,12 @@ void AMetropiaIngredientSpawner::EndPlay(const EEndPlayReason::Type EndPlayReaso
 
 bool AMetropiaIngredientSpawner::TryWorldInteract_Implementation(AActor* Interactor)
 {
+	// 영업 전후에는 재료를 집을 수 없다. 재고 차감이나 아이템 지급보다 먼저 막는다.
+	if (!IsInteractionAllowed())
+	{
+		return false;
+	}
+
 	if (IngredientType == EMeropiaCookingIngredientType::None)
 	{
 		bool isSuccessed = Super::TryWorldInteract_Implementation(Interactor);
@@ -109,6 +127,14 @@ bool AMetropiaIngredientSpawner::TryWorldInteract_Implementation(AActor* Interac
 void AMetropiaIngredientSpawner::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
 {
 	bIsFocused = bFocused;
+	if (!IsInteractionAllowed())
+	{
+		// 영업 중이 아니면 안내 위젯과 포커스 오버레이를 숨긴다.
+		Super::SetInteractionFocused_Implementation(Interactor, false);
+		ApplyStockVisualState();
+		return;
+	}
+
 	if (bOutOfStock)
 	{
 		ApplyStockVisualState();
@@ -116,6 +142,53 @@ void AMetropiaIngredientSpawner::SetInteractionFocused_Implementation(AActor* In
 	}
 
 	Super::SetInteractionFocused_Implementation(Interactor, bFocused);
+}
+
+bool AMetropiaIngredientSpawner::IsInteractionAllowed()
+{
+	BindCustomerSpawner();
+
+	const AMetropiaCookingCustomerSpawner* CustomerSpawner = CachedCustomerSpawner.Get();
+	// 손님 스포너가 없는 레벨(테스트 등)에서는 영업 상태를 알 수 없으므로 제한하지 않는다.
+	return !IsValid(CustomerSpawner) || CustomerSpawner->IsRoundActive();
+}
+
+void AMetropiaIngredientSpawner::BindCustomerSpawner()
+{
+	if (CachedCustomerSpawner.IsValid())
+	{
+		return;
+	}
+
+	AMetropiaCookingCustomerSpawner* CustomerSpawner = Cast<AMetropiaCookingCustomerSpawner>(
+		UGameplayStatics::GetActorOfClass(this, AMetropiaCookingCustomerSpawner::StaticClass()));
+	if (!IsValid(CustomerSpawner))
+	{
+		return;
+	}
+
+	CachedCustomerSpawner = CustomerSpawner;
+	CustomerSpawner->OnCustomerSpawnStartSignature.AddUniqueDynamic(this, &ThisClass::HandleCustomerSpawnStart);
+	CustomerSpawner->OnCustomerSpawnEndSignature.AddUniqueDynamic(this, &ThisClass::HandleCustomerSpawnEnd);
+}
+
+void AMetropiaIngredientSpawner::HandleCustomerSpawnStart(const float Duration)
+{
+	RefreshFocusState();
+}
+
+void AMetropiaIngredientSpawner::HandleCustomerSpawnEnd()
+{
+	RefreshFocusState();
+}
+
+void AMetropiaIngredientSpawner::RefreshFocusState()
+{
+	// 포커스 중인 스포너만 표시가 바뀐다. Interactor는 사용하지 않는다.
+	if (bIsFocused)
+	{
+		SetInteractionFocused_Implementation(nullptr, true);
+	}
 }
 
 void AMetropiaIngredientSpawner::HandleStockChanged(
@@ -198,7 +271,7 @@ void AMetropiaIngredientSpawner::ApplyStockVisualState()
 	}
 	else
 	{
-		SpawnerMesh->SetOverlayMaterial(bIsFocused ? FocusOverlayMaterial : nullptr);
+		SpawnerMesh->SetOverlayMaterial(bIsFocused && IsInteractionAllowed() ? FocusOverlayMaterial : nullptr);
 	}
 }
 

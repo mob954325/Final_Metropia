@@ -13,6 +13,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
 #include "SocketSubsystem.h"
+#include "Blueprint/UserWidget.h"
 
 void UMetropiaGameInstance::Init()
 {

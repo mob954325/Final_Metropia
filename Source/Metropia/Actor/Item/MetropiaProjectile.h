@@ -81,14 +81,34 @@ protected:
 
 	bool IsValidOverlap(AActor* OtherActor) const;
 
+	// 비행이 끝난 투사체는 액터 겹침 알림(BP의 ActorBeginOverlap)을 받지 않는다. 예전에는 파괴돼서 받지 않았다.
+	virtual void NotifyActorBeginOverlap(AActor* OtherActor) override;
+
 	UPROPERTY()
 	TObjectPtr<USphereComponent> SphereComponent;
 
 public:
 	virtual void Tick(float DeltaTime) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
+	// 벽에 안 맞고 빗나간 탄이 날아가는 최대 시간(초). ( 261020 : 10 -> 5 )
+	// 빗나간 탄도 트레이서·이동·틱을 계속 돌리기 때문에, 연사하면 화면 밖에서 수십 개가 쌓였다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
-	float LifeSpan = 10.0f;
+	float LifeSpan = 5.0f;
+
+	// ---- 풀 재사용 ( 261020 ) ----------------------------------------------
+	// UMetropiaProjectilePoolSubsystem만 부른다. 풀을 거치지 않은 투사체는 예전처럼 파괴된다.
+
+	// 풀에서 만든 투사체로 표시한다. 비행이 끝나면 파괴 대신 풀로 돌아간다.
+	void MarkPooled() { bPooled = true; }
+
+	// 쉬던 투사체를 다음 발사 자리로 옮기고, 어빌리티가 주입하던 값을 클래스 기본값으로 되돌린다.
+	void PrepareForReuse(const FTransform& SpawnTransform, AActor* InOwner, APawn* InInstigator);
+
+	// 발사 준비. 처음 만들 때는 BeginPlay가, 재사용 때는 풀이 부른다.
+	void StartFlight(bool bReused);
+
+	bool IsInFlight() const { return bInFlight; }
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite)
 	FGameplayTag hitNiagaraTag;
@@ -224,6 +244,26 @@ private:
 
 	/** 한 대상에게 데미지 스펙을 적용한다. 직격과 폭발이 공유한다. */
 	void ApplyDamageTo(AActor* TargetActor, float DamageScale, float CriticalMultiplier);
+
+	/** 명중·수명 끝. 풀 투사체는 숨기고 멈춘 뒤 다음 틱에 풀로, 아니면 파괴한다. */
+	void FinishFlight();
+
+	/** 다음 틱에 충돌을 끄고 풀로 돌려보낸다. 풀이 가득 차 있으면 파괴한다. */
+	void ReturnToPool();
+
+	/** 가속 중이거나 확인할 벽 지점이 있을 때만 틱이 필요하다. 아니면 끈다. */
+	void UpdateTickNeed();
+
+	bool bPooled = false;
+	bool bInFlight = false;
+	FTimerHandle LifeSpanTimerHandle;
+
+	// 재사용 때 되돌릴 트레이서 원본(BP의 첫 나이아가라 컴포넌트 애셋).
+	UPROPERTY(Transient)
+	TObjectPtr<UNiagaraSystem> DefaultTracerAsset;
+
+	// 재사용 때 다시 켤 트레이서들(BP에서 자동 활성으로 둔 것만).
+	TArray<TWeakObjectPtr<UNiagaraComponent>> AutoActivateTrailComponents;
 
 	float CruiseSpeed = 0.f;
 	float LaunchElapsedSeconds = 0.f;

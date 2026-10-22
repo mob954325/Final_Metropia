@@ -28,6 +28,7 @@
 #include "Metropia/AbilitySystem/Ability/MetropiaReloadAbility.h"
 #include "Metropia/AbilitySystem/AbilityTask/MetropiaTargetDataUnderMouse.h"
 #include "Metropia/Actor/Item/MetropiaProjectile.h"
+#include "Metropia/Actor/Item/MetropiaProjectilePoolSubsystem.h"
 #include "Metropia/Actor/Item/MetropiaProjectileSettings.h"
 #include "Metropia/Character/MetropiaCharacter.h"
 #include "Metropia/GameInstance/MetropiaMathLibrary.h"
@@ -87,10 +88,14 @@ bool UMetropiaRangedAttack::CanActivateAbility(
 	const FGameplayTagContainer* TargetTags,
 	FGameplayTagContainer* OptionalRelevantTags) const
 {
-	const bool bSuperCanActivate = Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags);
-	const bool bHasEquippedRangedWeapon = HasEquippedRangedWeapon(ActorInfo);
-	const bool bMatchesWeapon = MatchesRequiredWeaponItemId(ActorInfo);
-	const bool bCanActivate = bSuperCanActivate && bHasEquippedRangedWeapon && bMatchesWeapon;
+	// 좌클릭을 누르고 있으면 매 프레임 불린다. 장착 무기는 한 번만 찾고, 앞 조건이 거짓이면 뒤는 보지 않는다. ( 261020 )
+	if (!Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags))
+	{
+		return false;
+	}
+	const UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponentFromActorInfo(ActorInfo);
+	const UInv_InventoryItem* EquippedWeapon = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedRangedWeapon() : nullptr;
+	const bool bCanActivate = IsValid(EquippedWeapon) && MatchesRequiredWeaponItemId(EquippedWeapon);
 	// UE_LOG(
 		// LogGameplayTags,
 		// Warning,
@@ -444,14 +449,17 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	SpawnTransform.SetLocation(AdjustProjectileSpawnLocation(SocketLocation, Rotation));
 	SpawnTransform.SetRotation(Rotation.Quaternion());
 
-	// BeginPlay 전에 필요한 데이터를 세팅하기 위해 지연 생성
-	AMetropiaProjectile* projectile = World->SpawnActorDeferred<AMetropiaProjectile>(
-		ProjectileClass,
-		SpawnTransform,
-		GetOwningActorFromActorInfo(),
-		Cast<APawn>(GetOwningActorFromActorInfo()),
-		ESpawnActorCollisionHandlingMethod::AlwaysSpawn
-		);
+	// BeginPlay 전에 필요한 데이터를 세팅하기 위해 지연 생성. 쉬고 있는 투사체가 있으면 그것을 다시 쓴다. ( 261020 )
+	UMetropiaProjectilePoolSubsystem* ProjectilePool = World->GetSubsystem<UMetropiaProjectilePoolSubsystem>();
+	AMetropiaProjectile* projectile = ProjectilePool
+		? ProjectilePool->AcquireDeferred(ProjectileClass, SpawnTransform, GetOwningActorFromActorInfo(), Cast<APawn>(GetOwningActorFromActorInfo()))
+		: World->SpawnActorDeferred<AMetropiaProjectile>(
+			ProjectileClass,
+			SpawnTransform,
+			GetOwningActorFromActorInfo(),
+			Cast<APawn>(GetOwningActorFromActorInfo()),
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn
+			);
 
 	if (!projectile)
 	{
@@ -491,7 +499,14 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 		projectile->ProjectileMovementComponent->MaxSpeed *= SpeedMultiplier;
 	}
 
-	projectile->FinishSpawning(SpawnTransform);
+	if (ProjectilePool)
+	{
+		ProjectilePool->LaunchProjectile(projectile, SpawnTransform);
+	}
+	else
+	{
+		projectile->FinishSpawning(SpawnTransform);
+	}
 	// UE_LOG(LogGameplayTags, Warning, TEXT("[MetropiaGAS][Ranged][SpawnProjectile] spawned projectile=%s"), *GetNameSafe(projectile));
 	return projectile;
 }
@@ -762,7 +777,6 @@ bool UMetropiaRangedAttack::HasEquippedRangedWeapon(const FGameplayAbilityActorI
 {
 	const UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponentFromActorInfo(ActorInfo);
 	const UInv_InventoryItem* EquippedRangedWeapon = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedRangedWeapon() : nullptr;
-	const int32 EquippedCount = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedItems().Num() : 0;
 	const bool bHasEquippedRangedWeapon = IsValid(InventoryComponent) && IsValid(EquippedRangedWeapon);
 	// UE_LOG(
 		// LogGameplayTags,
@@ -879,7 +893,16 @@ bool UMetropiaRangedAttack::MatchesRequiredWeaponItemId(const FGameplayAbilityAc
 	}
 
 	const UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponentFromActorInfo(ActorInfo);
-	const UInv_InventoryItem* EquippedWeapon = IsValid(InventoryComponent) ? InventoryComponent->GetEquippedRangedWeapon() : nullptr;
+	return MatchesRequiredWeaponItemId(IsValid(InventoryComponent) ? InventoryComponent->GetEquippedRangedWeapon() : nullptr);
+}
+
+bool UMetropiaRangedAttack::MatchesRequiredWeaponItemId(const UInv_InventoryItem* EquippedWeapon) const
+{
+	if (RequiredWeaponItemId.IsNone())
+	{
+		return true;
+	}
+
 	const FInv_ItemIdentityFragment* IdentityFragment = IsValid(EquippedWeapon)
 		? EquippedWeapon->GetItemManifest().GetFragmentOfType<FInv_ItemIdentityFragment>()
 		: nullptr;

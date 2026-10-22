@@ -1,9 +1,4 @@
 /*
-* [261020] TableActors 배열 순서대로 테이블 표시 번호를 1부터 초기화
-* @date 2026-10-20
-*/
-
-/*
 * [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 호출 추가
 * [260923] 새 손님을 주문 프레젠터에 등록
 * [260923] 주문 위젯 컨트롤러 조회를 공용 함수로 정리
@@ -14,30 +9,39 @@
 * [261013] 라운드 시작/종료 시 플레이어 A/D 레인 이동 전환
 * [261014] 스폰 간격을 SpawnDelayMin~Max 랜덤 딜레이로 변경, 손님 퇴장 후 스폰에도 딜레이 적용
 * [261019] CustomerClass/SecondCustomerClass 중 SecondCustomerSpawnChance 확률로 손님 클래스를 랜덤 선택
-* @date 2026-09-22
-* @date 2026-09-23
-* @date 2026-10-05
-* @date 2026-10-06
-* @date 2026-10-13
-* @date 2026-10-14
-* @date 2026-10-19
+* [261020] 안내 위젯(BP_InteractionActionWidget)에 키 행과 문장 전달
+* [261020] TableActors 배열 순서대로 테이블 표시 번호를 1부터 초기화
+* [261020] 요리 레벨 첫 방문 장사는 FirstStartTiming, 이후 장사는 기존 필드의 영업 시간/스폰 간격을 적용(GetActiveTiming)
+* [261021] ShutterActors 배열의 가게 셔터를 시작 시 활성화, 영업 시작 시 비활성화하고 영업 종료 버튼 후 재생하는 시퀀스에서 활성화
+* [261021] 결과창의 영업 종료 버튼 후 RoundEndSequenceActor/GameSuccessSequenceActor를 재생하고 끝나면 게임 완료 위젯 표시
+* [261021] bSkipFirstVisitRestriction이 켜져 있으면 시작 시 가게 셔터를 비활성화
+* [261021] 영업 후 첫 셔터 활성화에서 플레이어를 ShutterTeleportPoint로 순간이동(TeleportPlayerToShutterPoint)
+* [261021] 레벨 시작 시 셔터가 활성화되면 다음 프레임에 플레이어를 순간이동(TeleportPlayerToShutterPointNextFrame)
+* [261021] 요리 레벨 첫 방문이 아니면 시작 시 가게 셔터를 비활성화(이때는 순간이동도 하지 않음)
 */
 
 #include "MetropiaCookingCustomerSpawner.h"
 
 #include "MeropiaCookingCustomerTableActor.h"
+#include "MetropiaCookingShutterActor.h"
+#include "LevelSequenceActor.h"
+#include "LevelSequencePlayer.h"
 #include "Components/SphereComponent.h"
 #include "Engine/GameInstance.h"
 #include "Components/SplineComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/BlockingVolume.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Metropia/Actor/Environment/MetropiaTrainTrailActor.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/AI/MetropiaCustomerAIController.h"
 #include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
+#include "Metropia/UI/Common/Interaction/MetropiaInteractionActionWidget.h"
 #include "Metropia/Game/Cooking/MeropiaCookingGameMode.h"
 #include "Metropia/Components/Cooking/MetropiaCookingCoinRewardComponent.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
@@ -75,8 +79,22 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 
 	// 블루프린트 시작 이벤트에서 영업을 시작해도 그 상태를 유지한다.
 	SetRoundBlockingEnabled(bRoundActive);
-	
-	UMetropiaGameProgressSubsystem* ProgressSubsystem = GetGameInstance()->GetSubsystem<UMetropiaGameProgressSubsystem>();
+	// GameInstance가 없는 월드(자동화 테스트 등)에서도 BeginPlay가 동작해야 한다.
+	UGameInstance* OwningGameInstance = GetGameInstance();
+	UMetropiaGameProgressSubsystem* ProgressSubsystem = IsValid(OwningGameInstance)
+		? OwningGameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>() : nullptr;
+
+	// 첫 방문이 아니면 셔터를 꺼 둔 채 시작한다. 방문 횟수를 알 수 없거나 아직 기록 전이면 켠다.
+	const bool bLaterVisit = IsValid(ProgressSubsystem) && ProgressSubsystem->GetCookingLevelVisitCount() > 1;
+	// 셔터가 활성화된 채 시작하면 플레이어를 셔터 지점으로 옮긴다. 폰이 아직 없을 수 있어 다음 프레임에 옮긴다.
+	const bool bShuttersActiveAtStart = !bSkipFirstVisitRestriction && !bLaterVisit;
+	SetShuttersActive(bShuttersActiveAtStart);
+	if (bShuttersActiveAtStart)
+	{
+		TeleportPlayerToShutterPointNextFrame();
+	}
+
+	ApplyGuideContent();
 
 	if (IsValid(ProgressSubsystem))
 	{
@@ -93,8 +111,100 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 
 void AMetropiaCookingCustomerSpawner::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(SpawnStopTimer);
 	SetRoundBlockingEnabled(false);
+	StopExitSequence();
 	Super::EndPlay(EndPlayReason);
+}
+
+void AMetropiaCookingCustomerSpawner::SetShuttersActive(bool bActive)
+{	
+	// 가게 셔터는 영업 전에 활성화되어 있고 영업 중에만 비활성화된다.
+	// 첫 방문 제한을 건너뛰는 디버그 플래그가 켜져 있거나 첫 방문이 아니면 시작 시에는 비활성화해 둔다. 영업 종료 후에는 정상적으로 활성화된다.
+	for (const TObjectPtr<AMetropiaCookingShutterActor>& Shutter : ShutterActors)
+	{
+		if (IsValid(Shutter.Get()))
+		{
+			Shutter->SetShutterActive(bActive);
+		}
+	}
+}
+
+void AMetropiaCookingCustomerSpawner::ActivateShutters()
+{
+	// 영업 후 첫 활성화에서만 옮긴다. 셔터의 충돌이 켜지기 전에 옮겨 플레이어가 셔터에 끼지 않게 한다.
+	if (bShutterTeleportPending)
+	{
+		bShutterTeleportPending = false;
+		TeleportPlayerToShutterPoint();
+	}
+
+	SetShuttersActive(true);
+}
+
+void AMetropiaCookingCustomerSpawner::TeleportPlayerToShutterPoint()
+{
+	if (!IsValid(ShutterTeleportPoint))
+	{
+		return;
+	}
+
+	APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(this, 0);
+	if (!IsValid(PlayerPawn))
+	{
+		return;
+	}
+
+	// 캐릭터는 캡슐 중심 기준이라 지점이 바닥에 놓여 있어도 바닥에 파묻히지 않게 반높이만큼 올린다.
+	FVector TargetLocation = ShutterTeleportPoint->GetActorLocation();
+	const ACharacter* PlayerCharacter = Cast<ACharacter>(PlayerPawn);
+	if (IsValid(PlayerCharacter) && IsValid(PlayerCharacter->GetCapsuleComponent()))
+	{
+		TargetLocation.Z += PlayerCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	}
+
+	// SetActorLocation은 스윕/인크로치먼트 보정 없이 위치만 덮어쓰므로 TeleportTo를 쓴다. 회전은 조작 기준이라 유지한다.
+	if (!PlayerPawn->TeleportTo(TargetLocation, PlayerPawn->GetActorRotation()))
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("MetropiaCookingCustomerSpawner : TeleportTo failed, location may be blocked. Location=%s Pawn=%s"),
+			*TargetLocation.ToString(), *GetNameSafe(PlayerPawn));
+		return;
+	}
+
+	// 이전 위치의 속도가 남아 목적지에서 미끄러지지 않게 한다.
+	if (IsValid(PlayerCharacter) && IsValid(PlayerCharacter->GetCharacterMovement()))
+	{
+		PlayerCharacter->GetCharacterMovement()->StopMovementImmediately();
+	}
+}
+
+void AMetropiaCookingCustomerSpawner::TeleportPlayerToShutterPointNextFrame()
+{
+	if (!IsValid(ShutterTeleportPoint))
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!IsValid(World))
+	{
+		return;
+	}
+
+	World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		// 블루프린트 BeginPlay 등에서 영업을 이미 시작했다면 셔터가 꺼져 있으므로 옮기지 않는다.
+		if (!bRoundActive)
+		{
+			TeleportPlayerToShutterPoint();
+		}
+	}));
+}
+
+void AMetropiaCookingCustomerSpawner::DeactivateShutters()
+{
+	SetShuttersActive(false);
 }
 
 void AMetropiaCookingCustomerSpawner::SetRoundBlockingEnabled(bool bEnabled)
@@ -139,11 +249,12 @@ bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* In
 		return false;
 	}
 	
-	if (bRoundActive || bSpawningActive || (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
+	if (bRoundActive || bSpawningActive || bExitSequencePlaying
+		|| (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
 	{
 		return false;
 	}
-	
+
 	if (!bIsActiveInteract)
 	{
 		return false;
@@ -178,14 +289,18 @@ void AMetropiaCookingCustomerSpawner::SetInteractionFocused_Implementation(AActo
 void AMetropiaCookingCustomerSpawner::StartSpawning()
 {
 	UWorld* World = GetWorld();
-	if (!World || bRoundActive || bSpawningActive || (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
+	if (!World || bRoundActive || bSpawningActive || bExitSequencePlaying
+		|| (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
 	{
 		return;
 	}
-	
+
 	bRoundActive = true;
 	bSpawningActive = true;
+	bSpawnTimeElapsed = false;
 	SetRoundBlockingEnabled(true);
+	DeactivateShutters();
+	bShutterTeleportPending = true;
 	NotifyLaneMove(true);
 
 	// 테이블과 라운드 기록 초기화
@@ -193,7 +308,9 @@ void AMetropiaCookingCustomerSpawner::StartSpawning()
 	ClearScores();
 	LastWaitLineIndex = 0;
 	
-	const float Duration = FMath::Max(0.0f, SpawnDuration);
+	// 이번 장사에 적용할 값을 한 번 읽어 영업 시간과 첫 스폰 방식에 쓴다.
+	const FMetropiaCookingSpawnTiming Timing = GetActiveTiming();
+	const float Duration = FMath::Max(0.0f, Timing.SpawnDuration);
 	if (Duration > 0.0f)
 	{
 		World->GetTimerManager().SetTimer(SpawnEndTimer,
@@ -209,7 +326,17 @@ void AMetropiaCookingCustomerSpawner::StartSpawning()
 		return;
 	}
 	
-	if (bSpawnFirstCustomerImmediately)
+	// 영업 종료 타이머는 유지하고 신규 손님을 받을 시간만 따로 제한한다.
+	const float SpawnTime = Duration - FMath::Max(0.0f, SpawnStopRemainingSeconds);
+	if (SpawnTime <= 0.0f)
+	{
+		HandleSpawnTimeElapsed();
+		return;
+	}
+	World->GetTimerManager().SetTimer(SpawnStopTimer,
+		this, &ThisClass::HandleSpawnTimeElapsed, SpawnTime, false);
+
+	if (Timing.bSpawnFirstCustomerImmediately)
 	{
 		SpawnNextCustomer();
 	}
@@ -217,6 +344,12 @@ void AMetropiaCookingCustomerSpawner::StartSpawning()
 	{
 		ScheduleNextSpawn();
 	}
+}
+
+void AMetropiaCookingCustomerSpawner::HandleSpawnTimeElapsed()
+{
+	bSpawnTimeElapsed = true;
+	StopSpawning();
 }
 
 void AMetropiaCookingCustomerSpawner::StopSpawning()
@@ -430,11 +563,36 @@ void AMetropiaCookingCustomerSpawner::ScheduleNextSpawn()
 		false);
 }
 
+/**
+ * @brief 지금 장사에 적용할 영업 시간/스폰 간격을 고른다.
+ * @details 요리 레벨 첫 방문이면 FirstStartTiming, 그렇지 않으면 기존 필드 값을 쓴다.
+ *			방문 횟수는 레벨 진입 때만 바뀌므로 한 장사 안에서 값이 중간에 바뀌지 않는다.
+ *			진행 정보를 얻을 수 없는 상황(테스트 등)은 첫 방문이 아닌 것으로 본다.
+ */
+FMetropiaCookingSpawnTiming AMetropiaCookingCustomerSpawner::GetActiveTiming() const
+{
+	const UGameInstance* OwningGameInstance = GetGameInstance();
+	const UMetropiaGameProgressSubsystem* Progress = IsValid(OwningGameInstance)
+		? OwningGameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>() : nullptr;
+	if (IsValid(Progress) && Progress->IsFirstCookingLevelVisit())
+	{
+		return FirstStartTiming;
+	}
+
+	FMetropiaCookingSpawnTiming SubsequentTiming;
+	SubsequentTiming.SpawnDuration = SpawnDuration;
+	SubsequentTiming.SpawnDelayMin = SpawnDelayMin;
+	SubsequentTiming.SpawnDelayMax = SpawnDelayMax;
+	SubsequentTiming.bSpawnFirstCustomerImmediately = bSpawnFirstCustomerImmediately;
+	return SubsequentTiming;
+}
+
 float AMetropiaCookingCustomerSpawner::GetRandomSpawnDelay() const
 {
+	const FMetropiaCookingSpawnTiming Timing = GetActiveTiming();
 	// 최솟값과 최댓값이 뒤집혀 설정되어도 동작하도록 정렬한다.
-	const float MinDelay = FMath::Min(SpawnDelayMin, SpawnDelayMax);
-	const float MaxDelay = FMath::Max(SpawnDelayMin, SpawnDelayMax);
+	const float MinDelay = FMath::Min(Timing.SpawnDelayMin, Timing.SpawnDelayMax);
+	const float MaxDelay = FMath::Max(Timing.SpawnDelayMin, Timing.SpawnDelayMax);
 	return FMath::Max(FMath::FRandRange(MinDelay, MaxDelay), KINDA_SMALL_NUMBER);
 }
 
@@ -475,6 +633,8 @@ void AMetropiaCookingCustomerSpawner::ShowResultWidget()
 			return;
 		}
 	}
+	// 영업 종료 버튼 후 종료 연출을 재생하기 위해 구독한다. 재사용되는 위젯에 중복 연결되지 않는다.
+	ResultWidget->OnCookingExit.AddUniqueDynamic(this, &ThisClass::HandleResultExit);
 
 	// 값 설정
 	int32 SuccessCount = 0;
@@ -522,6 +682,76 @@ void AMetropiaCookingCustomerSpawner::ShowResultWidget()
 	PlayerController->bShowMouseCursor = true;
 }
 
+void AMetropiaCookingCustomerSpawner::HandleResultExit(bool bGameCompleted, int32 TotalMoney)
+{
+	// 직전 연출이 남아 있으면 정리하고 새로 시작한다.
+	StopExitSequence();
+	bPendingGameCompletedWidget = bGameCompleted;
+
+	// 게임 성공이면 성공 시퀀스를 쓰고, 지정하지 않았으면 일반 종료 시퀀스를 쓴다.
+	ALevelSequenceActor* SequenceActor = bGameCompleted && IsValid(GameSuccessSequenceActor)
+		? GameSuccessSequenceActor.Get() : RoundEndSequenceActor.Get();
+	ULevelSequencePlayer* Player = IsValid(SequenceActor) ? SequenceActor->GetSequencePlayer() : nullptr;
+	// 다른 호출자가 이미 재생 중인 시퀀스는 가져오거나 정지하지 않는다.
+	if (!IsValid(Player) || !IsValid(Player->GetSequence()) || Player->IsPlaying() || Player->IsPaused())
+	{
+		FinishBusinessExit();
+		return;
+	}
+
+	// 결과창이 닫혀 있는 동안 새 영업이 시작되지 않도록 재생이 끝날 때까지 막는다.
+	bExitSequencePlaying = true;
+	ActiveExitSequencePlayer = Player;
+	Player->OnFinished.AddUniqueDynamic(this, &ThisClass::HandleExitSequenceFinished);
+	Player->OnStop.AddUniqueDynamic(this, &ThisClass::HandleExitSequenceFinished);
+	Player->SetPlaybackPosition(FMovieSceneSequencePlaybackParams(Player->GetStartTime().Time, EUpdatePositionMethod::Jump));
+	Player->Play();
+}
+
+void AMetropiaCookingCustomerSpawner::HandleExitSequenceFinished()
+{
+	if (!bExitSequencePlaying)
+	{
+		return;
+	}
+
+	bExitSequencePlaying = false;
+	if (ULevelSequencePlayer* Player = ActiveExitSequencePlayer)
+	{
+		Player->OnFinished.RemoveDynamic(this, &ThisClass::HandleExitSequenceFinished);
+		Player->OnStop.RemoveDynamic(this, &ThisClass::HandleExitSequenceFinished);
+	}
+	ActiveExitSequencePlayer = nullptr;
+	FinishBusinessExit();
+}
+
+void AMetropiaCookingCustomerSpawner::FinishBusinessExit()
+{
+	if (bPendingGameCompletedWidget)
+	{
+		bPendingGameCompletedWidget = false;
+		if (IsValid(ResultWidget))
+		{
+			ResultWidget->ShowGameCompletedWidget();
+		}
+	}
+}
+
+void AMetropiaCookingCustomerSpawner::StopExitSequence()
+{
+	ULevelSequencePlayer* Player = ActiveExitSequencePlayer;
+	ActiveExitSequencePlayer = nullptr;
+	bExitSequencePlaying = false;
+	bPendingGameCompletedWidget = false;
+	if (IsValid(Player))
+	{
+		// 델리게이트를 먼저 해제해 정지 알림이 마무리 처리를 다시 실행하지 않게 한다.
+		Player->OnFinished.RemoveDynamic(this, &ThisClass::HandleExitSequenceFinished);
+		Player->OnStop.RemoveDynamic(this, &ThisClass::HandleExitSequenceFinished);
+		Player->Stop();
+	}
+}
+
 void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 {
 	if (!bRoundActive)
@@ -538,6 +768,7 @@ void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 	// 마지막 손님의 퇴장을 기다리지 않고 종료 시점에 바로 정산한다.
 	StopSpawning();
 	GetWorldTimerManager().ClearTimer(SpawnEndTimer);
+	GetWorldTimerManager().ClearTimer(SpawnStopTimer);
 	SetRoundBlockingEnabled(false);
 	ShowResultWidget();
 
@@ -570,7 +801,7 @@ namespace
 /**
  * @brief PickRate값에 따라서 주문을 랜덤으로 정하는 함수
  * @author 이성호
- * @details 재고로 만들 수 있는 주문만 후보로 삼는다. 후보가 하나도 없으면 필요 재고가 없는 주문(충무김밥)을
+ * @details 재고를 사용하는 주문 중 만들 수 있는 주문만 후보로 삼는다. 후보가 하나도 없으면 필요 재고가 없는 주문(충무김밥)을
  *			PickRate와 무관하게 동일 확률로 골라 폴백한다. 폴백할 주문도 없으면 false를 반환한다.
  */
 bool AMetropiaCookingCustomerSpawner::TryGetRandomOrder(FMetropiaCookingOrderDef& OutOrder) const
@@ -583,7 +814,8 @@ bool AMetropiaCookingCustomerSpawner::TryGetRandomOrder(FMetropiaCookingOrderDef
 	float TotalWeight = 0.f;
 	for (const FMetropiaCookingOrderDef& Order : CookingOrders)
 	{
-		if (Order.ItemActor && Order.PickRate > 0.f && CanFulfillOrder(Order, OutstandingDemand, StockSubsystem))
+		if (Order.ItemActor && Order.PickRate > 0.f && HasStockRequirement(Order)
+			&& CanFulfillOrder(Order, OutstandingDemand, StockSubsystem))
 		{
 			TotalWeight += Order.PickRate;
 		}
@@ -596,7 +828,7 @@ bool AMetropiaCookingCustomerSpawner::TryGetRandomOrder(FMetropiaCookingOrderDef
 
 		for (const FMetropiaCookingOrderDef& Order : CookingOrders)
 		{
-			if (!Order.ItemActor || Order.PickRate <= 0.f
+			if (!Order.ItemActor || Order.PickRate <= 0.f || !HasStockRequirement(Order)
 				|| !CanFulfillOrder(Order, OutstandingDemand, StockSubsystem))
 			{
 				continue;
@@ -616,7 +848,7 @@ bool AMetropiaCookingCustomerSpawner::TryGetRandomOrder(FMetropiaCookingOrderDef
 		return true;
 	}
 
-	// 재고로 만들 수 있는 주문이 없다. 게임 중 재고가 늘지 않으므로 무재고 주문으로 폴백한다.
+	// 배정 가능한 재고 사용 주문이 없을 때만 무재고 주문(충무김밥)으로 폴백한다.
 	TArray<const FMetropiaCookingOrderDef*> FallbackOrders;
 	for (const FMetropiaCookingOrderDef& Order : CookingOrders)
 	{
@@ -751,7 +983,7 @@ void AMetropiaCookingCustomerSpawner::OnCustomerDestroyed(AMetropiaCookingCustom
 		MoveUp(RemoveCustomerIndex);			
 	}
 	
-	if (IsSpawnPossible()) // 라운드 진행 중 빈자리가 생기면 랜덤 딜레이 후 스폰을 재개한다.
+	if (!bSpawnTimeElapsed && IsSpawnPossible()) // 스폰 허용 시간 안에 빈자리가 생기면 스폰을 재개한다.
 	{
 		bSpawningActive = true;
 		ScheduleNextSpawn();
@@ -826,6 +1058,30 @@ bool AMetropiaCookingCustomerSpawner::IsSpawnPossible() const
 	const int32 WaitLineCapacity = IsValid(WaitSplineActor) ? WaitSplineActor->GetSplinePointsCount() : 0;
 	const int32 CustomerCapacity = TableActors.Num() + WaitLineCapacity;
 	return SpawnedCustomers.Num() < CustomerCapacity;
+}
+
+void AMetropiaCookingCustomerSpawner::ApplyGuideContent()
+{
+	// 데디케이트 서버에는 위젯이 없다. 위젯 클래스가 이 위젯 계열이 아니면 키·문장을 받을 곳이 없다.
+	if (IsNetMode(NM_DedicatedServer) || !IsValid(GuideWidgetComponent)
+		|| !GuideWidgetComponent->GetWidgetClass()
+		|| !GuideWidgetComponent->GetWidgetClass()->IsChildOf(UMetropiaInteractionActionWidget::StaticClass()))
+	{
+		return;
+	}
+
+	// UWidgetComponent가 아직 유저 위젯을 만들지 않았을 수 있으므로 한 번 더 시도한다.
+	UMetropiaInteractionActionWidget* ActionWidget = Cast<UMetropiaInteractionActionWidget>(GuideWidgetComponent->GetUserWidgetObject());
+	if (!ActionWidget)
+	{
+		GuideWidgetComponent->InitWidget();
+		ActionWidget = Cast<UMetropiaInteractionActionWidget>(GuideWidgetComponent->GetUserWidgetObject());
+	}
+
+	if (ActionWidget)
+	{
+		ActionWidget->SetInteractionAction(GuideInputAction, GuideText);
+	}
 }
 
 void AMetropiaCookingCustomerSpawner::SetActiveGuideWidget(bool bActive)

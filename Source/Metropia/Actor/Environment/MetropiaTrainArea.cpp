@@ -603,16 +603,22 @@ void AMetropiaTrainArea::UpdateEffectOnMove(float DeltaTime)
 		// 빛 이동
 		MoveLightAlongSpline(lightActorA, lightSplineA, lightMoveEndSpeed, lightMoveElapsedTime, currentLightDistanceA, DeltaTime);
 		MoveLightAlongSpline(lightActorB, lightSplineB, lightMoveEndSpeed, lightMoveElapsedTime, currentLightDistanceB, DeltaTime);
-		StopAMBSound();
 	}
 	
-	// 2. 연출 업데이트
-	if (!bIsPlaySound)
+	// 환경음 사운드 업데이트
+	if (bIsMovingAlongSpline)
 	{
-		PlayAMBSound();
-		bIsPlaySound = true;
+		if (!bIsPlaySound)
+		{
+			PlayAMBSound();
+			bIsPlaySound = true;
+		}
 	}
-	
+	else if (bIsPlaySound)
+	{
+		StopAMBSound();
+		bIsPlaySound = false;
+	}
 
 	lightMoveElapsedTime += DeltaTime;
 }
@@ -970,6 +976,7 @@ void AMetropiaTrainArea::NotifyPlayerAlighted()
 
 	bWaitingForAlighting = false;
 	SetAlightingScreenDoorTriggersEnabled(false);
+	SetActorTickEnabled(false); // note 열차는 더 이상 사용하지 않기때문에 비활성화한다.
 	OnAlightingDelayCompleted();
 }
 

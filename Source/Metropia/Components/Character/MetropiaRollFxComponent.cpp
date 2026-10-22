@@ -186,47 +186,98 @@ void UMetropiaRollFxComponent::SpawnAfterimage()
 		return;
 	}
 
-	// 가장 오래된 것부터 지워서 장수를 지킨다.
+	// 가장 오래된 것부터 거둬서 장수를 지킨다. 지우지 않고 쉬는 목록으로 보내 바로 다시 쓴다. ( 261020 )
 	while (Afterimages.Num() >= MaxAfterimages)
 	{
-		if (UPoseableMeshComponent* Oldest = Afterimages[0].Mesh.Get())
-		{
-			Oldest->DestroyComponent();
-		}
+		FAfterimage Oldest = MoveTemp(Afterimages[0]);
 		Afterimages.RemoveAt(0);
+		ReleaseAfterimage(MoveTemp(Oldest));
+	}
+
+	FAfterimage Entry;
+	if (!AcquireAfterimage(Owner, Mesh, Entry))
+	{
+		return;
+	}
+
+	UPoseableMeshComponent* Poseable = Entry.Mesh.Get();
+	// 캐릭터에 붙이지 않는다. 붙이면 캐릭터를 따라가서 잔상이 되지 않는다.
+	Poseable->SetWorldTransform(Mesh->GetComponentTransform());
+	Poseable->CopyPoseFromSkeletalComponent(Mesh);
+	Poseable->SetVisibility(true);
+
+	for (const TWeakObjectPtr<UMaterialInstanceDynamic>& WeakMaterial : Entry.Materials)
+	{
+		if (UMaterialInstanceDynamic* Dynamic = WeakMaterial.Get())
+		{
+			Dynamic->SetScalarParameterValue(AfterimageOpacityParamName, AfterimageStartOpacity);
+		}
+	}
+
+	Entry.Elapsed = 0.f;
+	Afterimages.Add(MoveTemp(Entry));
+	SetComponentTickEnabled(true);
+}
+
+bool UMetropiaRollFxComponent::AcquireAfterimage(AActor* Owner, USkeletalMeshComponent* Mesh, FAfterimage& OutAfterimage)
+{
+	USkinnedAsset* CurrentAsset = Mesh->GetSkinnedAsset();
+
+	while (FreeAfterimages.Num() > 0)
+	{
+		FAfterimage Candidate = FreeAfterimages.Pop(EAllowShrinking::No);
+		UPoseableMeshComponent* Poseable = Candidate.Mesh.Get();
+		if (IsValid(Poseable) && Candidate.Asset.Get() == CurrentAsset)
+		{
+			OutAfterimage = MoveTemp(Candidate);
+			return true;
+		}
+
+		// 캐릭터 메시가 바뀌었거나 이미 사라졌다. 이 잔상은 버린다.
+		if (IsValid(Poseable))
+		{
+			Poseable->DestroyComponent();
+		}
 	}
 
 	UPoseableMeshComponent* Poseable = NewObject<UPoseableMeshComponent>(Owner);
 	if (!Poseable)
 	{
-		return;
+		return false;
 	}
 
-	// 캐릭터에 붙이지 않는다. 붙이면 캐릭터를 따라가서 잔상이 되지 않는다.
-	Poseable->SetSkinnedAssetAndUpdate(Mesh->GetSkinnedAsset(), /*bReinitPose=*/true);
+	Poseable->SetSkinnedAssetAndUpdate(CurrentAsset, /*bReinitPose=*/true);
 	Poseable->RegisterComponent();
-	Poseable->SetWorldTransform(Mesh->GetComponentTransform());
-	Poseable->CopyPoseFromSkeletalComponent(Mesh);
-
 	Poseable->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Poseable->SetCastShadow(false);
 	Poseable->bReceivesDecals = false;
 
-	FAfterimage Entry;
-	Entry.Mesh = Poseable;
+	OutAfterimage = FAfterimage();
+	OutAfterimage.Mesh = Poseable;
+	OutAfterimage.Asset = CurrentAsset;
 
 	const int32 NumMaterials = Poseable->GetNumMaterials();
 	for (int32 Index = 0; Index < NumMaterials; ++Index)
 	{
 		if (UMaterialInstanceDynamic* Dynamic = Poseable->CreateDynamicMaterialInstance(Index, AfterimageMaterial))
 		{
-			Dynamic->SetScalarParameterValue(AfterimageOpacityParamName, AfterimageStartOpacity);
-			Entry.Materials.Add(Dynamic);
+			OutAfterimage.Materials.Add(Dynamic);
 		}
 	}
+	return true;
+}
 
-	Afterimages.Add(MoveTemp(Entry));
-	SetComponentTickEnabled(true);
+void UMetropiaRollFxComponent::ReleaseAfterimage(FAfterimage&& Afterimage)
+{
+	UPoseableMeshComponent* Poseable = Afterimage.Mesh.Get();
+	if (!IsValid(Poseable))
+	{
+		return;
+	}
+
+	// 숨기면 그리지 않는다. 다음 잔상에서 위치와 자세만 다시 잡아 쓴다.
+	Poseable->SetVisibility(false);
+	FreeAfterimages.Add(MoveTemp(Afterimage));
 }
 
 void UMetropiaRollFxComponent::UpdateAfterimages(float DeltaTime)
@@ -239,11 +290,9 @@ void UMetropiaRollFxComponent::UpdateAfterimages(float DeltaTime)
 		UPoseableMeshComponent* Mesh = Entry.Mesh.Get();
 		if (!IsValid(Mesh) || Entry.Elapsed >= AfterimageLifetime)
 		{
-			if (IsValid(Mesh))
-			{
-				Mesh->DestroyComponent();
-			}
+			FAfterimage Finished = MoveTemp(Entry);
 			Afterimages.RemoveAt(Index);
+			ReleaseAfterimage(MoveTemp(Finished));
 			continue;
 		}
 
@@ -260,14 +309,17 @@ void UMetropiaRollFxComponent::UpdateAfterimages(float DeltaTime)
 
 void UMetropiaRollFxComponent::ClearAfterimages()
 {
-	for (FAfterimage& Entry : Afterimages)
+	for (TArray<FAfterimage>* List : { &Afterimages, &FreeAfterimages })
 	{
-		if (UPoseableMeshComponent* Mesh = Entry.Mesh.Get())
+		for (FAfterimage& Entry : *List)
 		{
-			Mesh->DestroyComponent();
+			if (UPoseableMeshComponent* Mesh = Entry.Mesh.Get())
+			{
+				Mesh->DestroyComponent();
+			}
 		}
+		List->Reset();
 	}
-	Afterimages.Reset();
 }
 
 void UMetropiaRollFxComponent::TickComponent(float DeltaTime, ELevelTick TickType,

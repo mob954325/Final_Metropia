@@ -1,3 +1,7 @@
+/*
+* [261021] 영업 종료 버튼 클릭을 알리는 OnCookingExit 델리게이트 추가, ShowGameCompletedWidget 공개
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -11,6 +15,7 @@ class UTextBlock;
 class UMetropiaDescriptorBaseWidget;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FMetropiaOnGameCompleted, int32, TotalMoney);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FMetropiaOnCookingExit, bool, bGameCompleted, int32, TotalMoney);
 
 /**
  * @brief 장사 끝나고 나오는 결과창 위젯
@@ -30,7 +35,15 @@ public:
 	// 영업 종료 버튼에서 게임 완료가 최초 확정되었을 때 누적 돈을 전달한다.
 	UPROPERTY(BlueprintAssignable, Category="Cooking|Progress")
 	FMetropiaOnGameCompleted OnGameCompleted;
-	
+
+	// 영업 종료 버튼을 눌러 결과창을 닫을 때 게임 완료 여부와 누적 돈을 전달한다.
+	// 구독자가 있으면 게임 완료 위젯 표시는 구독자가 ShowGameCompletedWidget으로 맡는다.
+	UPROPERTY(BlueprintAssignable, Category="Cooking|Progress")
+	FMetropiaOnCookingExit OnCookingExit;
+
+	// 최초 게임 성공 시 메뉴 스택에 설명 위젯을 표시한다. 연출이 끝난 뒤 호출할 수 있도록 공개한다.
+	void ShowGameCompletedWidget();
+
 protected:
 	// 최초 게임 성공 시 메뉴 스택에 표시할 설명 위젯을 지정한다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|Progress")
@@ -80,7 +93,6 @@ protected:
 	TObjectPtr<UMetropiaOptionButton> ExitButton; // todo 임시로 UMetropiaOptionButton을 사용한다. 추후에 통합된 버튼을 사용할 때 해당 클래스를 변경해야한다.
 
 private:
-	void ShowGameCompletedWidget();
 	void RefreshSalesText();
 	void RefreshItemSalesText(UTextBlock* Text, FName ItemId, const FText& DefaultName);
 

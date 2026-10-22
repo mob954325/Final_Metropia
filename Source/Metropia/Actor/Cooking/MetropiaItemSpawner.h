@@ -1,8 +1,13 @@
-
+/*
+* [261020] 상호작용 가능할 때(포커스) 스포너 위에 키·문장 안내 위젯 표시
+* [261020] 상호작용을 받을 때 안내 위젯의 점멸 애니메이션을 한 번 재생(MulticastPlayPromptFlash)
+* @date 2026-10-20
+*/
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "GameFramework/Actor.h"
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MetropiaItemSpawner.generated.h"
@@ -52,6 +57,21 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TObjectPtr<UMaterialInterface> FocusOverlayMaterial;
+
+	// 상호작용 가능할 때(로컬 플레이어가 이 스포너를 포커스했을 때) 스포너 위에 보이는 안내 위젯.
+	// WidgetClass는 BP에서 UMetropiaInteractionActionWidget 기반 WBP(BP_InteractionActionWidget)로 지정한다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|Spawner|Prompt")
+	TObjectPtr<UWidgetComponent> PromptWidget;
+
+	// 안내 위젯에 표시할 키의 입력 액션 행(IADT_Interaction의 Take)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner|Prompt",
+		meta=(RowType="/Script/CommonUI.CommonInputActionDataBase"))
+	FDataTableRowHandle PromptInputAction;
+
+	// 안내 위젯에 표시할 문장
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner|Prompt")
+	FText PromptText;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -61,4 +81,13 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|Spawner")
 	TObjectPtr<UStaticMeshComponent> SpawnerMesh;
+
+	// 상호작용을 받았을 때 안내 위젯의 점멸 애니메이션을 한 번 재생한다.
+	// 상호작용은 서버에서 처리되므로 각 머신의 위젯이 재생하도록 멀티캐스트한다. 보이지 않는 위젯은 재생하지 않는다.
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPlayPromptFlash();
+
+private:
+	// 안내 위젯에 키와 문장을 전달한다. WidgetClass가 없는 BP에서는 아무것도 하지 않는다.
+	void ApplyPromptContent();
 };
