@@ -139,12 +139,6 @@ void UMetropiaAbilityInputComponent::InputTagPressed(FGameplayTag InputTag)
 	{
 		MetropiaASC->InputTagPressed(InputTag);
 	}
-	
-	// 맵 여는 키 확인 추가 ( 260515 : 이성호 )
-	if (InputTag.MatchesTagExact(FMetropiaGameplayTags::Get().InputTag_BattleBoard_M))
-	{
-		TryOpenBattleBoard();
-	}
 }
 
 void UMetropiaAbilityInputComponent::InputTagReleased(FGameplayTag InputTag)

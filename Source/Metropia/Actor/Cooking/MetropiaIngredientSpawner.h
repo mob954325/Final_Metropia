@@ -1,5 +1,6 @@
 /*
 * [261006] 보유 재고 개수 복제 및 아이콘 위젯 개수 표시 추가
+* [261020] 영업 라운드 중에만 상호작용 가능하도록 제한(IsInteractionAllowed, 영업 시작/종료 시 포커스 표시 갱신)
 */
 #pragma once
 
@@ -7,6 +8,8 @@
 #include "MetropiaItemSpawner.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
 #include "MetropiaIngredientSpawner.generated.h"
+
+class AMetropiaCookingCustomerSpawner;
 
 /**
  * @brief 장사 레벨에서 사용하는 재료 스포너 입니다.
@@ -44,6 +47,18 @@ private:
 	UFUNCTION()
 	void OnRep_StockCount();
 
+	// 영업 시작/종료 시점에 호출된다. 포커스 중이면 안내 위젯과 오버레이를 현재 상태에 맞게 갱신한다.
+	UFUNCTION()
+	void HandleCustomerSpawnStart(float Duration);
+
+	UFUNCTION()
+	void HandleCustomerSpawnEnd();
+
+	// 영업 라운드 중이어야 재료를 집을 수 있다. 레벨에 손님 스포너가 없으면 제한하지 않는다.
+	bool IsInteractionAllowed();
+	void BindCustomerSpawner();
+	void RefreshFocusState();
+
 	void RefreshStockState();
 	void ApplyStockVisualState();
 
@@ -58,7 +73,9 @@ private:
 	int32 StockCount = 0;
 
 	bool bIsFocused = false;
-	
+
+	TWeakObjectPtr<AMetropiaCookingCustomerSpawner> CachedCustomerSpawner;
+
 	// 사운드
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Audio", meta=(AllowPrivateAccess=true))
 	FName InteractSoundID = NAME_None;

@@ -5,10 +5,15 @@
 * @date 2026-10-16
 * [261019] 마지막 타격 후 김밥 획득을 지연시키는 ChopCompleteDelay(Finishing 상태) 추가
 * @date 2026-10-19
+* [261020] 연타 안내를 BP_InteractionActionWidget으로 교체(키 행 CuttingBoardGuideInputAction, 문장 CuttingBoardGuideText, 입력마다 PlayFlash)
+* [261020] 상호작용 가능 시(포커스, State가 Empty일 때만) 보이는 안내 위젯 PromptWidget 추가
+* [261020] 영업 라운드 중에만 상호작용 가능하도록 제한(IsInteractionAllowed), 영업 종료 시 이동 잠금 해제
+* @date 2026-10-20
 */
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "GameFramework/Actor.h"
 #include "GameplayTagContainer.h"
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
@@ -24,6 +29,7 @@ class UMeropiaCookingProgressWidgetComponent;
 class UWidgetComponent;
 class AMeropiaCookingItemActor;
 class AMeropiaCookingLevelCharacter;
+class AMetropiaCookingCustomerSpawner;
 
 UENUM(BlueprintType)
 enum class EMeropiaCookingCuttingBoardState : uint8
@@ -128,6 +134,27 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CuttingBoard")
 	TSubclassOf<AMeropiaCookingItemActor> GuideItemActorClass;
 
+	// 연타 안내 위젯(BP_InteractionActionWidget)에 표시할 키의 입력 액션 행과 문장
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|CuttingBoard",
+		meta=(RowType="/Script/CommonUI.CommonInputActionDataBase"))
+	FDataTableRowHandle CuttingBoardGuideInputAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|CuttingBoard")
+	FText CuttingBoardGuideText;
+
+	// 상호작용 가능할 때(로컬 플레이어가 도마를 포커스했고 State가 Empty일 때) 보이는 안내 위젯.
+	// WidgetClass는 BP에서 UMetropiaInteractionActionWidget 기반 WBP(BP_InteractionActionWidget)로 지정한다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cooking|CuttingBoard|Prompt")
+	TObjectPtr<UWidgetComponent> PromptWidget;
+
+	// 안내 위젯에 표시할 키의 입력 액션 행과 문장
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|CuttingBoard|Prompt",
+		meta=(RowType="/Script/CommonUI.CommonInputActionDataBase"))
+	FDataTableRowHandle PromptInputAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|CuttingBoard|Prompt")
+	FText PromptText;
+
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard")
 	TSubclassOf<UCameraShakeBase> ChopCameraShakeClass;
 	
@@ -173,6 +200,20 @@ private:
 
 	TWeakObjectPtr<AMeropiaCookingLevelCharacter> LockedChopper;
 
+	// 영업 시작/종료 시점에 호출된다. 안내 위젯과 오버레이를 현재 상태에 맞게 갱신한다.
+	UFUNCTION()
+	void HandleCustomerSpawnStart(float Duration);
+
+	// 영업이 끝나면 F 입력이 막히므로, 썰기 중이던 플레이어의 이동 잠금을 풀어 둔다. 도마 위 재료와 진행도는 그대로 둔다.
+	UFUNCTION()
+	void HandleCustomerSpawnEnd();
+
+	// 영업 라운드 중이어야 도마를 쓸 수 있다. 레벨에 손님 스포너가 없으면 제한하지 않는다.
+	bool IsInteractionAllowed();
+	void BindCustomerSpawner();
+
+	TWeakObjectPtr<AMetropiaCookingCustomerSpawner> CachedCustomerSpawner;
+
 	// 포커스 중인 플레이어의 CanCook 결과에 맞춰 오버레이를 켜고 끈다.
 	// 플레이어가 든 아이템이 바뀌거나 도마 상태가 바뀔 때마다 호출된다.
 	UFUNCTION()
@@ -200,6 +241,11 @@ private:
 	void UpdateGuideIconVisibility();
 	void UpdateCuttingBoardGuideVisibility();
 	void FlashCuttingBoardGuide();
+
+	// 안내 위젯에 키와 문장을 전달한다. WidgetClass가 지정되지 않았으면 아무것도 하지 않는다.
+	void ApplyPromptContent();
+	// 포커스 중이고 State가 Empty일 때만 안내 위젯을 보인다.
+	void UpdatePromptVisibility();
 
 	// BP의 가이드 컴포넌트는 위젯 클래스 기준으로 찾아 연결한다.
 	TWeakObjectPtr<UWidgetComponent> CuttingBoardGuideComponent;

@@ -27,6 +27,8 @@ class UAbilityTask_PlayMontageAndWait;
 class UInv_InventoryComponent;
 class UNiagaraSystem;
 
+class UInv_InventoryItem;
+
 UCLASS()
 class METROPIA_API UMetropiaRangedAttack : public UMetropiaDamageGameplayAbility
 {
@@ -194,6 +196,8 @@ protected:
 	virtual bool HasEquippedRangedWeapon() const;
 	virtual bool HasAmmoForShot() const;
 	bool MatchesRequiredWeaponItemId(const FGameplayAbilityActorInfo* ActorInfo) const;
+	// 이미 찾아 둔 장착 무기로 판정한다. 발동 검사에서 장착 무기를 두 번 찾지 않으려고 둔다. ( 261020 )
+	bool MatchesRequiredWeaponItemId(const UInv_InventoryItem* EquippedWeapon) const;
 	virtual bool ShouldFireOnlyOncePerActivation() const;
 	void BindMontageDelegates(UAnimInstance* AnimInstance);
 	void UnbindMontageDelegates();

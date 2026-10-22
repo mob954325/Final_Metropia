@@ -1,6 +1,7 @@
 /*
 * [261019] 매출 화폐 단위를 "원"에서 "냥"으로 변경
-* @date 2026-10-19
+* [261021] 영업 종료 버튼 클릭 시 OnCookingExit 방송, 구독자가 있으면 게임 완료 위젯 표시를 구독자에게 위임
+* @date 2026-10-21
 */
 
 #include "MetropiaCookingResultWidget.h"
@@ -50,11 +51,17 @@ void UMetropiaCookingResultWidget::HandleExitButtonClicked()
 	}
 
 	// 구독자가 레벨을 이동시킬 수 있으므로 화면과 입력 정리 후 마지막에 알린다.
-	if (bCompletedNow)
+	// 구독자(영업 종료 연출)가 있으면 완료 위젯은 연출이 끝난 뒤 구독자가 표시한다.
+	const bool bPresenterHandlesCompletion = OnCookingExit.IsBound();
+	if (bCompletedNow && !bPresenterHandlesCompletion)
 	{
 		ShowGameCompletedWidget();
+	}
+	if (bCompletedNow)
+	{
 		OnGameCompleted.Broadcast(TotalMoney);
 	}
+	OnCookingExit.Broadcast(bCompletedNow, TotalMoney);
 }
 
 void UMetropiaCookingResultWidget::ShowGameCompletedWidget()

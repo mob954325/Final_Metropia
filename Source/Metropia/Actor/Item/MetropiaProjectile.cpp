@@ -25,6 +25,8 @@
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Metropia/GameInstance/MetropiaNiagaraFunctionLibrary.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
+#include "MetropiaProjectilePoolSubsystem.h"
+#include "TimerManager.h"
 
 AMetropiaProjectile::AMetropiaProjectile()
 {
@@ -73,7 +75,9 @@ void AMetropiaProjectile::SpawnEffect(const FVector& Location, const FRotator& R
 	// 무기별 탄착 이펙트가 지정됐으면 그것이 우선이다. ( 261001 )
 	if (IsValid(HitEffectOverride))
 	{
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitEffectOverride, Location, Rotation, HitEffectScale);
+		// 명중마다 컴포넌트를 새로 만들고 지우지 않도록 엔진 나이아가라 풀을 쓴다. 반환값을 들고 있지 않으므로 AutoRelease가 안전하다. ( 261020 )
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitEffectOverride, Location, Rotation, HitEffectScale,
+			/*bAutoDestroy=*/true, /*bAutoActivate=*/true, ENCPoolMethod::AutoRelease);
 		return;
 	}
 
@@ -87,9 +91,96 @@ void AMetropiaProjectile::SpawnEffect(const FVector& Location, const FRotator& R
 void AMetropiaProjectile::BeginPlay()
 {
 	Super::BeginPlay();
-	SetLifeSpan(LifeSpan);
 	SetReplicateMovement(true);
 	SphereComponent->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnSphereOverlap);
+
+	// 풀에서 다시 쓸 때 되돌릴 것들을 한 번만 기억해 둔다. ( 261020 )
+	TInlineComponentArray<UNiagaraComponent*> TrailComponents(this);
+	for (UNiagaraComponent* TrailComponent : TrailComponents)
+	{
+		if (!DefaultTracerAsset)
+		{
+			DefaultTracerAsset = TrailComponent->GetAsset();
+		}
+		if (TrailComponent->bAutoActivate)
+		{
+			AutoActivateTrailComponents.Add(TrailComponent);
+		}
+		// 트레이서는 탄이 움직인 뒤에 그려야 한 프레임 전 위치에 남지 않는다.
+		if (bStartTrailAtMuzzle && IsValid(ProjectileMovementComponent))
+		{
+			TrailComponent->PrimaryComponentTick.AddPrerequisite(ProjectileMovementComponent, ProjectileMovementComponent->PrimaryComponentTick);
+		}
+	}
+
+	StartFlight(/*bReused=*/false);
+}
+
+void AMetropiaProjectile::PrepareForReuse(const FTransform& SpawnTransform, AActor* InOwner, APawn* InInstigator)
+{
+	SetActorLocationAndRotation(SpawnTransform.GetLocation(), SpawnTransform.GetRotation(), false, nullptr, ETeleportType::ResetPhysics);
+	SetOwner(InOwner);
+	SetInstigator(InInstigator);
+
+	// 어빌리티가 발사마다 넣던 값은 클래스 기본값으로 돌린다. 이전 무기의 이펙트나 데미지가 남으면 안 된다.
+	const AMetropiaProjectile* Defaults = GetClass()->GetDefaultObject<AMetropiaProjectile>();
+	DamageEffectParams = Defaults->DamageEffectParams;
+	CritZoneCenter = Defaults->CritZoneCenter;
+	CritZoneRadius = Defaults->CritZoneRadius;
+	CriticalDamageMultiplier = Defaults->CriticalDamageMultiplier;
+	TracerEffectOverride = Defaults->TracerEffectOverride;
+	HitEffectOverride = Defaults->HitEffectOverride;
+	HitEffectScale = Defaults->HitEffectScale;
+
+	// 탄속은 어빌리티가 전역 배율을 곱해 넣는다(InitialSpeed *= 배율). 기본값으로 돌려놓지 않으면 쏠 때마다 계속 빨라진다.
+	if (IsValid(ProjectileMovementComponent) && IsValid(Defaults->ProjectileMovementComponent))
+	{
+		ProjectileMovementComponent->InitialSpeed = Defaults->ProjectileMovementComponent->InitialSpeed;
+		ProjectileMovementComponent->MaxSpeed = Defaults->ProjectileMovementComponent->MaxSpeed;
+	}
+}
+
+/**
+ * @brief 발사 준비. 처음에는 BeginPlay가, 풀에서 다시 쓸 때는 풀이 부른다. ( 261020 )
+ * @details 예전 BeginPlay가 하던 일을 그대로 옮겼다. 재사용 때만 하는 일은 bReused로 갈라 둔다.
+ *			BP의 BeginPlay는 다시 돌리지 않는다. 투사체 BP의 BeginPlay는 "지난/이번 위치 거리가 MinDistancePerFrame
+ *			이하면 파괴"하는 옛 로직이라, 같은 자리에서 연사할 때 다시 돌리면 탄이 나오자마자 지워진다.
+ */
+void AMetropiaProjectile::StartFlight(bool bReused)
+{
+	bInFlight = true;
+
+	if (bReused)
+	{
+		SetActorHiddenInGame(false);
+		SetActorEnableCollision(true);
+
+		if (IsValid(ProjectileMovementComponent))
+		{
+			// 처음 스폰 때 InitializeComponent가 하던 계산을 다시 한다: 기본 속도 방향 x InitialSpeed.
+			const AMetropiaProjectile* Defaults = GetClass()->GetDefaultObject<AMetropiaProjectile>();
+			const UProjectileMovementComponent* DefaultMovement = IsValid(Defaults) ? Defaults->ProjectileMovementComponent.Get() : nullptr;
+			FVector Direction = IsValid(DefaultMovement) ? DefaultMovement->Velocity.GetSafeNormal() : FVector::ForwardVector;
+			if (!IsValid(DefaultMovement) || DefaultMovement->bInitialVelocityInLocalSpace)
+			{
+				Direction = GetActorRotation().RotateVector(Direction);
+			}
+			ProjectileMovementComponent->SetUpdatedComponent(GetRootComponent());
+			ProjectileMovementComponent->Velocity = Direction * ProjectileMovementComponent->InitialSpeed;
+			ProjectileMovementComponent->SetComponentTickEnabled(true);
+			ProjectileMovementComponent->UpdateComponentVelocity();
+		}
+	}
+
+	// 수명. 풀 투사체는 액터를 지우면 안 되니 타이머로 비행만 끝낸다. 나머지는 예전과 같다.
+	if (bPooled)
+	{
+		GetWorldTimerManager().SetTimer(LifeSpanTimerHandle, this, &ThisClass::FinishFlight, FMath::Max(LifeSpan, KINDA_SMALL_NUMBER), false);
+	}
+	else
+	{
+		SetLifeSpan(LifeSpan);
+	}
 
 	LaunchLocation = GetActorLocation();
 	CacheBlockingHit();
@@ -101,6 +192,29 @@ void AMetropiaProjectile::BeginPlay()
 		{
 			TrailComponent->SetAsset(TracerEffectOverride);
 			if (TrailComponent->bAutoActivate)
+			{
+				TrailComponent->Activate(true);
+			}
+		}
+	}
+	else if (bReused && DefaultTracerAsset)
+	{
+		// 이전 무기가 바꿔 끼운 트레이서를 BP 원본으로 되돌린다.
+		if (UNiagaraComponent* TrailComponent = FindComponentByClass<UNiagaraComponent>())
+		{
+			if (TrailComponent->GetAsset() != DefaultTracerAsset)
+			{
+				TrailComponent->SetAsset(DefaultTracerAsset);
+			}
+		}
+	}
+
+	if (bReused)
+	{
+		// 비행이 끝날 때 꺼 둔 트레이서를 새 자리에서 처음부터 다시 켠다.
+		for (const TWeakObjectPtr<UNiagaraComponent>& WeakTrail : AutoActivateTrailComponents)
+		{
+			if (UNiagaraComponent* TrailComponent = WeakTrail.Get())
 			{
 				TrailComponent->Activate(true);
 			}
@@ -126,16 +240,84 @@ void AMetropiaProjectile::BeginPlay()
 				TrailComponent->Activate(true);
 			}
 			// 아직 총구에 있는 지금 한 틱 돌려 첫 점을 찍는다. 그 뒤 탄이 움직이면 꼬리가 총구에서부터 이어진다.
+			// (탄이 움직인 뒤에 그리도록 하는 틱 선후 관계는 BeginPlay에서 한 번만 건다.)
 			TrailComponent->AdvanceSimulation(1, 1.f / 60.f);
-			// 트레이서는 탄이 움직인 뒤에 그려야 한 프레임 전 위치에 남지 않는다.
-			if (IsValid(ProjectileMovementComponent))
-			{
-				TrailComponent->PrimaryComponentTick.AddPrerequisite(ProjectileMovementComponent, ProjectileMovementComponent->PrimaryComponentTick);
-			}
 		}
 	}
 
 	BeginLaunchAcceleration();
+	UpdateTickNeed();
+}
+
+void AMetropiaProjectile::UpdateTickNeed()
+{
+	// 틱은 발사 가속과 "기억해 둔 벽 지점을 지났는가" 확인에만 쓴다. 둘 다 없으면 끈다. ( 261020 )
+	// 이동은 ProjectileMovement, 트레이서는 나이아가라가 각자 틱하므로 액터 틱이 꺼져도 탄은 그대로 날아간다.
+	SetActorTickEnabled(bInFlight && (bLaunchAccelerating || bHasBlockingHit));
+}
+
+void AMetropiaProjectile::FinishFlight()
+{
+	if (!bInFlight)
+	{
+		return;
+	}
+	bInFlight = false;
+
+	// 풀을 거치지 않은 투사체는 예전 그대로 파괴한다.
+	if (!bPooled)
+	{
+		Destroy();
+		return;
+	}
+
+	GetWorldTimerManager().ClearTimer(LifeSpanTimerHandle);
+
+	// 화면과 이동은 지금 바로 멈춘다.
+	SetActorHiddenInGame(true);
+	SetActorTickEnabled(false);
+	if (IsValid(ProjectileMovementComponent))
+	{
+		ProjectileMovementComponent->StopMovementImmediately();
+		ProjectileMovementComponent->SetComponentTickEnabled(false);
+	}
+	TInlineComponentArray<UNiagaraComponent*> TrailComponents(this);
+	for (UNiagaraComponent* TrailComponent : TrailComponents)
+	{
+		TrailComponent->DeactivateImmediate();
+	}
+
+	// 충돌 끄기는 다음 틱에 한다. 지금은 겹침 알림을 도는 중일 수 있다(명중이 겹침에서 온다).
+	GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::ReturnToPool);
+}
+
+void AMetropiaProjectile::ReturnToPool()
+{
+	SetActorEnableCollision(false);
+
+	UMetropiaProjectilePoolSubsystem* Pool = GetWorld() ? GetWorld()->GetSubsystem<UMetropiaProjectilePoolSubsystem>() : nullptr;
+	if (!Pool || !Pool->Release(this))
+	{
+		Destroy();
+	}
+}
+
+void AMetropiaProjectile::NotifyActorBeginOverlap(AActor* OtherActor)
+{
+	if (!bInFlight)
+	{
+		return;
+	}
+	Super::NotifyActorBeginOverlap(OtherActor);
+}
+
+void AMetropiaProjectile::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (const UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearAllTimersForObject(this);
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 /**
@@ -270,6 +452,7 @@ void AMetropiaProjectile::UpdateLaunchAcceleration(float DeltaTime)
 	if (Direction.IsNearlyZero())
 	{
 		bLaunchAccelerating = false;
+		UpdateTickNeed();
 		return;
 	}
 
@@ -277,8 +460,9 @@ void AMetropiaProjectile::UpdateLaunchAcceleration(float DeltaTime)
 
 	if (LaunchElapsedSeconds >= LaunchAccelerationDuration)
 	{
-		// 순항에 도달했다. 속도 계산은 끝났지만 틱은 계속 돈다 - 벽 지점 확인이 남아 있다.
+		// 순항에 도달했다. 확인할 벽 지점이 남아 있으면 틱을 계속 돌리고, 없으면 끈다. ( 261020 )
 		bLaunchAccelerating = false;
+		UpdateTickNeed();
 	}
 }
 
@@ -306,6 +490,11 @@ float AMetropiaProjectile::CalculateLaunchSpeed(
 void AMetropiaProjectile::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+
+	if (!bInFlight)
+	{
+		return;
+	}
 
 	UpdateLaunchAcceleration(DeltaTime);
 
@@ -338,7 +527,7 @@ void AMetropiaProjectile::Tick(float DeltaTime)
 void AMetropiaProjectile::OnSphereOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
 	UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
-	if (!HasAuthority() || !IsValidOverlap(OtherActor))
+	if (!bInFlight || !HasAuthority() || !IsValidOverlap(OtherActor))
 	{
 		return;
 	}
@@ -363,7 +552,7 @@ void AMetropiaProjectile::OnSphereOverlap(UPrimitiveComponent* OverlappedCompone
 /**
  * @brief 겹침과 벽 판정이 공유하는 충돌 처리.
  * @details 탄착점과 노멀은 호출자가 정한다. 겹침은 겹침 결과에서, 벽 판정은 발사 시점에
- *			기억해 둔 지점에서 가져온다. 어느 쪽이 먼저 걸리든 여기서 Destroy()가 불린다.
+ *			기억해 둔 지점에서 가져온다. 어느 쪽이 먼저 걸리든 여기서 비행이 끝난다(FinishFlight).
  *			벽처럼 ASC가 없는 대상은 데미지만 건너뛰고 이펙트와 큐는 그대로 돈다.
  *			( 260911 : KAN-658 - 벽 판정을 추가하면서 공용화 )
  */
@@ -493,9 +682,14 @@ void AMetropiaProjectile::ApplyExplosionDamage(const FVector& Origin, AActor* Di
 
 void AMetropiaProjectile::HandleProjectileHit(AActor* HitActor, const FVector& ImpactPoint, const FVector& ImpactNormal)
 {
+	if (!bInFlight)
+	{
+		return;
+	}
+
 	if (!DamageEffectParams.SourceAbilitySystemComponent || !DamageEffectParams.DamageGameplayEffectClass)
 	{
-		Destroy();
+		FinishFlight();
 		return;
 	}
 
@@ -537,7 +731,8 @@ void AMetropiaProjectile::HandleProjectileHit(AActor* HitActor, const FVector& I
 		DamageEffectParams.SourceAbilitySystemComponent->ExecuteGameplayCue(HitCueTag, CueParameters);
 	}
 
-	Destroy();
+	// 풀 투사체는 풀로, 아니면 예전처럼 파괴한다. ( 261020 )
+	FinishFlight();
 }
 
 /**

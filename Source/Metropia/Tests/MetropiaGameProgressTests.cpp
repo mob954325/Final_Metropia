@@ -18,6 +18,9 @@
 #include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
 #include "Metropia/UI/Cooking/CookingMoneyWidget.h"
 #include "Metropia/UI/Cooking/MetropiaCookingResultWidget.h"
+#include "Metropia/UI/Overlay/OptionMenu/MetropiaOptionButton.h"
+#include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
+#include "Metropia/Actor/Cooking/MetropiaCookingShutterActor.h"
 #include "UObject/UnrealType.h"
 
 namespace MetropiaGameProgressTests
@@ -75,8 +78,13 @@ struct FScopedSession
 			CreateWidget<UMetropiaCookingResultWidget>(PlayerController, UMetropiaCookingResultWidget::StaticClass());
 		OutButton = Result->WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("ExitButton"));
 		Result->WidgetTree->RootWidget = OutButton;
+		// ExitButton은 UMetropiaOptionButton이고 결과창은 그 안의 Button 클릭에 연결한다.
+		UMetropiaOptionButton* OptionButton =
+			CreateWidget<UMetropiaOptionButton>(PlayerController, UMetropiaOptionButton::StaticClass());
+		FindFProperty<FObjectPropertyBase>(OptionButton->GetClass(), TEXT("Button"))
+			->SetObjectPropertyValue_InContainer(OptionButton, OutButton);
 		FindFProperty<FObjectPropertyBase>(Result->GetClass(), TEXT("ExitButton"))
-			->SetObjectPropertyValue_InContainer(Result, OutButton);
+			->SetObjectPropertyValue_InContainer(Result, OptionButton);
 		// 실제 위젯 생성 경로에서 버튼 클릭 델리게이트를 연결한다.
 		Result->TakeWidget();
 		return Result;
@@ -159,6 +167,42 @@ bool FMetropiaGameProgressCompletionTest::RunTest(const FString& Parameters)
 	ExitButton->OnClicked.Broadcast();
 	TestEqual(TEXT("Duplicate clicks and reopened results cannot broadcast twice"),
 		Fixture.GameMode->GetScore(), Target + 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaGameProgressBusinessExitTest,
+	"Metropia.Cooking.GameProgress.ExitButtonNotifiesPresenterAndStillBroadcastsCompletion",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaGameProgressBusinessExitTest::RunTest(const FString& Parameters)
+{
+	MetropiaGameProgressTests::FScopedSession Fixture;
+	UButton* ExitButton = nullptr;
+	UMetropiaCookingResultWidget* Result = Fixture.CreateResult(ExitButton);
+	AMetropiaCookingCustomerSpawner* Spawner = Fixture.World->SpawnActor<AMetropiaCookingCustomerSpawner>();
+	AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	Shutter->SetShutterActive(false);
+	Spawner->ShutterActors.Add(Shutter);
+
+	// 스포너가 결과창의 영업 종료 알림을 구독한 상태를 재현한다. 시퀀스가 없으면 셔터를 바로 활성화한다.
+	FScriptDelegate Presenter;
+	Presenter.BindUFunction(Spawner, TEXT("HandleResultExit"));
+	Result->OnCookingExit.Add(Presenter);
+
+	const int32 Target = Fixture.GameMode->GetCompletionTargetMoney();
+	Fixture.GameMode->SetMoney(Target - 1);
+	Result->Show();
+	ExitButton->OnClicked.Broadcast();
+	TestTrue(TEXT("Exit button reaches the presenter and activates the shutter"), Shutter->IsShutterActive());
+	TestEqual(TEXT("Unmet target keeps the money"), Fixture.GameMode->GetMoney(), Target - 1);
+
+	// 목표를 넘긴 영업 종료는 완료로 확정되어(소지금이 초기화된다) 구독자에게도 알려야 한다.
+	Shutter->SetShutterActive(false);
+	Fixture.GameMode->SetMoney(Target + 1);
+	Result->Show();
+	ExitButton->OnClicked.Broadcast();
+	TestTrue(TEXT("Completion exit also reaches the presenter"), Shutter->IsShutterActive());
+	TestEqual(TEXT("Completion exit is committed before the presenter runs"), Fixture.GameMode->GetMoney(), 0);
 	return true;
 }
 

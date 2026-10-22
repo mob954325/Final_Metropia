@@ -6,6 +6,10 @@
 * @date 2026-10-16
 * [261019] 마지막 타격 후 김밥 획득 지연(ChopCompleteDelay, Finishing 상태) 추가
 * @date 2026-10-19
+* [261020] 연타 안내를 BP_InteractionActionWidget으로 교체: 컴포넌트를 이 위젯 클래스로 찾고 키·문장 전달, 입력마다 PlayFlash, 숨길 때 StopFlash
+* [261020] 상호작용 가능 시(포커스, State가 Empty일 때만) 보이는 안내 위젯 PromptWidget 추가, 연타 안내 탐색에서 제외
+* [261020] 영업 라운드 중에만 상호작용 가능하도록 제한, 영업 종료 시 이동 잠금 해제
+* @date 2026-10-20
 */
 #include "MeropiaCookingCuttingBoardActor.h"
 
@@ -16,8 +20,10 @@
 #include "Components/WidgetComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
+#include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
 #include "Metropia/Character/MeropiaCookingLevelCharacter.h"
 #include "Metropia/CollisionChannels.h"
 #include "Items/Components/Inv_ItemComponent.h"
@@ -28,7 +34,7 @@
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/UI/Cooking/WorldIconWidget.h"
-#include "Metropia/UI/Cooking/CuttingBoardGuideWidget.h"
+#include "Metropia/UI/Common/Interaction/MetropiaInteractionActionWidget.h"
 
 AMeropiaCookingCuttingBoardActor::AMeropiaCookingCuttingBoardActor()
 {
@@ -51,6 +57,14 @@ AMeropiaCookingCuttingBoardActor::AMeropiaCookingCuttingBoardActor()
 	GuideIconWidget = CreateDefaultSubobject<UWidgetComponent>("GuideIconWidget");
 	GuideIconWidget->SetupAttachment(CuttingBoardMesh);
 	GuideIconWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	// 상호작용 가능할 때만 보이는 안내. 위와 같은 이유로 콜리전을 끈다.
+	PromptWidget = CreateDefaultSubobject<UWidgetComponent>("PromptWidget");
+	PromptWidget->SetupAttachment(CuttingBoardMesh);
+	PromptWidget->SetWidgetSpace(EWidgetSpace::Screen);
+	PromptWidget->SetDrawAtDesiredSize(true);
+	PromptWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PromptWidget->SetVisibility(false);
 }
 
 void AMeropiaCookingCuttingBoardActor::BeginPlay()
@@ -75,10 +89,15 @@ void AMeropiaCookingCuttingBoardActor::BeginPlay()
 		}
 	}
 
+	// 포커스 표시는 각 머신의 로컬 시각 요소이므로 권한과 상관없이 바인딩한다.
+	BindCustomerSpawner();
+
 	// 아이콘은 로컬 시각 요소다. HasAuthority()로 가드하면 클라이언트에서 빈 아이콘이 남는다.
 	RefreshGuideIcon();
 	UpdateGuideIconVisibility();
 	UpdateCuttingBoardGuideVisibility();
+	ApplyPromptContent();
+	UpdatePromptVisibility();
 }
 
 void AMeropiaCookingCuttingBoardActor::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
@@ -86,6 +105,7 @@ void AMeropiaCookingCuttingBoardActor::SetInteractionFocused_Implementation(AAct
 	// 이전 포커스 대상의 구독은 항상 정리한다. 포커스가 다른 플레이어로 바뀌어도 한 곳만 구독하도록 하기 위해서다.
 	UnbindFocusedHeldComponent();
 	bIsFocused = bFocused;
+	UpdatePromptVisibility();
 
 	if (bFocused && IsValid(Interactor))
 	{
@@ -130,8 +150,56 @@ void AMeropiaCookingCuttingBoardActor::ReleaseChopperMovement()
 	LockedChopper.Reset();
 }
 
+bool AMeropiaCookingCuttingBoardActor::IsInteractionAllowed()
+{
+	BindCustomerSpawner();
+
+	const AMetropiaCookingCustomerSpawner* CustomerSpawner = CachedCustomerSpawner.Get();
+	// 손님 스포너가 없는 레벨(테스트 등)에서는 영업 상태를 알 수 없으므로 제한하지 않는다.
+	return !IsValid(CustomerSpawner) || CustomerSpawner->IsRoundActive();
+}
+
+void AMeropiaCookingCuttingBoardActor::BindCustomerSpawner()
+{
+	if (CachedCustomerSpawner.IsValid())
+	{
+		return;
+	}
+
+	AMetropiaCookingCustomerSpawner* CustomerSpawner = Cast<AMetropiaCookingCustomerSpawner>(
+		UGameplayStatics::GetActorOfClass(this, AMetropiaCookingCustomerSpawner::StaticClass()));
+	if (!IsValid(CustomerSpawner))
+	{
+		return;
+	}
+
+	CachedCustomerSpawner = CustomerSpawner;
+	CustomerSpawner->OnCustomerSpawnStartSignature.AddUniqueDynamic(this, &ThisClass::HandleCustomerSpawnStart);
+	CustomerSpawner->OnCustomerSpawnEndSignature.AddUniqueDynamic(this, &ThisClass::HandleCustomerSpawnEnd);
+}
+
+void AMeropiaCookingCuttingBoardActor::HandleCustomerSpawnStart(const float Duration)
+{
+	UpdatePromptVisibility();
+	RefreshFocusHighlight();
+}
+
+void AMeropiaCookingCuttingBoardActor::HandleCustomerSpawnEnd()
+{
+	// 영업이 끝나면 F로 썰기를 이어갈 수 없어 이동 잠금이 영구히 남을 수 있다.
+	ReleaseChopperMovement();
+	UpdatePromptVisibility();
+	RefreshFocusHighlight();
+}
+
 void AMeropiaCookingCuttingBoardActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (AMetropiaCookingCustomerSpawner* CustomerSpawner = CachedCustomerSpawner.Get())
+	{
+		CustomerSpawner->OnCustomerSpawnStartSignature.RemoveDynamic(this, &ThisClass::HandleCustomerSpawnStart);
+		CustomerSpawner->OnCustomerSpawnEndSignature.RemoveDynamic(this, &ThisClass::HandleCustomerSpawnEnd);
+	}
+
 	GetWorldTimerManager().ClearTimer(ChopCompleteTimerHandle);
 	PendingHandOverInteractor.Reset();
 	ReleaseChopperMovement();
@@ -142,7 +210,8 @@ void AMeropiaCookingCuttingBoardActor::EndPlay(const EEndPlayReason::Type EndPla
 void AMeropiaCookingCuttingBoardActor::RefreshFocusHighlight()
 {
 	// 포커스 중이면서 그 플레이어가 지금 조합(조리)할 수 있을 때만 하이라이트한다.
-	const bool bCanCook = bIsFocused && FocusedHeldComponent.IsValid() && CanCook(FocusedHeldComponent->GetOwner());
+	const bool bCanCook = bIsFocused && IsInteractionAllowed()
+		&& FocusedHeldComponent.IsValid() && CanCook(FocusedHeldComponent->GetOwner());
 	UMaterialInterface* OverlayMaterial = bCanCook ? FocusOverlayMaterial.Get() : nullptr;
 	if (IsValid(TableMesh))
 	{
@@ -159,7 +228,8 @@ bool AMeropiaCookingCuttingBoardActor::TryWorldInteract_Implementation(AActor* I
 	// 1. 재료에 따라 반환할 아이템을 선택한다.
 	// 2. 도마에는 무조건 김밥만 놓는다. (1에서 선택한 김밥을 놓음)
 	// 3. 상호작용이 끝나면 플레이어에게 김밥을 준다.
-	if (!IsValid(Interactor))
+	// 영업 전후에는 도마를 쓸 수 없다.
+	if (!IsValid(Interactor) || !IsInteractionAllowed())
 	{
 		return false;
 	}
@@ -629,6 +699,7 @@ void AMeropiaCookingCuttingBoardActor::SetState(const EMeropiaCookingCuttingBoar
 	}
 	UpdateGuideIconVisibility();
 	UpdateCuttingBoardGuideVisibility();
+	UpdatePromptVisibility();
 	// CanCook은 도마 상태에도 의존하므로 상태가 바뀌면 하이라이트도 다시 계산한다.
 	RefreshFocusHighlight();
 }
@@ -648,7 +719,8 @@ void AMeropiaCookingCuttingBoardActor::UpdateCuttingBoardGuideVisibility()
 		TInlineComponentArray<UWidgetComponent*> WidgetComponents(this);
 		for (UWidgetComponent* WidgetComponent : WidgetComponents)
 		{
-			if (!IsValid(WidgetComponent))
+			// PromptWidget도 같은 위젯 클래스를 쓰므로 연타 안내 탐색에서는 제외한다.
+			if (!IsValid(WidgetComponent) || WidgetComponent == PromptWidget)
 			{
 				continue;
 			}
@@ -659,7 +731,7 @@ void AMeropiaCookingCuttingBoardActor::UpdateCuttingBoardGuideVisibility()
 			{
 				GuideClass = GuideTemplate->GetWidgetClass();
 			}
-			if (GuideClass && GuideClass->IsChildOf(UCuttingBoardGuideWidget::StaticClass()))
+			if (GuideClass && GuideClass->IsChildOf(UMetropiaInteractionActionWidget::StaticClass()))
 			{
 				// 컴포넌트 추가 당시의 빈 설정이 배치된 액터에 남아 있어도 BP 기본값으로 초기화한다.
 				if (!WidgetComponent->GetWidgetClass() && IsValid(GuideTemplate))
@@ -676,6 +748,10 @@ void AMeropiaCookingCuttingBoardActor::UpdateCuttingBoardGuideVisibility()
 						*GetNameSafe(this), *GetNameSafe(GuideClass.Get()));
 				}
 				WidgetComponent->InitWidget();
+				if (UMetropiaInteractionActionWidget* ActionWidget = Cast<UMetropiaInteractionActionWidget>(WidgetComponent->GetUserWidgetObject()))
+				{
+					ActionWidget->SetInteractionAction(CuttingBoardGuideInputAction, CuttingBoardGuideText);
+				}
 				CuttingBoardGuideComponent = WidgetComponent;
 				break;
 			}
@@ -688,11 +764,42 @@ void AMeropiaCookingCuttingBoardActor::UpdateCuttingBoardGuideVisibility()
 		GuideComponent->SetVisibility(bShowGuide);
 		if (!bShowGuide)
 		{
-			if (UCuttingBoardGuideWidget* GuideWidget = Cast<UCuttingBoardGuideWidget>(GuideComponent->GetUserWidgetObject()))
+			if (UMetropiaInteractionActionWidget* GuideWidget = Cast<UMetropiaInteractionActionWidget>(GuideComponent->GetUserWidgetObject()))
 			{
-				GuideWidget->ResetInteractionFlash();
+				GuideWidget->StopFlash();
 			}
 		}
+	}
+}
+
+void AMeropiaCookingCuttingBoardActor::ApplyPromptContent()
+{
+	// 데디케이트 서버에는 위젯이 없다. WidgetClass가 없는 BP는 안내를 쓰지 않는 것이다.
+	if (IsNetMode(NM_DedicatedServer) || !IsValid(PromptWidget) || !PromptWidget->GetWidgetClass())
+	{
+		return;
+	}
+
+	// UWidgetComponent가 아직 유저 위젯을 만들지 않았을 수 있으므로 한 번 더 시도한다.
+	UMetropiaInteractionActionWidget* ActionWidget = Cast<UMetropiaInteractionActionWidget>(PromptWidget->GetUserWidgetObject());
+	if (!ActionWidget)
+	{
+		PromptWidget->InitWidget();
+		ActionWidget = Cast<UMetropiaInteractionActionWidget>(PromptWidget->GetUserWidgetObject());
+	}
+
+	if (ActionWidget)
+	{
+		ActionWidget->SetInteractionAction(PromptInputAction, PromptText);
+	}
+}
+
+void AMeropiaCookingCuttingBoardActor::UpdatePromptVisibility()
+{
+	if (IsValid(PromptWidget))
+	{
+		PromptWidget->SetVisibility(bIsFocused && State == EMeropiaCookingCuttingBoardState::Empty
+			&& IsInteractionAllowed());
 	}
 }
 
@@ -701,9 +808,9 @@ void AMeropiaCookingCuttingBoardActor::FlashCuttingBoardGuide()
 	if (UWidgetComponent* GuideComponent = CuttingBoardGuideComponent.Get())
 	{
 		GuideComponent->InitWidget();
-		if (UCuttingBoardGuideWidget* GuideWidget = Cast<UCuttingBoardGuideWidget>(GuideComponent->GetUserWidgetObject()))
+		if (UMetropiaInteractionActionWidget* GuideWidget = Cast<UMetropiaInteractionActionWidget>(GuideComponent->GetUserWidgetObject()))
 		{
-			GuideWidget->PlayInteractionFlash();
+			GuideWidget->PlayFlash();
 		}
 	}
 }

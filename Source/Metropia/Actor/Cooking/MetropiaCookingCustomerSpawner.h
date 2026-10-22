@@ -1,6 +1,5 @@
 /*
 * [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 추가
-* @date 2026-09-22
 * [261005] 재고로 만들 수 있는 주문만 손님에게 배정하도록 주문 선택 조건 추가
 * [261006] 영업 종료 시점을 알리는 OnCustomerSpawnEndSignature 델리게이트 추가
 *          가이드 위젯 추가
@@ -8,11 +7,22 @@
 * [261013] 영업 라운드 중 A/D 이동에 쓸 MoveStopPoints 추가
 * [261014] 손님 스폰 간격을 랜덤으로 조절하는 SpawnDelayMin/SpawnDelayMax, bSpawnFirstCustomerImmediately 추가
 * [261019] 두 번째 손님 클래스 SecondCustomerClass와 스폰 확률 SecondCustomerSpawnChance 추가
+* [261020] 안내 위젯(BP_InteractionActionWidget)에 표시할 키 행 GuideInputAction과 문장 GuideText 추가
+* [261020] 요리 레벨 첫 방문 장사의 영업 시간/스폰 간격을 따로 정하는 FirstStartTiming(FMetropiaCookingSpawnTiming) 추가
+* [261020] Cooking|Time의 SpawnDuration, SpawnStopRemainingSeconds를 Cooking|Spawner 카테고리로 통합, SpawnDuration을 public 영역으로 이동
+* [261020] 재료 스포너가 영업 중에만 상호작용하도록 IsRoundActive() 조회 함수 추가
+* [261021] 가게 셔터 배열(ShutterActors)과 활성/비활성 함수 추가
+* [261021] 영업 후 셔터가 활성화될 때 플레이어를 옮길 ShutterTeleportPoint 추가
+* [261021] 레벨 시작 시 셔터가 활성화되면 다음 프레임에 플레이어를 ShutterTeleportPoint로 옮기는 TeleportPlayerToShutterPointNextFrame 추가
+* [261021] 결과창의 영업 종료 버튼 후 재생할 레벨 시퀀스(RoundEndSequenceActor, GameSuccessSequenceActor) 추가
+* [261021] bSkipFirstVisitRestriction이 켜져 있으면 시작 시 가게 셔터도 비활성화
+* [261021] 요리 레벨 첫 방문이 아니면 시작 시 가게 셔터를 비활성화
 */
 
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "MetropiaCookingOrderType.h"
 #include "GameFramework/Actor.h"
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
@@ -25,12 +35,41 @@ class USplineComponent;
 class USphereComponent;
 class ATargetPoint;
 class ABlockingVolume;
+class ALevelSequenceActor;
+class ULevelSequencePlayer;
+class AMetropiaCookingShutterActor;
 class AMeropiaCookingCustomerTableActor;
 class AMetropiaCookingCustomerCharacter;
 class UMeropiaCookingIngredientStockSubsystem;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCustomerSpawnStartSignature, float, Duration);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnCustomerSpawnEndSignature);
+
+/**
+ * @brief 한 번의 장사에 적용되는 영업 시간과 손님 스폰 간격 묶음
+ */
+USTRUCT(BlueprintType)
+struct FMetropiaCookingSpawnTiming
+{
+	GENERATED_BODY()
+
+	// 영업 제한 시간(초). 0이면 시작 즉시 영업이 종료된다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
+	float SpawnDuration = 60.0f;
+
+	// 손님 사이 스폰 딜레이(초)의 최솟값. 스폰 때마다 [SpawnDelayMin, SpawnDelayMax] 사이에서 랜덤으로 정한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
+	float SpawnDelayMin = 2.0f;
+
+	// 손님 사이 스폰 딜레이(초)의 최댓값
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
+	float SpawnDelayMax = 5.0f;
+
+	// true면 영업 시작 즉시 첫 손님을 스폰하고, false면 첫 손님도 랜덤 딜레이 후에 스폰한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	bool bSpawnFirstCustomerImmediately = true;
+};
+
 /**
  * @brief 손님 스폰너 엑터 클래스
  * @author 이성호
@@ -65,6 +104,10 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void DespawnAll();
 
+	// 영업 라운드가 진행 중인지 반환한다. 신규 손님 스폰이 멈춘 뒤에도 영업 종료 시점까지 true다.
+	UFUNCTION(BlueprintPure, Category="Cooking|Spawner")
+	bool IsRoundActive() const { return bRoundActive; }
+
 	UPROPERTY(BlueprintAssignable, Category="Cooking|Spawner")
 	FOnCustomerSpawnStartSignature OnCustomerSpawnStartSignature;
 
@@ -75,6 +118,34 @@ public:
 	// 영업 라운드가 진행되는 동안 통로를 막을 볼륨을 레벨에서 지정한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Blocking")
 	TObjectPtr<ABlockingVolume> RoundBlockingVolume;
+
+	// 영업 중에는 비활성화되고 영업 시작 전/종료 후에는 활성화되는 가게 셔터들을 레벨에서 지정한다.
+	// 요리 레벨 첫 방문이 아니면 레벨 시작 시에도 비활성화한다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Shutter")
+	TArray<TObjectPtr<AMetropiaCookingShutterActor>> ShutterActors;
+
+	// 영업 후 셔터가 활성화될 때 플레이어를 순간이동시킬 지점. 닫힌 셔터와 겹치지 않는 가게 안쪽에 둔다. 비워 두면 이동하지 않는다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Shutter")
+	TObjectPtr<ATargetPoint> ShutterTeleportPoint;
+
+	// 지정한 셔터들의 메시 렌더링과 충돌을 함께 켜고 끈다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Shutter")
+	void SetShuttersActive(bool bActive);
+
+	// 레벨 시퀀스의 이벤트 트랙에서 바로 연결할 수 있도록 인자 없는 버전을 둔다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Shutter")
+	void ActivateShutters();
+
+	UFUNCTION(BlueprintCallable, Category="Cooking|Shutter")
+	void DeactivateShutters();
+
+	// 결과창의 영업 종료 버튼을 누른 뒤 재생할 레벨 시퀀스(페이드 인 -> 셔터 활성화 -> 페이드 아웃). 레벨에서 지정한다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Sequence")
+	TObjectPtr<ALevelSequenceActor> RoundEndSequenceActor;
+
+	// 게임 성공 시 RoundEndSequenceActor 대신 재생할 레벨 시퀀스. 비어 있으면 RoundEndSequenceActor를 쓴다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Sequence")
+	TObjectPtr<ALevelSequenceActor> GameSuccessSequenceActor;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TArray<FMetropiaCookingOrderDef> CookingOrders;
@@ -111,19 +182,33 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Movement")
 	TArray<TObjectPtr<ATargetPoint>> MoveStopPoints;
 
-	// true면 영업 시작 즉시 첫 손님을 스폰하고, false면 첫 손님도 랜덤 딜레이 후에 스폰한다.
+	// 요리 레벨 첫 방문(UMetropiaGameProgressSubsystem::IsFirstCookingLevelVisit)의 장사에 적용되는 영업 시간/스폰 간격.
+	// 그 이후 방문의 장사는 아래 SpawnDuration, SpawnDelayMin/Max, bSpawnFirstCustomerImmediately를 쓴다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
+	FMetropiaCookingSpawnTiming FirstStartTiming;
+
+	// [첫 방문 이후 장사] 영업 제한 시간(초). 첫 방문 장사는 FirstStartTiming.SpawnDuration을 쓴다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
+	float SpawnDuration = 60.0f;
+
+	// [첫 방문 이후 장사] true면 영업 시작 즉시 첫 손님을 스폰하고, false면 첫 손님도 랜덤 딜레이 후에 스폰한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	bool bSpawnFirstCustomerImmediately = true;
 
-	// 손님 사이 스폰 딜레이(초)의 최솟값. 스폰 때마다 [SpawnDelayMin, SpawnDelayMax] 사이에서 랜덤으로 정한다.
+	// [첫 방문 이후 장사] 손님 사이 스폰 딜레이(초)의 최솟값. 스폰 때마다 [SpawnDelayMin, SpawnDelayMax] 사이에서 랜덤으로 정한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
 	float SpawnDelayMin = 2.0f;
 
-	// 손님 사이 스폰 딜레이(초)의 최댓값
+	// [첫 방문 이후 장사] 손님 사이 스폰 딜레이(초)의 최댓값
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
 	float SpawnDelayMax = 5.0f;
 
-	// 에디터 PIE에서 바로 장사를 테스트하기 위한 디버그용. 첫 방문 튜토리얼 제한을 건너뛴다.
+	// 영업 종료까지 이 시간 이하로 남으면 새 손님을 스폰하지 않는다. 라운드 시작 시 적용한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
+	float SpawnStopRemainingSeconds = 5.0f;
+
+	// 에디터 PIE에서 바로 장사를 테스트하기 위한 디버그용. 첫 방문 튜토리얼 제한을 건너뛰고, 시작 시 가게 셔터도 비활성화한다.
+	// (첫 방문이 아니면 이 플래그와 무관하게 시작 시 셔터가 비활성화된다.)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Debug")
 	bool bSkipFirstVisitRestriction = false;
 
@@ -132,10 +217,14 @@ private:
 	friend class FMetropiaCookingCustomerEndPointFallbackTest;
 	friend class FMetropiaCookingCustomerRandomEndPointTest;
 	friend class FMetropiaCookingCustomerSpawnEndPointTest;
+	friend class FMetropiaCookingCustomerOrderStockPriorityTest;
 	
 	void SpawnNextCustomer();
 	void ScheduleNextSpawn();
-	// [SpawnDelayMin, SpawnDelayMax] 사이의 랜덤 스폰 딜레이(초). 0초 타이머는 등록되지 않으므로 항상 0보다 크다.
+	void HandleSpawnTimeElapsed();
+	// 지금 장사에 적용할 영업 시간/스폰 간격. 요리 레벨 첫 방문이면 FirstStartTiming, 아니면(진행 정보가 없을 때 포함) 기존 필드 값이다.
+	FMetropiaCookingSpawnTiming GetActiveTiming() const;
+	// 현재 적용 중인 [SpawnDelayMin, SpawnDelayMax] 사이의 랜덤 스폰 딜레이(초). 0초 타이머는 등록되지 않으므로 항상 0보다 크다.
 	float GetRandomSpawnDelay() const;
 	// SecondCustomerSpawnChance에 따라 이번에 스폰할 손님 클래스를 고른다. 둘 중 하나만 설정돼 있으면 그 클래스를 쓴다.
 	TSubclassOf<AMetropiaCookingCustomerCharacter> PickRandomCustomerClass() const;
@@ -161,7 +250,26 @@ private:
 	// 결과 위젯 내용을 설정하고 보여주는 함수
 	UFUNCTION()
 	void ShowResultWidget();
-	
+
+	// 결과창의 영업 종료 버튼 클릭 시 호출된다. 종료 연출 시퀀스를 재생하고 없으면 바로 마무리한다.
+	UFUNCTION()
+	void HandleResultExit(bool bGameCompleted, int32 TotalMoney);
+
+	// 종료 연출 시퀀스의 종료/중단 시 호출된다. 중복 호출은 무시한다.
+	UFUNCTION()
+	void HandleExitSequenceFinished();
+
+	// 종료 연출 없이 셔터를 활성화하고 필요하면 게임 완료 위젯을 표시한다.
+	void FinishBusinessExit();
+	void StopExitSequence();
+
+	// 플레이어를 ShutterTeleportPoint 위치로 옮긴다. 회전은 유지하고 이동 속도는 지운다.
+	void TeleportPlayerToShutterPoint();
+
+	// 다음 프레임에 TeleportPlayerToShutterPoint를 실행한다. 레벨 시작 시 플레이어 폰이 아직 없을 수 있어 BeginPlay에서 쓴다.
+	// 그 사이 영업이 시작되었다면(셔터가 이미 꺼졌다면) 옮기지 않는다.
+	void TeleportPlayerToShutterPointNextFrame();
+
 	// 스폰 타이머 종료 시 호출될 함수
 	UFUNCTION()
 	void HandleOnSpawnEnd();	
@@ -181,9 +289,8 @@ private:
 	TArray<AMetropiaCookingCustomerCharacter*> SpawnedCustomers;
 	FTimerHandle SpawnDelayTimerHandle;
 	FTimerHandle SpawnEndTimer; // 스폰 종료 타이머
-	
-	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Time", meta=(AllowPrivateAccess=true))
-	float SpawnDuration = 60.0f;
+	FTimerHandle SpawnStopTimer; // 신규 손님 스폰만 중단하는 타이머
+	bool bSpawnTimeElapsed = false;
 	
 	bool bSpawningActive = false;	
 	int LastWaitLineIndex = 0; // 대기줄 마지막 위치
@@ -200,14 +307,37 @@ private:
 	int32 RoundStartScore = 0;
 	int32 RoundStartMoney = 0;
 	bool bRoundActive = false; // 스폰이 일시 중단되어도 종료 시간까지 상호작용을 차단한다.
-	
+
+	// 영업 종료 버튼 후 시퀀스가 재생되는 동안 true. 결과창이 닫혀도 새 영업을 시작하지 못하게 막는다.
+	bool bExitSequencePlaying = false;
+
+	// 영업을 시작하면 켜지고, 영업 후 첫 셔터 활성화에서 플레이어를 순간이동시키며 꺼진다.
+	// 레벨 시작 시의 초기 활성화나 같은 영업의 중복 활성화(안전망)에서는 이동하지 않게 한다.
+	bool bShutterTeleportPending = false;
+	bool bPendingGameCompletedWidget = false;
+
+	// 재생 중인 종료 시퀀스 플레이어. 참조 프로퍼티가 바뀌어도 같은 플레이어를 정리하도록 보관한다.
+	UPROPERTY(Transient)
+	TObjectPtr<ULevelSequencePlayer> ActiveExitSequencePlayer;
+
 		
 	// 가이드 위젯 표시
 	void SetActiveGuideWidget(bool bActive);
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Cooking|UI", meta=(AllowPrivateAccess=true))
 	TObjectPtr<UWidgetComponent> GuideWidgetComponent;
-	
+
+	// 안내 위젯(BP_InteractionActionWidget)에 표시할 키의 입력 액션 행과 문장
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Cooking|UI",
+		meta=(AllowPrivateAccess=true, RowType="/Script/CommonUI.CommonInputActionDataBase"))
+	FDataTableRowHandle GuideInputAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Cooking|UI", meta=(AllowPrivateAccess=true))
+	FText GuideText;
+
+	// 안내 위젯에 키와 문장을 전달한다. WidgetClass가 BP_InteractionActionWidget 계열이 아니면 아무것도 하지 않는다.
+	void ApplyGuideContent();
+
 	UPROPERTY()
 	bool bIsActiveInteract = true;
 	

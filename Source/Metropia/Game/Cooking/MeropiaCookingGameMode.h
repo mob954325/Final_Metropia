@@ -1,5 +1,6 @@
 /*
 * [261020] 플레이 테스트용 재료 재고 999 채우기 옵션(bUnlimitedIngredientStock) 추가
+* [261020] 요리 레벨의 상호작용 DT 초기화 컴포넌트(InteractionDataInitializerComponent) 제거
 * [261016] 주문 UI에서 카탈로그의 요리 이름을 조회하는 함수 추가
 * [261006] 요리 레벨에서도 DT_InteractionData가 적용되도록 상호작용 DT 초기화 컴포넌트 추가
 * @date 2026-10-06
@@ -13,7 +14,6 @@
 #include "MeropiaCookingGameMode.generated.h"
 
 class UMeropiaCookingClockSubsystem;
-class UMetropiaInteractionDataInitializerComponent;
 class UMetropiaGameProgressSubsystem;
 class UDataTable;
 class UMetropiaCookingCoinRewardComponent;
@@ -95,10 +95,6 @@ public:
 	void StopClock();
 
 protected:
-	// DT_InteractionData의 행을 월드 액터에 적용한다. 전투 게임모드와 같은 구성이다.
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Interaction|Data")
-	TObjectPtr<UMetropiaInteractionDataInitializerComponent> InteractionDataInitializerComponent;
-
 	// 누적 돈이 이 금액을 초과하면 영업 종료 버튼에서 게임 완료를 처리한다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|Progress", meta=(ClampMin="0"))
 	int32 CompletionTargetMoney = 10000;

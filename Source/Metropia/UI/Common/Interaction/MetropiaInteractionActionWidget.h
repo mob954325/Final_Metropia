@@ -1,7 +1,8 @@
 /*
 * [261019] 키 이미지(CommonActionWidget)와 문장을 입력받아 표시하는 공용 상호작용 안내 위젯 추가
 * [261019] 외부 호출로 WBP의 위젯 애니메이션(Anim_Flash)을 재생해 점멸시키는 PlayFlash 추가
-* @date 2026-10-19
+* [261020] 점멸을 멈추고 평소 모습으로 되돌리는 StopFlash 추가, 점멸이 끝나면 평소 모습으로 복원
+* @date 2026-10-20
 */
 
 #pragma once
@@ -35,6 +36,10 @@ public:
 	// 이 위젯은 직접 입력을 받지 않으므로 외부(예: 쓰레기통)가 호출해 점멸 애니메이션을 재생한다. 재생 중 다시 호출하면 처음부터 다시 재생한다.
 	UFUNCTION(BlueprintCallable, Category="Interaction|Flash")
 	void PlayFlash();
+
+	// 재생 중인 점멸을 멈추고 평소 모습으로 되돌린다. 위젯을 숨기기 전에 호출한다.
+	UFUNCTION(BlueprintCallable, Category="Interaction|Flash")
+	void StopFlash();
 
 	// 점멸 애니메이션 길이(초). 애니메이션이 없으면 0이다.
 	UFUNCTION(BlueprintPure, Category="Interaction|Flash")

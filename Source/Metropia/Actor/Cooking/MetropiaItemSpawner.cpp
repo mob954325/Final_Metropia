@@ -1,3 +1,9 @@
+/*
+* [261020] 상호작용 가능할 때(포커스) 스포너 위에 키·문장 안내 위젯 표시
+* [261020] 상호작용을 받을 때 안내 위젯의 점멸 애니메이션을 한 번 재생
+* @date 2026-10-20
+*/
+
 #include "MetropiaItemSpawner.h"
 
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
@@ -9,6 +15,7 @@
 #include "Metropia/CollisionChannels.h"
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Metropia/UI/Common/Interaction/MetropiaInteractionActionWidget.h"
 #include "Metropia/UI/Cooking/WorldIconWidget.h"
 
 AMetropiaItemSpawner::AMetropiaItemSpawner()
@@ -32,6 +39,15 @@ AMetropiaItemSpawner::AMetropiaItemSpawner()
 	ItemIconWidget = CreateDefaultSubobject<UWidgetComponent>(TEXT("ItemIconWidget"));
 	ItemIconWidget->SetupAttachment(SpawnerMesh);
 	ItemIconWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	// 상호작용 가능할 때만 보이는 안내. 위와 같은 이유로 콜리전을 끈다.
+	PromptWidget = CreateDefaultSubobject<UWidgetComponent>(TEXT("PromptWidget"));
+	PromptWidget->SetupAttachment(SpawnerMesh);
+	PromptWidget->SetRelativeLocation(FVector(0.0f, 0.0f, 100.0f));
+	PromptWidget->SetWidgetSpace(EWidgetSpace::Screen);
+	PromptWidget->SetDrawAtDesiredSize(true);
+	PromptWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	PromptWidget->SetVisibility(false);
 }
 
 void AMetropiaItemSpawner::BeginPlay()
@@ -40,6 +56,35 @@ void AMetropiaItemSpawner::BeginPlay()
 
 	// 아이콘은 로컬 시각 요소다. HasAuthority()로 가드하면 클라이언트에서 빈 아이콘이 남는다.
 	RefreshItemIcon();
+	ApplyPromptContent();
+}
+
+void AMetropiaItemSpawner::ApplyPromptContent()
+{
+	// 데디케이트 서버에는 위젯이 없다. WidgetClass를 지정하지 않은 BP는 안내를 쓰지 않는 것이다.
+	if (IsNetMode(NM_DedicatedServer) || !IsValid(PromptWidget) || !PromptWidget->GetWidgetClass())
+	{
+		return;
+	}
+
+	// UWidgetComponent가 아직 유저 위젯을 만들지 않았을 수 있으므로 한 번 더 시도한다.
+	UMetropiaInteractionActionWidget* ActionWidget = Cast<UMetropiaInteractionActionWidget>(PromptWidget->GetUserWidgetObject());
+	if (!ActionWidget)
+	{
+		PromptWidget->InitWidget();
+		ActionWidget = Cast<UMetropiaInteractionActionWidget>(PromptWidget->GetUserWidgetObject());
+	}
+
+	if (!ActionWidget)
+	{
+		UE_LOG(LogTemp, Warning,
+			TEXT("AMetropiaItemSpawner::ApplyPromptContent could not resolve a UMetropiaInteractionActionWidget. "
+				"Set PromptWidget's WidgetClass to a UMetropiaInteractionActionWidget based WBP. Actor=%s"),
+			*GetNameSafe(this));
+		return;
+	}
+
+	ActionWidget->SetInteractionAction(PromptInputAction, PromptText);
 }
 
 bool AMetropiaItemSpawner::RefreshItemIcon()
@@ -82,12 +127,29 @@ bool AMetropiaItemSpawner::RefreshItemIcon()
 	return true;
 }
 
+void AMetropiaItemSpawner::MulticastPlayPromptFlash_Implementation()
+{
+	// 포커스되지 않아 숨겨진 위젯에서 재생하면 애니메이션이 중간에 멈춰 다음에 이어 재생되므로 보일 때만 재생한다.
+	if (!IsValid(PromptWidget) || !PromptWidget->IsVisible())
+	{
+		return;
+	}
+
+	if (UMetropiaInteractionActionWidget* ActionWidget = Cast<UMetropiaInteractionActionWidget>(PromptWidget->GetUserWidgetObject()))
+	{
+		ActionWidget->PlayFlash();
+	}
+}
+
 bool AMetropiaItemSpawner::TryWorldInteract_Implementation(AActor* Interactor)
 {
 	if (!HasAuthority() || !IsValid(Interactor) || !ItemActorClass)
 	{
 		return false;
 	}
+
+	// 아이템을 담을 수 있는지와 상관없이 상호작용을 받은 순간을 안내 위젯에 알린다.
+	MulticastPlayPromptFlash();
 
 	UMeropiaCookingHeldItemComponent* HeldItemComponent = Interactor->FindComponentByClass<UMeropiaCookingHeldItemComponent>();
 
@@ -105,6 +167,12 @@ bool AMetropiaItemSpawner::TryWorldInteract_Implementation(AActor* Interactor)
 
 void AMetropiaItemSpawner::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
 {
+	// 포커스는 로컬 플레이어에게만 호출되므로 안내도 그 플레이어 화면에만 보인다.
+	if (IsValid(PromptWidget))
+	{
+		PromptWidget->SetVisibility(bFocused);
+	}
+
 	if (!IsValid(SpawnerMesh))
 	{
 		return;

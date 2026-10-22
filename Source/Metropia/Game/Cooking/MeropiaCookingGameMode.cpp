@@ -1,5 +1,6 @@
 /*
 * [261020] 플레이 테스트용 재료 재고 999 채우기 옵션(bUnlimitedIngredientStock) 추가
+* [261020] 요리 레벨의 상호작용 DT 초기화 컴포넌트(InteractionDataInitializerComponent)와 BeginPlay 초기화 호출 제거
 * [261016] 설정된 아이템 카탈로그의 DisplayName을 주문 UI에 제공
 * [261015] 영업 종료 시 금액 초기화 전에 설정된 상호작용 퀘스트 완료 통지
 * [261006] 요리 레벨 시작 BGM을 BGM_Cooking_Before로 변경
@@ -21,7 +22,6 @@
 #include "ItemSubsystem/Inv_ItemSubsystemTypes.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
-#include "Metropia/Components/Interaction/MetropiaInteractionDataInitializerComponent.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
@@ -42,8 +42,6 @@ namespace MeropiaCookingGameMode_Private
 AMeropiaCookingGameMode::AMeropiaCookingGameMode()
 {
 	CoinRewardComponent = CreateDefaultSubobject<UMetropiaCookingCoinRewardComponent>(TEXT("CoinRewardComponent"));
-	InteractionDataInitializerComponent = CreateDefaultSubobject<UMetropiaInteractionDataInitializerComponent>(
-		TEXT("InteractionDataInitializerComponent"));
 }
 
 void AMeropiaCookingGameMode::PostInitializeComponents()
@@ -127,11 +125,6 @@ void AMeropiaCookingGameMode::StartPlay()
 void AMeropiaCookingGameMode::BeginPlay()
 {
 	Super::BeginPlay();
-
-	if (IsValid(InteractionDataInitializerComponent))
-	{
-		InteractionDataInitializerComponent->InitializeInteractions();
-	}
 
 	if (UMeropiaCookingClockSubsystem* Clock = GetClockSubsystem())
 	{

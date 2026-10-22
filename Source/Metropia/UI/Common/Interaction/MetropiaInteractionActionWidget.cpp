@@ -1,7 +1,8 @@
 /*
 * [261019] 키 이미지와 문장을 입력받아 표시하는 공용 상호작용 안내 위젯 구현
 * [261019] 외부 호출로 WBP의 위젯 애니메이션(Anim_Flash)을 재생해 점멸시키는 PlayFlash 구현
-* @date 2026-10-19
+* [261020] StopFlash 구현, 점멸이 끝나면 평소 모습으로 복원
+* @date 2026-10-20
 */
 
 #include "MetropiaInteractionActionWidget.h"
@@ -26,8 +27,16 @@ void UMetropiaInteractionActionWidget::PlayFlash()
 		return;
 	}
 
-	// 재생 중에 다시 호출하면 처음부터 다시 재생한다.
-	PlayAnimation(Anim_Flash, 0.f, 1, EUMGSequencePlayMode::Forward);
+	// 재생 중에 다시 호출하면 처음부터 다시 재생한다. 멈추거나 끝나면 애니메이션 전의 모습으로 복원한다.
+	PlayAnimation(Anim_Flash, 0.f, 1, EUMGSequencePlayMode::Forward, 1.f, true);
+}
+
+void UMetropiaInteractionActionWidget::StopFlash()
+{
+	if (IsValid(Anim_Flash))
+	{
+		StopAnimation(Anim_Flash);
+	}
 }
 
 float UMetropiaInteractionActionWidget::GetFlashDuration() const

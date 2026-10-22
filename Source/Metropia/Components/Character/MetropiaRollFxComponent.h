@@ -10,6 +10,7 @@ class UMaterialInterface;
 class UNiagaraComponent;
 class UPoseableMeshComponent;
 class USkeletalMeshComponent;
+class USkinnedAsset;
 
 /**
  * @brief 구르기(Roll) 연출을 모아 둔 컴포넌트. ( 260917 : KAN-712 )
@@ -142,13 +143,20 @@ protected:
 	FName AfterimageOpacityParamName = TEXT("Opacity");
 
 private:
-	// 지금 살아 있는 잔상 한 장.
+	// 잔상 한 장. 다 쓰면 지우지 않고 숨겨 두었다가 다음 잔상에 다시 쓴다. ( 261020 )
 	struct FAfterimage
 	{
 		TWeakObjectPtr<UPoseableMeshComponent> Mesh;
 		TArray<TWeakObjectPtr<UMaterialInstanceDynamic>> Materials;
+		// 만들 때 쓴 메시. 캐릭터 메시가 바뀌면 이 잔상은 버리고 새로 만든다.
+		TWeakObjectPtr<USkinnedAsset> Asset;
 		float Elapsed = 0.f;
 	};
+
+	// 숨겨 둔 잔상을 꺼내거나(메시가 같을 때) 새로 만든다.
+	bool AcquireAfterimage(AActor* Owner, USkeletalMeshComponent* Mesh, FAfterimage& OutAfterimage);
+	// 잔상을 숨기고 쉬는 목록에 넣는다.
+	void ReleaseAfterimage(FAfterimage&& Afterimage);
 
 	USkeletalMeshComponent* GetOwnerMesh() const;
 
@@ -165,4 +173,5 @@ private:
 	float TimeUntilNextAfterimage = 0.f;
 
 	TArray<FAfterimage> Afterimages;
+	TArray<FAfterimage> FreeAfterimages;
 };
