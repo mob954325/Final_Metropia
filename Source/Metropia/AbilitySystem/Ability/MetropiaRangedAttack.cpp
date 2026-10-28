@@ -481,6 +481,8 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	projectile->TracerEffectOverride = TracerEffect;
 	projectile->HitEffectOverride = HitEffect;
 	projectile->HitEffectScale = HitEffectScale;
+	// 데미지 숫자 분산 표시 설정. 데미지 UI가 투사체(SourceObject)에서 읽는다. ( 261021 : KAN-1025 )
+	projectile->DamageNumberSplit = DamageNumberSplit;
 
 #if ENABLE_DRAW_DEBUG
 	// 디버깅용: 사격 때마다 판정 구를 표시한다. 표시 여부/유지 시간은 어빌리티가 관리한다. (Shipping 빌드에서는 컴파일 제외)

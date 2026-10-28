@@ -1,4 +1,5 @@
 /*
+* [261023] 수동 완료타입 및 상호작용 대상 InteractionId 추가
 * [261001] 퀘스트 DataTable 행 구조체와 진행 중 퀘스트 구조체 추가
 * [261006] 퀘스트 DataTable 행에 퀘스트 제목(Title) 추가
 * [261013] 퀘스트 설명과 별도로 목표 표시 문구(ObjectiveText) 추가
@@ -12,6 +13,7 @@
 // @date 2026-10-06
 // @date 2026-10-13
 // @date 2026-10-15
+// @date 2026-10-23
 #pragma once
 
 #include "CoreMinimal.h"
@@ -36,7 +38,8 @@ enum class EMetropiaQuestCompleteType : uint8
 	KILL_COUNT UMETA(DisplayName="몬스터 처치"),
 	REACH_POSITION UMETA(DisplayName="트리거 도달"),
 	SCENE_CHANGE UMETA(DisplayName="레벨 전환"),
-	INTERACT UMETA(DisplayName="상호작용")
+	INTERACT UMETA(DisplayName="상호작용"),
+	MANUAL UMETA(DisplayName="수동")
 };
 
 /**
@@ -84,6 +87,10 @@ struct METROPIA_API FMetropiaQuestTableRow : public FTableRowBase
 	// 도달을 알리는 트리거 액터에 별도로 설정한 고유명
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Completion", meta=(EditCondition="CompleteType == EMetropiaQuestCompleteType::REACH_POSITION", EditConditionHides))
 	FName TargetTriggerId;
+
+	// QuestInteractionComponent에 설정한 상호작용 대상의 ID
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Completion", meta=(EditCondition="CompleteType == EMetropiaQuestCompleteType::INTERACT", EditConditionHides))
+	FName InteractionId = NAME_None;
 
 	// 전환 목적지 레벨의 이름. 에셋 경로와 PIE 접두사는 입력하지 않는다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Completion", meta=(EditCondition="CompleteType == EMetropiaQuestCompleteType::SCENE_CHANGE", EditConditionHides))

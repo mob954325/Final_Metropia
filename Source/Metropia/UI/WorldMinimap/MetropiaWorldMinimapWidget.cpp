@@ -160,7 +160,8 @@ void UMetropiaWorldMinimapWidget::UpdateEnemyLocation(const USceneCaptureCompone
 		AMetropiaEnemyCharacterBase* Enemy = It.Key().Get();
 		FMinimapPlayerIconEntry& IconEntry = It.Value();
 		// 사망 상태와 생명 상태 중 먼저 복제된 값을 기준으로 시체 아이콘을 제거합니다.
-		if (!IsValid(Enemy) || Enemy->IsActorBeingDestroyed() ||
+		// 풀에서 쉬는 적(자폭 등으로 죽지 않고 돌아간 적)도 같이 제거합니다. ( 261022 )
+		if (!IsValid(Enemy) || Enemy->IsActorBeingDestroyed() || Enemy->IsPooledIdle() ||
 			Enemy->GetState() == EEnemyState::Dead || IMetropiaCombatInterface::Execute_IsDead(Enemy))
 		{
 			if (IsValid(Enemy))
@@ -250,6 +251,7 @@ void UMetropiaWorldMinimapWidget::RegisterEnemies()
 	EnemySpawnedHandle = World->AddOnActorSpawnedHandler(
 		FOnActorSpawned::FDelegate::CreateUObject(this, &ThisClass::HandleActorSpawned));
 	LevelAddedHandle = FWorldDelegates::LevelAddedToWorld.AddUObject(this, &ThisClass::HandleLevelAdded);
+	EnemyActivatedHandle = AMetropiaEnemyCharacterBase::OnEnemyActivated().AddUObject(this, &ThisClass::HandleEnemyActivated);
 
 	for (TActorIterator<AMetropiaEnemyCharacterBase> It(World); It; ++It)
 	{
@@ -279,6 +281,8 @@ void UMetropiaWorldMinimapWidget::ClearEnemyIcons()
 	EnemySpawnedHandle.Reset();
 	FWorldDelegates::LevelAddedToWorld.Remove(LevelAddedHandle);
 	LevelAddedHandle.Reset();
+	AMetropiaEnemyCharacterBase::OnEnemyActivated().Remove(EnemyActivatedHandle);
+	EnemyActivatedHandle.Reset();
 	RegisteredEnemyWorld.Reset();
 
 	for (auto& EnemyIconPair : EnemyIconMap)
@@ -301,7 +305,8 @@ void UMetropiaWorldMinimapWidget::ClearEnemyIcons()
 
 void UMetropiaWorldMinimapWidget::RegisterEnemy(AMetropiaEnemyCharacterBase* Enemy)
 {
-	if (!IsValid(Enemy) || Enemy->IsActorBeingDestroyed() || Enemy->GetWorld() != RegisteredEnemyWorld.Get() ||
+	if (!IsValid(Enemy) || Enemy->IsActorBeingDestroyed() || Enemy->IsPooledIdle() ||
+		Enemy->GetWorld() != RegisteredEnemyWorld.Get() ||
 		Enemy->GetState() == EEnemyState::Dead || IMetropiaCombatInterface::Execute_IsDead(Enemy))
 		return;
 		
@@ -329,6 +334,11 @@ void UMetropiaWorldMinimapWidget::RegisterEnemy(AMetropiaEnemyCharacterBase* Ene
 void UMetropiaWorldMinimapWidget::HandleActorSpawned(AActor* SpawnedActor)
 {
 	RegisterEnemy(Cast<AMetropiaEnemyCharacterBase>(SpawnedActor));
+}
+
+void UMetropiaWorldMinimapWidget::HandleEnemyActivated(AMetropiaEnemyCharacterBase* Enemy)
+{
+	RegisterEnemy(Enemy);
 }
 
 void UMetropiaWorldMinimapWidget::HandleLevelAdded(ULevel* Level, UWorld* World)

@@ -19,6 +19,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "TimerManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -789,6 +790,133 @@ bool FSpiderMovementCurveBoundsTest::RunTest(const FString& Parameters)
 		Fixture.Advance(3.05f);
 		TestTrue(TEXT("Endpoint is exact despite arbitrary final key"), FMath::IsNearlyEqual(Fixture.Spider->GetActorLocation().Z, LandingZ, 0.1f));
 		TestEqual(TEXT("Invalid output does not prevent rotation"), Fixture.Descent->GetPhase(), EMetropiaSpiderDescentPhase::Rotating);
+	}
+	return true;
+}
+
+namespace MetropiaSpiderDescentTests
+{
+// FTimerManager는 같은 프레임에 두 번 틱하지 않으므로 프레임 번호를 올려 가며 진행한다.
+static void AdvanceTimers(UWorld* World, float Seconds)
+{
+	++GFrameCounter;
+	World->GetTimerManager().Tick(Seconds);
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSpiderHangingIdleTickTest,
+	"Metropia.Enemy.SpiderDescent.HangingIdle.DescentTickOffAndCableStopsAfterSettleTime",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpiderHangingIdleTickTest::RunTest(const FString& Parameters)
+{
+	{
+	MetropiaSpiderDescentTests::FWorld Fixture;
+	TestEqual(TEXT("Spider is hanging"), Fixture.Descent->GetPhase(), EMetropiaSpiderDescentPhase::Hanging);
+	TestFalse(TEXT("Hanging does not tick the descent component"), Fixture.Descent->IsComponentTickEnabled());
+	TestTrue(TEXT("Cable keeps simulating while it settles"), Fixture.Cable->IsComponentTickEnabled());
+	TestTrue(TEXT("Cable is visible while hanging"), Fixture.Cable->IsVisible());
+	const FQuat OriginalRotation = FRotator(0.f, -90.f, 0.f).Quaternion();
+	TestTrue(TEXT("Hanging pose is applied once without ticking"),
+		Fixture.Spider->GetMesh()->GetRelativeRotation().Quaternion().Equals(OriginalRotation * FRotator(0.f, 0.f, 180.f).Quaternion(), 0.001f));
+
+	// 지연 등록된 타이머는 첫 틱에서 활성화되므로 작은 틱으로 먼저 시작 시점을 맞춘다.
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 0.01f);
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 0.9f);
+	TestTrue(TEXT("Cable still ticks before the settle time"), Fixture.Cable->IsComponentTickEnabled());
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 0.2f);
+	TestFalse(TEXT("Cable tick stops after the settle time"), Fixture.Cable->IsComponentTickEnabled());
+	TestFalse(TEXT("Descent component stays idle"), Fixture.Descent->IsComponentTickEnabled());
+	TestTrue(TEXT("Settled cable stays visible"), Fixture.Cable->IsVisible());
+	TestEqual(TEXT("Still hanging after the cable settled"), Fixture.Descent->GetPhase(), EMetropiaSpiderDescentPhase::Hanging);
+
+	// 관련성 재진입처럼 Hanging 상태가 다시 도착하면 자세를 다시 적용하고 거미줄을 한 번 더 안정시킨다.
+	Fixture.Descent->ProcessEvent(Fixture.Descent->FindFunctionChecked(TEXT("OnRep_DescentState")), nullptr);
+	TestTrue(TEXT("Re-received hanging state restarts cable settling"), Fixture.Cable->IsComponentTickEnabled());
+	TestFalse(TEXT("Re-received hanging state keeps descent idle"), Fixture.Descent->IsComponentTickEnabled());
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 0.01f);
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 1.1f);
+	TestFalse(TEXT("Cable settles again after re-entry"), Fixture.Cable->IsComponentTickEnabled());
+	}
+
+	// 설정 시간이 0이면 거미줄도 즉시 끈다.
+	{
+		MetropiaSpiderDescentTests::FWorld Instant;
+		Instant.Descent->HangingCableSettleTime = 0.f;
+		Instant.Descent->ProcessEvent(Instant.Descent->FindFunctionChecked(TEXT("OnRep_DescentState")), nullptr);
+		TestFalse(TEXT("Zero settle time stops the cable immediately"), Instant.Cable->IsComponentTickEnabled());
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSpiderHangingIdleTriggerTest,
+	"Metropia.Enemy.SpiderDescent.HangingIdle.TriggerBeforeSettleKeepsTicksAndLateTimerIsHarmless",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpiderHangingIdleTriggerTest::RunTest(const FString& Parameters)
+{
+	MetropiaSpiderDescentTests::FWorld Fixture;
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 0.01f);
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 0.5f);
+	Fixture.Spider->ActivateSpider(Fixture.Player);
+	TestTrue(TEXT("Trigger leaves hanging"), Fixture.Descent->GetPhase() != EMetropiaSpiderDescentPhase::Hanging);
+	TestTrue(TEXT("Trigger enables descent tick"), Fixture.Descent->IsComponentTickEnabled());
+	TestTrue(TEXT("Trigger keeps cable tick"), Fixture.Cable->IsComponentTickEnabled());
+	// 취소하지 않으면 남은 유예 타이머가 하강 중 거미줄 틱을 꺼 버린다.
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 2.f);
+	TestTrue(TEXT("Late settle timer does not stop the descent tick"), Fixture.Descent->IsComponentTickEnabled());
+	TestTrue(TEXT("Late settle timer does not stop the cable during descent"), Fixture.Cable->IsComponentTickEnabled());
+	Fixture.Advance(9.f);
+	TestEqual(TEXT("Descent still completes"), Fixture.Descent->GetPhase(), EMetropiaSpiderDescentPhase::Finished);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSpiderHangingIdleCancelTest,
+	"Metropia.Enemy.SpiderDescent.HangingIdle.CancelDuringSettleStopsBothTicks",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpiderHangingIdleCancelTest::RunTest(const FString& Parameters)
+{
+	MetropiaSpiderDescentTests::FWorld Fixture;
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 0.01f);
+	Fixture.Descent->CancelDescent();
+	TestEqual(TEXT("Cancelled while hanging"), Fixture.Descent->GetPhase(), EMetropiaSpiderDescentPhase::Cancelled);
+	TestFalse(TEXT("Cancel stops the descent tick"), Fixture.Descent->IsComponentTickEnabled());
+	TestFalse(TEXT("Cancel stops the cable tick"), Fixture.Cable->IsComponentTickEnabled());
+	TestFalse(TEXT("Cancel hides the cable"), Fixture.Cable->IsVisible());
+	MetropiaSpiderDescentTests::AdvanceTimers(Fixture.World, 2.f);
+	TestFalse(TEXT("Cancelled cable stays idle after the old timer time"), Fixture.Cable->IsComponentTickEnabled());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSpiderHangingIdleSmoothingTest,
+	"Metropia.Enemy.SpiderDescent.HangingIdle.NetworkSmoothingIsDisabledOnlyWhileHanging",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpiderHangingIdleSmoothingTest::RunTest(const FString& Parameters)
+{
+	// 클라이언트 CMC 스무딩이 틱 없이는 되돌릴 수 없는 메시 자세를 덮어쓰지 못해야 하고, 이후 추격 보간은 원래대로 돌아와야 한다.
+	const ENetworkSmoothingMode Expected = AMetropiaEnemyCeilingSpider::StaticClass()->GetDefaultObject<ACharacter>()->GetCharacterMovement()->NetworkSmoothingMode;
+	for (const bool bCancel : {false, true})
+	{
+		MetropiaSpiderDescentTests::FWorld Fixture;
+		TestEqual(TEXT("Smoothing is disabled while hanging"), (uint8)Fixture.Spider->GetCharacterMovement()->NetworkSmoothingMode, (uint8)ENetworkSmoothingMode::Disabled);
+		if (bCancel)
+		{
+			Fixture.Descent->CancelDescent();
+		}
+		else
+		{
+			Fixture.Spider->ActivateSpider(Fixture.Player);
+		}
+		TestEqual(TEXT("Smoothing is restored when leaving hanging"), (uint8)Fixture.Spider->GetCharacterMovement()->NetworkSmoothingMode, (uint8)Expected);
+	}
+	{
+		MetropiaSpiderDescentTests::FWorld Fixture;
+		Fixture.Spider->ActivateSpider(Fixture.Player);
+		Fixture.Advance(9.f);
+		TestEqual(TEXT("Descent finished"), Fixture.Descent->GetPhase(), EMetropiaSpiderDescentPhase::Finished);
+		TestEqual(TEXT("Smoothing stays restored after landing"), (uint8)Fixture.Spider->GetCharacterMovement()->NetworkSmoothingMode, (uint8)Expected);
 	}
 	return true;
 }

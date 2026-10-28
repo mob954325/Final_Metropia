@@ -99,6 +99,8 @@ private:
 	TWeakObjectPtr<UWorld> RegisteredEnemyWorld;
 	FDelegateHandle EnemySpawnedHandle;
 	FDelegateHandle LevelAddedHandle;
+	// 풀에서 다시 나온 적은 스폰 이벤트가 없어 따로 듣는다. ( 261022 )
+	FDelegateHandle EnemyActivatedHandle;
 	
 	UPROPERTY()
 	FAnchors OtherPlayerIconAnchors{0.5f, 0.5f, 0.5f, 0.5f};
@@ -109,6 +111,7 @@ private:
 	void ClearEnemyIcons();
 	void RegisterEnemy(AMetropiaEnemyCharacterBase* Enemy);
 	void HandleActorSpawned(AActor* SpawnedActor);
+	void HandleEnemyActivated(AMetropiaEnemyCharacterBase* Enemy);
 	void HandleLevelAdded(ULevel* Level, UWorld* World);
 	void MoveToCanvasLocation(const FAnchors& Anchors, UCanvasPanelSlot* CanvasPanelSlot, const FVector2D& Position);
 	bool TryProjectPawnToMinimap(const APawn* PlayerPawn, const USceneCaptureComponent2D* CaptureComponent, FVector2D& OutNDCPosition) const;

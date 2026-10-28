@@ -49,7 +49,11 @@ public:
 	// TryPutDown의 SetActorTransform으로 스케일이 덮어써지는 걸 되돌리기 위해 보관한다.
 	UFUNCTION(BlueprintPure, Category="Cooking|Item")
 	FVector GetOriginalItemScale() const { return OriginalItemScale; }
-	
+
+	// 스폰 transform의 스케일이 BeginPlay에서 원본 스케일로 저장되는 것을 되돌릴 때 쓴다.
+	// 도마처럼 스폰 크기와 손에 들 때 크기가 다른 스포너가 서버에서 호출한다.
+	void SetOriginalItemScale(const FVector& NewScale) { OriginalItemScale = NewScale; }
+
 	UFUNCTION(BlueprintCallable, Category="Cooking|Item")
 	void PlayPlacePopAnimation();
 	

@@ -30,7 +30,8 @@ public:
 		FGameplayTag NiagaraTag,
 		FVector Location,
 		FRotator Rotation = FRotator::ZeroRotator,
-		FVector ScaleMultiplier = FVector(1.0f)
+		FVector ScaleMultiplier = FVector(1.0f),
+		bool bAllowPooling = true
 	);
 
 	UFUNCTION(BlueprintCallable, Category="Metropia|Niagara", meta=(WorldContext="WorldContextObject"))
@@ -42,6 +43,7 @@ public:
 		FVector Location = FVector::ZeroVector,
 		FRotator Rotation = FRotator::ZeroRotator,
 		FVector ScaleMultiplier = FVector(1.0f),
-		EAttachLocation::Type LocationType = EAttachLocation::KeepRelativeOffset
+		EAttachLocation::Type LocationType = EAttachLocation::KeepRelativeOffset,
+		bool bAllowPooling = true
 	);
 };

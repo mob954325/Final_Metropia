@@ -18,6 +18,7 @@
 #include "GameplayTagContainer.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "MetropiaDamageGameplayAbility.h"
+#include "Metropia/UI/Battle/Damage/MetropiaDamageNumberSplit.h"
 #include "MetropiaRangedAttack.generated.h"
 
 class AMetropiaProjectile;
@@ -109,6 +110,10 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects", meta=(EditCondition="HitEffect != nullptr"))
 	FVector HitEffectScale = FVector(1.0f);
+
+	// [261021] 맞혔을 때 데미지 숫자를 여러 개로 나눠 보여 주는 설정(UI 연출만, 실제 데미지는 한 번). 기본은 나누지 않는다. ( KAN-1025 )
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|DamageNumber")
+	FMetropiaDamageNumberSplit DamageNumberSplit;
 
 	// 지금 사격 중인 원거리 공격 어빌리티를 찾는다. 몽타주 노티파이가 무기별 총구 이펙트를 고를 때 쓴다.
 	// 사격 중이 아니거나 어빌리티 인스턴스가 없는 곳(다른 클라이언트, 에디터 미리보기)에서는 nullptr.

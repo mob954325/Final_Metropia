@@ -84,6 +84,14 @@ void UMetropiaGuageBar::SetValue(const float Value)
 	StartGuageInterpolationTimer();
 }
 
+void UMetropiaGuageBar::SetValueImmediate(const float Value)
+{
+	TargetValue = FMath::Clamp(Value, 0.0f, 1.0f);
+	CurrentValue = TargetValue;
+	StopGuageInterpolationTimer();
+	ApplyGuagePercent(CurrentValue);
+}
+
 float UMetropiaGuageBar::GetValue() const
 {
 	return TargetValue;

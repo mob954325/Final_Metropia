@@ -68,6 +68,13 @@ public:
 	UFUNCTION(BlueprintPure, Category="Spawner")
 	int32 GetAliveCount() const { return AliveCount; }
 
+	// 호출 버튼에서 연결된 웨이브와 실제 전멸 여부를 조회한다.
+	UFUNCTION(BlueprintPure, Category="Spawner")
+	AMetropiaEnemySpawnerActor* GetNextSpawner() const { return NextSpawner; }
+
+	UFUNCTION(BlueprintPure, Category="Spawner")
+	bool AreAllPlannedEnemiesDead() const;
+
 	// Legacy event: fires only when all planned enemies have spawned and died.
 	UPROPERTY(BlueprintAssignable, Category="Spawner|Events")
 	FOnAllSpawnedEnemyDead OnAllSpawnedEnemyDead;
@@ -100,6 +107,9 @@ protected:
 
 	UFUNCTION()
 	void OnEnemyDestroyed(AActor* DestroyedActor);
+
+	// 풀로 돌아간 적은 OnDestroyed가 오지 않는다. Die 없이 제거되는 적(호박 자폭)도 집계가 줄도록 같은 처리를 한다. ( 261022 )
+	void OnEnemyReleased(AMetropiaEnemyCharacterBase* Enemy);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Spawner|Components")
 	TObjectPtr<USceneComponent> SceneRoot;

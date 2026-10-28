@@ -1,3 +1,8 @@
+/*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 컴포넌트 참조 카테고리를 Components로 정리
+*/
+// @date 2026-10-23
 #pragma once
 
 #include "CoreMinimal.h"
@@ -7,6 +12,8 @@
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "Metropia/Interface/MeropiaCookingProgressProviderInterface.h"
 #include "MeropiaCookingStoveActor.generated.h"
+
+class UQuestInteractionComponent;
 
 class UArrowComponent;
 class UMeropiaCookingProgressWidgetComponent;
@@ -51,6 +58,9 @@ class METROPIA_API AMeropiaCookingStoveActor
 	GENERATED_BODY()
 
 public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UQuestInteractionComponent> QuestInteractionComponent;
+
 	AMeropiaCookingStoveActor();
 
 	UFUNCTION(BlueprintPure, Category="Cooking|Stove")

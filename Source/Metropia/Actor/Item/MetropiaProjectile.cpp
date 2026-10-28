@@ -7,7 +7,8 @@
 * [260714] 사격 시점 치명타 존(구) 저장 필드와 판정 함수, 탄착 피격 이펙트 GameplayCue 실행 추가
 * [260715] 치명타 판정을 데미지 적용 앞으로 이동하고 CriticalDamageMultiplier로 데미지 배율 적용
 * [260715] 데미지 계산식(BaseDamage x CriticalDamageMultiplier)을 GE_Damage의 ExecutionCalculation으로 이전
-* @date 2026-07-15
+* [261027] 풀에서 다시 쓸 때 트레이서 인스턴스를 새로 만들어 꼬리가 휘어 보이던 문제 수정(KAN-1073)
+* @date 2026-10-27
 */
 
 #include "MetropiaProjectile.h"
@@ -19,10 +20,12 @@
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
+#include "Metropia/Niagara/MetropiaNiagaraSubsystem.h"
 #include "Metropia/CollisionChannels.h"
 #include "Net/UnrealNetwork.h"
 #include "Components/SphereComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
+#include "GameFramework/Pawn.h"
 #include "Metropia/GameInstance/MetropiaNiagaraFunctionLibrary.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "MetropiaProjectilePoolSubsystem.h"
@@ -76,8 +79,8 @@ void AMetropiaProjectile::SpawnEffect(const FVector& Location, const FRotator& R
 	if (IsValid(HitEffectOverride))
 	{
 		// 명중마다 컴포넌트를 새로 만들고 지우지 않도록 엔진 나이아가라 풀을 쓴다. 반환값을 들고 있지 않으므로 AutoRelease가 안전하다. ( 261020 )
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitEffectOverride, Location, Rotation, HitEffectScale,
-			/*bAutoDestroy=*/true, /*bAutoActivate=*/true, ENCPoolMethod::AutoRelease);
+		UMetropiaNiagaraSubsystem::ExcludeFromOccludedSilhouette(UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, HitEffectOverride, Location, Rotation, HitEffectScale,
+			/*bAutoDestroy=*/true, /*bAutoActivate=*/true, ENCPoolMethod::AutoRelease)); // 캐릭터 실루엣 판정에서 뺀다 ( KAN-1050 )
 		return;
 	}
 
@@ -93,6 +96,17 @@ void AMetropiaProjectile::BeginPlay()
 	Super::BeginPlay();
 	SetReplicateMovement(true);
 	SphereComponent->OnComponentBeginOverlap.AddDynamic(this, &ThisClass::OnSphereOverlap);
+
+	// 탄의 트레이서·메시도 "가려진 캐릭터 실루엣" 판정에서 뺀다. 캐릭터 앞을 지날 때 그 모양대로 검게 칠해졌다. ( 261025 : KAN-1050 )
+	TInlineComponentArray<UPrimitiveComponent*> VisualComponents(this);
+	for (UPrimitiveComponent* Visual : VisualComponents)
+	{
+		if (Visual && Visual != SphereComponent)
+		{
+			Visual->SetRenderCustomDepth(true);
+			Visual->SetCustomDepthStencilValue(UMetropiaNiagaraSubsystem::SilhouetteExcludedStencilValue);
+		}
+	}
 
 	// 풀에서 다시 쓸 때 되돌릴 것들을 한 번만 기억해 둔다. ( 261020 )
 	TInlineComponentArray<UNiagaraComponent*> TrailComponents(this);
@@ -128,6 +142,7 @@ void AMetropiaProjectile::PrepareForReuse(const FTransform& SpawnTransform, AAct
 	CritZoneCenter = Defaults->CritZoneCenter;
 	CritZoneRadius = Defaults->CritZoneRadius;
 	CriticalDamageMultiplier = Defaults->CriticalDamageMultiplier;
+	DamageNumberSplit = Defaults->DamageNumberSplit;
 	TracerEffectOverride = Defaults->TracerEffectOverride;
 	HitEffectOverride = Defaults->HitEffectOverride;
 	HitEffectScale = Defaults->HitEffectScale;
@@ -154,6 +169,15 @@ void AMetropiaProjectile::StartFlight(bool bReused)
 	{
 		SetActorHiddenInGame(false);
 		SetActorEnableCollision(true);
+
+		// 트레이서 시뮬레이션 인스턴스를 버리고 새로 만든다. ( 261027 : KAN-1073 )
+		// Activate(true)로 리셋만 하면 이전 비행의 위치·방향 상태가 남아, 새 자리에서 처음 그리는 꼬리가
+		// 이전 방향으로 뻗었다가 휘어 보였다(탄 자체는 직선으로 난다). 처음 스폰한 탄과 같은 상태에서 시작한다.
+		TInlineComponentArray<UNiagaraComponent*> ReusedTrailComponents(this);
+		for (UNiagaraComponent* TrailComponent : ReusedTrailComponents)
+		{
+			TrailComponent->DestroyInstance();
+		}
 
 		if (IsValid(ProjectileMovementComponent))
 		{
@@ -364,7 +388,23 @@ void AMetropiaProjectile::CacheBlockingHit()
 	}
 
 	FHitResult Hit;
-	if (!World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Projectile, QueryParams))
+	bool bBlocked = World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Projectile, QueryParams);
+
+	// 일부 벽은 탄 채널을 막지 않아(BlockAll 계열이 Projectile을 Overlap) 탄이 뚫고 나갔다. 레이저와 같은 기준으로,
+	// 눈에 보이는 고정 지형(WorldStatic/WorldDynamic, 폰 제외)에서도 막는다. 더 가까운 쪽을 쓴다. ( 261023 : KAN-1031 )
+	FHitResult VisibleHit;
+	const FVector VisibleEnd = bBlocked ? FVector(Hit.ImpactPoint) : TraceEnd;
+	if (World->LineTraceSingleByChannel(VisibleHit, TraceStart, VisibleEnd, ECC_Visibility, QueryParams))
+	{
+		const UPrimitiveComponent* VisibleComponent = VisibleHit.GetComponent();
+		const ECollisionChannel ObjectType = VisibleComponent ? VisibleComponent->GetCollisionObjectType() : ECC_MAX;
+		if ((ObjectType == ECC_WorldStatic || ObjectType == ECC_WorldDynamic) && !Cast<APawn>(VisibleHit.GetActor()))
+		{
+			Hit = VisibleHit;
+			bBlocked = true;
+		}
+	}
+	if (!bBlocked)
 	{
 		// 앞이 비어 있으면 막을 것이 없다. 기존 수명(LifeSpan)대로 날아간다.
 		return;

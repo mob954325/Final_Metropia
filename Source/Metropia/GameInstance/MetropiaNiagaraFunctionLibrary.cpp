@@ -31,12 +31,13 @@ UNiagaraComponent* UMetropiaNiagaraFunctionLibrary::SpawnNiagaraAtLocation(
 	FGameplayTag NiagaraTag,
 	FVector Location,
 	FRotator Rotation,
-	FVector ScaleMultiplier
+	FVector ScaleMultiplier,
+	bool bAllowPooling
 )
 {
 	if (UMetropiaNiagaraSubsystem* NiagaraSubsystem = GetMetropiaNiagaraSubsystem(WorldContextObject))
 	{
-		return NiagaraSubsystem->SpawnNiagaraAtLocation(NiagaraTag, Location, Rotation, ScaleMultiplier);
+		return NiagaraSubsystem->SpawnNiagaraAtLocation(NiagaraTag, Location, Rotation, ScaleMultiplier, bAllowPooling);
 	}
 
 	return nullptr;
@@ -50,12 +51,13 @@ UNiagaraComponent* UMetropiaNiagaraFunctionLibrary::SpawnNiagaraAttached(
 	FVector Location,
 	FRotator Rotation,
 	FVector ScaleMultiplier,
-	EAttachLocation::Type LocationType
+	EAttachLocation::Type LocationType,
+	bool bAllowPooling
 )
 {
 	if (UMetropiaNiagaraSubsystem* NiagaraSubsystem = GetMetropiaNiagaraSubsystem(WorldContextObject))
 	{
-		return NiagaraSubsystem->SpawnNiagaraAttached(NiagaraTag, AttachToComponent, AttachPointName, Location, Rotation, ScaleMultiplier, LocationType);
+		return NiagaraSubsystem->SpawnNiagaraAttached(NiagaraTag, AttachToComponent, AttachPointName, Location, Rotation, ScaleMultiplier, LocationType, bAllowPooling);
 	}
 
 	return nullptr;

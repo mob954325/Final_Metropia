@@ -79,6 +79,17 @@ void UMetropiaLifeStateComponent::OnRep_Dead()
 	{
 		HandleDeath();
 	}
+	else
+	{
+		// 풀에서 되살아난 경우. 풀지 않으면 두 번째 생의 사망 연출이 HandleDeath 가드에 막힌다. ( 261022 )
+		bDeathHandled = false;
+	}
+}
+
+void UMetropiaLifeStateComponent::ResetForReuse()
+{
+	bDead = false;
+	bDeathHandled = false;
 }
 
 /**

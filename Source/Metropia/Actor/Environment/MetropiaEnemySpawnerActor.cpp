@@ -9,6 +9,7 @@
 #include "Metropia/Character/MetropiaCharacter.h"
 #include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
 #include "Metropia/Enemy/MetropiaEnemyMimicChest.h"
+#include "Metropia/Enemy/MetropiaEnemyPoolSubsystem.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
 #include "TimerManager.h"
 
@@ -67,6 +68,7 @@ void AMetropiaEnemySpawnerActor::KillAll()
 		{
 			Enemy->OnDead.RemoveDynamic(this, &ThisClass::OnEnemyDead);
 			Enemy->OnDestroyed.RemoveDynamic(this, &ThisClass::OnEnemyDestroyed);
+			Enemy->OnReleasedToPool.RemoveAll(this);
 		}
 	}
 
@@ -74,7 +76,7 @@ void AMetropiaEnemySpawnerActor::KillAll()
 	{
 		if (Enemy.IsValid())
 		{
-			Enemy->Destroy();
+			UMetropiaEnemyPoolSubsystem::ReleaseOrDestroy(Enemy.Get());
 		}
 	}
 }
@@ -150,12 +152,20 @@ void AMetropiaEnemySpawnerActor::SpawnBurst()
 			continue;
 		}
 
-		FActorSpawnParameters Parameters;
-		Parameters.SpawnCollisionHandlingOverride =
-			ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
-
-		AMetropiaEnemyCharacterBase* Enemy = GetWorld()->SpawnActor<AMetropiaEnemyCharacterBase>(
-			Class, Location, FRotator::ZeroRotator, Parameters);
+		// 쉬고 있는 적이 있으면 되살려 쓰고, 없으면 SpawnActor한다. ( 261022 )
+		AMetropiaEnemyCharacterBase* Enemy = nullptr;
+		if (UMetropiaEnemyPoolSubsystem* EnemyPool = GetWorld()->GetSubsystem<UMetropiaEnemyPoolSubsystem>())
+		{
+			Enemy = EnemyPool->Acquire(Class, Location, FRotator::ZeroRotator);
+		}
+		else
+		{
+			FActorSpawnParameters Parameters;
+			Parameters.SpawnCollisionHandlingOverride =
+				ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
+			Enemy = GetWorld()->SpawnActor<AMetropiaEnemyCharacterBase>(
+				Class, Location, FRotator::ZeroRotator, Parameters);
+		}
 
 		if (!IsValid(Enemy))
 		{
@@ -165,7 +175,7 @@ void AMetropiaEnemySpawnerActor::SpawnBurst()
 		// SpawnActor 내부 초기화 중 종료되면 아직 등록되지 않은 적도 제거한다.
 		if (bSpawnerDisabled)
 		{
-			Enemy->Destroy();
+			UMetropiaEnemyPoolSubsystem::ReleaseOrDestroy(Enemy);
 			break;
 		}
 
@@ -181,7 +191,7 @@ void AMetropiaEnemySpawnerActor::SpawnBurst()
 
 		if (!IsValid(AI) || !AI->RunBehaviorTreeAsset() || !IsValid(AI->GetBlackboardComponent()))
 		{
-			Enemy->Destroy();
+			UMetropiaEnemyPoolSubsystem::ReleaseOrDestroy(Enemy);
 			continue;
 		}
 
@@ -190,7 +200,7 @@ void AMetropiaEnemySpawnerActor::SpawnBurst()
 			Mimic->Wake();
 			if (!Mimic->IsWake())
 			{
-				Enemy->Destroy();
+				UMetropiaEnemyPoolSubsystem::ReleaseOrDestroy(Enemy);
 				continue;
 			}
 		}
@@ -202,14 +212,14 @@ void AMetropiaEnemySpawnerActor::SpawnBurst()
 		Enemy->SetState(EEnemyState::Chase);
 		if (Enemy->GetState() != EEnemyState::Chase)
 		{
-			Enemy->Destroy();
+			UMetropiaEnemyPoolSubsystem::ReleaseOrDestroy(Enemy);
 			continue;
 		}
 
 		// AI 초기화나 상태 변경 중 KillAll()이 호출된 경우를 처리한다.
 		if (bSpawnerDisabled)
 		{
-			Enemy->Destroy();
+			UMetropiaEnemyPoolSubsystem::ReleaseOrDestroy(Enemy);
 			break;
 		}
 
@@ -227,6 +237,8 @@ void AMetropiaEnemySpawnerActor::SpawnBurst()
 
 		Enemy->OnDead.AddUniqueDynamic(this, &ThisClass::OnEnemyDead);
 		Enemy->OnDestroyed.AddUniqueDynamic(this, &ThisClass::OnEnemyDestroyed);
+		Enemy->OnReleasedToPool.RemoveAll(this);
+		Enemy->OnReleasedToPool.AddUObject(this, &ThisClass::OnEnemyReleased);
 		OnEnemySpawned.Broadcast(Enemy);
 	}
 
@@ -252,6 +264,14 @@ void AMetropiaEnemySpawnerActor::SpawnBurst()
 	{
 		ScheduleBurst(SpawnInterval);
 	}
+}
+
+bool AMetropiaEnemySpawnerActor::AreAllPlannedEnemiesDead() const
+{
+	// 강제 정리와 미시작 상태는 정상적인 전멸 완료로 취급하지 않는다.
+	return !bSpawnerDisabled &&
+		(State == EMetropiaSpawnerState::Active || State == EMetropiaSpawnerState::Cleared) &&
+		SpawnedCount == PlannedCount && AliveCount == 0 && bAllDeadBroadcast;
 }
 
 void AMetropiaEnemySpawnerActor::CheckCompletion()
@@ -344,6 +364,7 @@ void AMetropiaEnemySpawnerActor::EndPlay(const EEndPlayReason::Type EndPlayReaso
 		{
 			Enemy->OnDead.RemoveDynamic(this, &ThisClass::OnEnemyDead);
 			Enemy->OnDestroyed.RemoveDynamic(this, &ThisClass::OnEnemyDestroyed);
+			Enemy->OnReleasedToPool.RemoveAll(this);
 		}
 	}
 	Super::EndPlay(EndPlayReason);
@@ -379,6 +400,7 @@ void AMetropiaEnemySpawnerActor::ActivateSpawner(AMetropiaCharacter* InTargetPla
 	if (bIsOnlyTrigger)
 	{
 		State = EMetropiaSpawnerState::Active; // 바로 종료될 것을 예상.
+		CheckCompletion();
 		return;
 	}
 	
@@ -546,6 +568,7 @@ void AMetropiaEnemySpawnerActor::ReconcileEnemies()
 		{
 			Enemy->OnDead.RemoveDynamic(this, &ThisClass::OnEnemyDead);
 			Enemy->OnDestroyed.RemoveDynamic(this, &ThisClass::OnEnemyDestroyed);
+			Enemy->OnReleasedToPool.RemoveAll(this);
 		}
 		LiveEnemies.Remove(Enemy);
 		--AliveCount;
@@ -579,6 +602,19 @@ void AMetropiaEnemySpawnerActor::OnEnemyDestroyed(AActor* DestroyedActor)
 	{
 		ScheduleBurst(SpawnInterval);
 	}
+}
+
+void AMetropiaEnemySpawnerActor::OnEnemyReleased(AMetropiaEnemyCharacterBase* Enemy)
+{
+	if (!IsValid(Enemy))
+	{
+		return;
+	}
+
+	// 풀로 들어간 적이 다음 생에 이 스포너의 사망 알림을 다시 울리지 않도록 바인딩을 모두 푼다.
+	Enemy->OnDead.RemoveDynamic(this, &ThisClass::OnEnemyDead);
+	Enemy->OnDestroyed.RemoveDynamic(this, &ThisClass::OnEnemyDestroyed);
+	OnEnemyDestroyed(Enemy);
 }
 
 void AMetropiaEnemySpawnerActor::Fail(FName Reason)

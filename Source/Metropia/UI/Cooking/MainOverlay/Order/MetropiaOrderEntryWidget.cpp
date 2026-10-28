@@ -1,4 +1,34 @@
 /*
+* [261021] 손님 몸체와 주문 위젯의 호버 입력을 공통 원본으로 처리
+* @date 2026-10-21
+*/
+
+/*
+* [261021] 같은 손님의 카드·아이콘 호버와 입력 사운드를 HUD 공통 객체로 연결
+* @date 2026-10-21
+*/
+
+/*
+* [261021] 주문 모델의 서빙 결과로 Exit_Success·Exit_Fail 중 퇴장 애니메이션 선택
+* @date 2026-10-21
+*/
+
+/*
+* [261021] UI 카테고리 입력음을 PlayUISound로 재생하여 카테고리 불일치 차단 수정
+* @date 2026-10-21
+*/
+
+/*
+* [261021] 고정 주문 카드의 호버·클릭에 고객 주문 위젯과 같은 UI 사운드 재생
+* @date 2026-10-21
+*/
+
+/*
+* [261020] 고정 주문 카드의 재사용·개별 숨김 및 클릭 서빙 구현
+* @date 2026-10-20
+*/
+
+/*
 * [261020] 주문 모델의 손님 번호 표시 및 재료 목록의 서빙 클릭 가로채기 방지
 * @date 2026-10-20
 */
@@ -40,6 +70,9 @@
 #include "Components/Overlay.h"
 #include "Components/RetainerBox.h"
 #include "Components/TextBlock.h"
+#include "InputCoreTypes.h"
+#include "Metropia/UI/Cooking/OrderInteractionController.h"
+#include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
 #include "Metropia/UI/Common/GuageBar/MetropiaGuageBar.h"
 #include "Metropia/UI/Cooking/OrderListView/Model/IngredientEntryObject.h"
 #include "Model/OrderEntryObject.h"
@@ -48,6 +81,7 @@ void UMetropiaOrderEntryWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	ResetHoverState();
+	RegisterInteraction();
 	if (IsValid(CommonListView_Ingredients))
 	{
 		// 재료 위에서 눌러도 바깥 주문 목록의 OnItemClicked로 전달한다.
@@ -67,7 +101,73 @@ void UMetropiaOrderEntryWidget::NativeOnMouseLeave(const FPointerEvent& InMouseE
 	SetHovered(false);
 }
 
+void UMetropiaOrderEntryWidget::SetFixedOrder(UOrderEntryObject* Order)
+{
+	if (IsValid(Order))
+	{
+		if (FixedOrder == Order && !bHideAfterExit)
+		{
+			UpdateStressValue(Order->StressValue);
+			RegisterInteraction();
+			return;
+		}
+
+		// 같은 자리에 새 손님이 오면 이전 퇴장을 중단하고 새 주문을 표시한다.
+		bHideAfterExit = false;
+		UnregisterInteraction();
+		FixedOrder = Order;
+		SetVisibility(ESlateVisibility::Visible);
+		NativeOnListItemObjectSet(Order);
+		RegisterInteraction();
+		return;
+	}
+
+	if (bHideAfterExit)
+	{
+		return;
+	}
+
+	if (IsValid(FixedOrder))
+	{
+		UnregisterInteraction();
+		bHideAfterExit = true;
+		if (PlayExitAnimation(FixedOrder->bServeSucceeded) > 0.0f)
+		{
+			return;
+		}
+	}
+
+	bHideAfterExit = false;
+	FixedOrder = nullptr;
+	SetVisibility(ESlateVisibility::Hidden);
+}
+
+FReply UMetropiaOrderEntryWidget::NativeOnMouseButtonDown(
+	const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton
+		&& GetIsEnabled() && IsValid(FixedOrder) && !bIsExiting && OnFixedOrderClicked.IsBound())
+	{
+		if (InteractionController.IsValid())
+		{
+			InteractionController->PlaySelectSound(this);
+		}
+		OnFixedOrderClicked.Broadcast(FixedOrder.Get());
+		return FReply::Handled();
+	}
+	return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
+}
+
 void UMetropiaOrderEntryWidget::SetHovered(bool bHovered)
+{
+	RegisterInteraction();
+	if (InteractionController.IsValid())
+	{
+		InteractionController->SetSourceHovered(this, bHovered && GetIsEnabled() && !bIsExiting);
+	}
+}
+
+void UMetropiaOrderEntryWidget::ApplyOrderHovered(bool bHovered)
 {
 	if ((bHovered && (bIsExiting || ActivePresentationAnimation)) || bIsOrderHovered == bHovered)
 	{
@@ -75,6 +175,8 @@ void UMetropiaOrderEntryWidget::SetHovered(bool bHovered)
 	}
 
 	bIsOrderHovered = bHovered;
+	// 손님 위젯에 포함된 엔트리는 부모가 사운드를 재생하므로 고정 카드에서만 재생한다.
+	// [261021] 사운드는 입력을 합산한 공통 컨트롤러에서 한 번만 재생한다.
 
 	if (IsValid(RetainerBox_Outline))
 	{
@@ -101,10 +203,44 @@ void UMetropiaOrderEntryWidget::SetHovered(bool bHovered)
 
 void UMetropiaOrderEntryWidget::NativeOnEntryReleased()
 {
+	UnregisterInteraction();
 	StopPresentationAnimations();
 	bIsExiting = false;
 	ResetHoverState();
 	IUserObjectListEntry::NativeOnEntryReleased();
+}
+
+void UMetropiaOrderEntryWidget::NativeDestruct()
+{
+	UnregisterInteraction();
+	Super::NativeDestruct();
+}
+
+void UMetropiaOrderEntryWidget::RegisterInteraction()
+{
+	if (!IsValid(FixedOrder) || bHideAfterExit || bIsExiting)
+	{
+		return;
+	}
+	UOrderInteractionController* Controller = UOrderInteractionController::GetForPlayer(GetOwningPlayer());
+	if (InteractionController.Get() != Controller)
+	{
+		UnregisterInteraction();
+		InteractionController = Controller;
+	}
+	if (IsValid(Controller))
+	{
+		Controller->RegisterSource(this, FixedOrder->Customer.Get());
+	}
+}
+
+void UMetropiaOrderEntryWidget::UnregisterInteraction()
+{
+	if (InteractionController.IsValid())
+	{
+		InteractionController->UnregisterSource(this);
+	}
+	InteractionController.Reset();
 }
 
 void UMetropiaOrderEntryWidget::ResetHoverState()
@@ -187,6 +323,14 @@ void UMetropiaOrderEntryWidget::StopPresentationAnimations()
 	{
 		StopAnimation(Animation_Exit);
 	}
+	if (Exit_Success)
+	{
+		StopAnimation(Exit_Success);
+	}
+	if (Exit_Fail)
+	{
+		StopAnimation(Exit_Fail);
+	}
 }
 
 float UMetropiaOrderEntryWidget::PlayEnterAnimation()
@@ -205,22 +349,28 @@ float UMetropiaOrderEntryWidget::PlayEnterAnimation()
 	return Animation_Enter->GetEndTime() - Animation_Enter->GetStartTime();
 }
 
-float UMetropiaOrderEntryWidget::PlayExitAnimation()
+float UMetropiaOrderEntryWidget::PlayExitAnimation(bool bServeSucceeded)
 {
 	StopPresentationAnimations();
 	ResetHoverState();
 	bIsExiting = true;
 
-	if (!Animation_Exit)
+	UWidgetAnimation* ExitAnimation = bServeSucceeded ? Exit_Success.Get() : Exit_Fail.Get();
+	if (!ExitAnimation)
+	{
+		ExitAnimation = Animation_Exit;
+	}
+
+	if (!ExitAnimation)
 	{
 		return 0.0f;
 	}
 
-	ActivePresentationAnimation = Animation_Exit;
-	PlayAnimation(Animation_Exit);
+	ActivePresentationAnimation = ExitAnimation;
+	PlayAnimation(ExitAnimation);
 
 	// 기본 재생 속도(1.0) 기준 길이
-	return Animation_Exit->GetEndTime() - Animation_Exit->GetStartTime();
+	return ExitAnimation->GetEndTime() - ExitAnimation->GetStartTime();
 }
 
 void UMetropiaOrderEntryWidget::OnAnimationFinished_Implementation(const UWidgetAnimation* Animation)
@@ -229,9 +379,20 @@ void UMetropiaOrderEntryWidget::OnAnimationFinished_Implementation(const UWidget
 
 	if (ActivePresentationAnimation && Animation == ActivePresentationAnimation)
 	{
-		const bool bExitAnimation = Animation == Animation_Exit;
+		// 재생 중인 표시 애니메이션은 입장 또는 퇴장(Exit_Success·Exit_Fail·Animation_Exit) 중 하나다.
+		const bool bExitAnimation = Animation != Animation_Enter;
 		ActivePresentationAnimation = nullptr;
+		if (bExitAnimation && bHideAfterExit)
+		{
+			bHideAfterExit = false;
+			FixedOrder = nullptr;
+			SetVisibility(ESlateVisibility::Hidden);
+		}
 		OnPresentationFinished.Broadcast(bExitAnimation);
+		if (!bExitAnimation)
+		{
+			RegisterInteraction();
+		}
 	}
 }
 

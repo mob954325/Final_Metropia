@@ -1,4 +1,6 @@
 /*
+* [261026] 지하철 호출 안내를 같은 박스에 띄우는 문구 전용 모드 추가(KAN-1057)
+* @date 2026-10-26
 * [261014] WBP 디자이너 배치로 전환하고 바인딩된 텍스트·이미지 상태만 갱신
 * @date 2026-10-14
 * [261013] 탈출 타이머 v2 배치, 고정 숫자 폭, 단계별 색과 도착 페이드 구현
@@ -26,11 +28,39 @@ void UMetropiaEscapeTimerWidget::StartCountdown(AMetropiaExitCallButtonActor* Ca
 	DangerBlend = 0.f;
 	SetRenderOpacity(1.f);
 	SetVisibility(ESlateVisibility::HitTestInvisible);
+	SetTimerRowVisible(true);
 	UpdateDangerBlend(0.f);
 	if (IsValid(CallActor))
 	{
 		UpdateCountdown(CallActor->GetExitCallRemainingTime(), CallActor->HasExitCallTimeLimit());
 	}
+}
+
+void UMetropiaEscapeTimerWidget::StartMessage(const FText& Message)
+{
+	SourceCallActor.Reset();
+	bCounting = false;
+	bArrived = false;
+	bDanger = false;
+	DangerBlend = 0.f;
+	SetRenderOpacity(1.f);
+	SetVisibility(ESlateVisibility::HitTestInvisible);
+	// 남은 시간이 없는 호출이라 숫자 줄은 숨기고 안내 박스만 쓴다.
+	SetTimerRowVisible(false);
+	UpdateDangerBlend(0.f);
+	if (IsValid(Txt_Sub))
+	{
+		Txt_Sub->SetText(Message);
+		Txt_Sub->SetColorAndOpacity(FSlateColor(FLinearColor::FromSRGBColor(FColor(235, 235, 230))));
+	}
+}
+
+void UMetropiaEscapeTimerWidget::SetTimerRowVisible(bool bVisible)
+{
+	const ESlateVisibility RowVisibility = bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+	if (IsValid(Txt_Timer)) Txt_Timer->SetVisibility(RowVisibility);
+	if (IsValid(Img_Band)) Img_Band->SetVisibility(RowVisibility);
+	if (IsValid(Img_BandDanger)) Img_BandDanger->SetVisibility(RowVisibility);
 }
 
 void UMetropiaEscapeTimerWidget::UpdateDigits(const FString& Value, const FLinearColor& Color)
@@ -75,6 +105,11 @@ void UMetropiaEscapeTimerWidget::UpdateDangerBlend(float DeltaSeconds)
 
 void UMetropiaEscapeTimerWidget::ShowArrival()
 {
+	ShowArrivalMessage(NSLOCTEXT("MetropiaEscapeTimer", "Arrived", "엘리베이터가 도착했습니다"));
+}
+
+void UMetropiaEscapeTimerWidget::ShowArrivalMessage(const FText& Message)
+{
 	if (bArrived || !GetWorld()) return;
 	bCounting = false;
 	bArrived = true;
@@ -86,7 +121,7 @@ void UMetropiaEscapeTimerWidget::ShowArrival()
 	UpdateDigits(TEXT("00 : 00 : 00"), Green);
 	if (IsValid(Txt_Sub))
 	{
-		Txt_Sub->SetText(NSLOCTEXT("MetropiaEscapeTimer", "Arrived", "엘리베이터가 도착했습니다"));
+		Txt_Sub->SetText(Message);
 		Txt_Sub->SetColorAndOpacity(FSlateColor(Green));
 	}
 }

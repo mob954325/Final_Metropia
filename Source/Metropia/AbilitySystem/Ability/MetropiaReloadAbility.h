@@ -1,4 +1,5 @@
 /*
+* [261026] HUD 위 장전 진행 표시 제거(KAN-1057)
 * [260812] 장전 위젯 컨트롤러가 읽어갈 진행 정보 getter 추가
 */
 
@@ -55,8 +56,6 @@ protected:
 
 	bool TryApplyReloadToEquippedWeapon();
 	static bool ShouldApplyReloadWhenMontageFinishes(bool bReloadApplied);
-	static float CalculateReloadProcessPercent(float Duration, float ElapsedTime);
-	static int32 CalculateReloadRemainingSeconds(float Duration, float ElapsedTime);
 
 	UPROPERTY(EditDefaultsOnly, Category="Reload")
 	FGameplayTag ReloadMontageTag;
@@ -68,13 +67,10 @@ protected:
 
 
 private:
-	UObject* GetReloadProcessHUDContextObject() const;
 	void StartReloadProcessHUD(float Duration);
-	void UpdateReloadProcessHUD();
-	void StopReloadProcessHUD(bool bHideWidget);
+	void StopReloadProcessHUD();
 
 	bool bReloadAppliedForCurrentActivation = false;
-	FTimerHandle ReloadProcessTimerHandle;
 	float ReloadProcessDuration = 0.0f;
 	float ReloadProcessStartTime = 0.0f;
 };

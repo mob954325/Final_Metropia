@@ -1,5 +1,6 @@
 #include "MetropiaAnimNotify_PlaySocketEffect.h"
 #include "NiagaraFunctionLibrary.h"
+#include "Metropia/Niagara/MetropiaNiagaraSubsystem.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
@@ -124,7 +125,7 @@ void UMetropiaAnimNotify_PlaySocketEffect::PlayNotifyNiagara(USceneComponent* At
 		return;
 	}
 
-	UNiagaraFunctionLibrary::SpawnSystemAttached(
+	UMetropiaNiagaraSubsystem::ExcludeFromOccludedSilhouette(UNiagaraFunctionLibrary::SpawnSystemAttached(
 		NiagaraEntry.NiagaraSystem,
 		AttachToComponent,
 		SocketName,
@@ -133,8 +134,8 @@ void UMetropiaAnimNotify_PlaySocketEffect::PlayNotifyNiagara(USceneComponent* At
 		NiagaraEntry.Scale * ScaleMultiplier,
 		EAttachLocation::KeepRelativeOffset,
 		NiagaraEntry.bAutoDestroy,
-		ENCPoolMethod::None,
-		NiagaraEntry.bAutoActivate);
+		NiagaraEntry.GetPoolMethod(),
+		NiagaraEntry.bAutoActivate));
 }
 
 void UMetropiaAnimNotify_PlaySocketEffect::Notify(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation,
@@ -173,7 +174,7 @@ void UMetropiaAnimNotify_PlaySocketEffect::Notify(USkeletalMeshComponent* MeshCo
 		{
 			if (CanPlayNotifyEffect(EffectMesh))
 			{
-				UNiagaraFunctionLibrary::SpawnSystemAttached(
+				UMetropiaNiagaraSubsystem::ExcludeFromOccludedSilhouette(UNiagaraFunctionLibrary::SpawnSystemAttached(
 					RangedAttack->MuzzleFlashEffect,
 					EffectMesh,
 					SocketName,
@@ -182,8 +183,8 @@ void UMetropiaAnimNotify_PlaySocketEffect::Notify(USkeletalMeshComponent* MeshCo
 					RangedAttack->MuzzleFlashScale * ScaleMuliplier,
 					EAttachLocation::KeepRelativeOffset,
 					true,
-					ENCPoolMethod::None,
-					true);
+					ENCPoolMethod::AutoRelease, // 총구 화염은 반환값을 쓰지 않는 일회성 이펙트다. ( 261022 )
+					true)); // 캐릭터 실루엣 판정에서 뺀다 ( KAN-1050 )
 			}
 			return;
 		}

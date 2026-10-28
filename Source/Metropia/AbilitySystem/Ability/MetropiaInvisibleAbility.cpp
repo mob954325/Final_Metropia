@@ -25,7 +25,14 @@ void UMetropiaInvisibleAbility::ActivateAbility(const FGameplayAbilitySpecHandle
 	const FGameplayEventData* TriggerEventData)
 {
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
-	
+
+	// 비활성 중 복구 요청이 남긴 타이머와 플래그를 버린다. 남아 있으면 이후 복구 요청이 영구히 무시된다.
+	bIsRestoring = false;
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(RestoreInvisibleTimerHandle);
+	}
+
 	if (!CommitAbility(Handle, ActorInfo, ActivationInfo))
 	{
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
@@ -73,13 +80,29 @@ void UMetropiaInvisibleAbility::EndAbility(const FGameplayAbilitySpecHandle Hand
 	// 취소/강제 종료로 복구 경로를 거치지 않았어도 충돌 응답은 반드시 되돌린다.
 	SetProjectileCollisionIgnored(false);
 
+	// 투명도와 그림자 데칼도 마찬가지다. 풀 반납 취소처럼 페이드 도중 끊겨도 반투명으로 남지 않게 한다.
+	CurrentOpacity = 1.f;
+	for (UMaterialInstanceDynamic* MID : AffectedMaterials)
+	{
+		if (MID)
+		{
+			MID->SetScalarParameterValue(TEXT("Opacity"), 1.f);
+		}
+	}
+	if (SpawnedShadowDecal)
+	{
+		SpawnedShadowDecal->DestroyComponent();
+		SpawnedShadowDecal = nullptr;
+	}
+
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
 
 }
 
 void UMetropiaInvisibleAbility::RequestRestoreInvisible()
 {
-	if (bIsRestoring)
+	// 비활성 어빌리티는 복구할 것이 없다. 타이머만 남아 플래그가 굳는 것을 막는다.
+	if (!IsActive() || bIsRestoring)
 	{
 		return;
 	}

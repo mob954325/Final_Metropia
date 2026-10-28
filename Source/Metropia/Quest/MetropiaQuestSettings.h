@@ -1,4 +1,5 @@
 /*
+* [261023] 영업 종료·탈출 결과 알림의 완료 대상 타입을 MANUAL로 안내
 * [261001] 퀘스트 DataTable과 진행 DataAsset을 지정하는 프로젝트 세팅 추가
 * [261015] 카테고리별 순서·금액 분기 FlowDataAsset 설정 추가
 * [261015] 영업 종료 버튼에서 완료할 상호작용 퀘스트 ID 목록 설정 추가
@@ -7,6 +8,7 @@
 */
 // @date 2026-10-01
 // @date 2026-10-15
+// @date 2026-10-23
 #pragma once
 
 #include "CoreMinimal.h"
@@ -39,7 +41,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest")
 	TSoftObjectPtr<UMetropiaQuestFlowDataAsset> FlowDataAsset;
 
-	// 영업 종료 버튼을 누르면 이 중 활성인 INTERACT 퀘스트를 완료한다. 비어 있으면 통지하지 않는다.
+	// 영업 종료 버튼을 누르면 이 중 활성인 MANUAL 퀘스트를 완료한다. 비어 있으면 통지하지 않는다.
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest|Cooking")
 	TArray<FName> BusinessFinishedQuestIds;
 
@@ -48,7 +50,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest", meta=(ClampMin="0.0"))
 	float FadeOutTimeout = 2.0f;
 
-	// 던전 결과창(탈출 성공·실패 모두)이 뜨면 이 중 활성인 INTERACT 퀘스트를 완료한다. 비어 있으면 통지하지 않는다.
+	// 던전 결과창(탈출 성공·실패 모두)이 뜨면 이 중 활성인 MANUAL 퀘스트를 완료한다. 비어 있으면 통지하지 않는다.
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest|Dungeon")
 	TArray<FName> EscapeFinishedQuestIds;
 };

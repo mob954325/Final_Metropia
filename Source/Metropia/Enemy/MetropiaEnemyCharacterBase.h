@@ -36,6 +36,10 @@ class UMaterialInterface;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnEnemyDead);
 
+// 풀링 이벤트용 네이티브 델리게이트. 적이 풀로 돌아갈 때(스포너 집계), 풀에서 다시 나올 때(미니맵 아이콘) 쓴다. ( 261022 )
+class AMetropiaEnemyCharacterBase;
+DECLARE_MULTICAST_DELEGATE_OneParam(FMetropiaEnemyPoolEvent, AMetropiaEnemyCharacterBase*);
+
 /**
  * @brief 적 기본 클래스
  * @authors 이성호
@@ -54,11 +58,40 @@ public:
 	AMetropiaEnemyCharacterBase();
 
 protected:
+	virtual void PostInitializeComponents() override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void GetLifetimeReplicatedProps(TArray<class FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual void Tick(float DeltaSeconds) override;
 
 public:
+	// ===== 풀링 ( 261022 ) =====
+	// 설계: Content/Developers/user/EnemyPooling/Design.md
+	// 풀을 쓸 수 있는 클래스인지. 상태가 복잡한 클래스(미믹, 천장 거미, 라이벌)는 false로 덮어쓴다.
+	virtual bool CanBePooled() const { return bAllowPooling; }
+
+	// 풀 서브시스템이 만든 적인지. 아니면 예전처럼 Destroy된다.
+	bool IsPooledInstance() const { return bPooledInstance; }
+	void MarkPooledInstance() { bPooledInstance = true; }
+
+	// 풀에서 쉬는 중인지. 숨김, 충돌 끔, AI 정지 상태다.
+	bool IsPooledIdle() const { return bPooledIdle; }
+
+	// 서버 전용. 쓰던 적을 쉬는 상태로 만든다. 스포너 집계용 OnReleasedToPool을 한 번 알린다.
+	void EnterPool();
+
+	// 서버 전용. 쉬던 적을 새 생명으로 되돌려 지정한 자리에 놓는다. 자리를 못 찾으면 다시 쉬는 상태로 돌아가고 false를 돌려준다.
+	bool ResetForReuse(const FTransform& SpawnTransform);
+
+	// 적이 풀로 돌아갈 때 한 번 알린다. 알린 뒤 비운다.
+	FMetropiaEnemyPoolEvent OnReleasedToPool;
+
+	// 풀에서 다시 나온 적. 서버와 클라이언트 모두에서 불린다. 새로 스폰된 적은 월드 스폰 이벤트로 알려지므로 여기에 오지 않는다.
+	static FMetropiaEnemyPoolEvent& OnEnemyActivated();
+
+	// 사망 후 SetLifeSpan(5)가 만료되면 풀 적은 파괴하지 않고 풀로 돌려보낸다.
+	virtual void LifeSpanExpired() override;
+
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 
 	UFUNCTION(blueprintCallable)
@@ -128,6 +161,16 @@ protected:
 	
 	void SetMeshCollisionOnDead();
 
+	// 풀로 돌아갈 때 서브클래스가 자기 타이머/연출을 정리하는 훅. 서버에서만 불린다.
+	virtual void OnEnterPool() {}
+
+	// 풀에서 다시 나올 때 서브클래스가 자기 상태를 되돌리는 훅. 베이스 초기화가 끝난 뒤 서버에서만 불린다.
+	virtual void OnResetForReuse() {}
+
+	// false로 두면 이 BP 클래스는 풀을 쓰지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Pooling")
+	bool bAllowPooling = true;
+
 	// 원거리 명중 시 혈흔을 남길지 여부. 고스트/미믹상자 등 하위 클래스가 생성자에서 false로 뒤집어 제외할 수 있다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Combat")
 	bool bCanBleed = true;
@@ -184,7 +227,7 @@ protected:
 	virtual void Landed(const FHitResult& Hit) override;
 
 public:
-	void SetIncomingKnockBack(float InWeaponKnockBackPower, const FMetropiaAirKnockBack& InAirKnockBack);
+	void SetIncomingKnockBack(float InWeaponKnockBackPower, const FMetropiaAirKnockBack& InAirKnockBack, float InDamage);
 
 	// 무기 넉백이 있으면 무기 값, 없으면 몬스터 기본값. 월드 없이 테스트하기 위해 분리했다.
 	static float ResolveDeathKnockBackPower(float WeaponKnockBackPower, float DefaultKnockBackPower);
@@ -217,10 +260,21 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Hit Reaction")
 	bool bBlockHurtState = false;
 
-	// true면 살아있는 적이 피격당해도 밀려나지 않는다. 일반 넉백과 공중 넉백을 모두 막는다.
-	// 기본값은 false(기존 동작 유지). 사망 래그돌 임펄스에는 영향이 없다.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Hit Reaction")
-	bool bBlockHitKnockBack = false;
+	// 누적 대미지가 이 값에 도달하면 넉백을 한 번 적용한다. 0이면 매 피격마다 적용한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Combat|Hit Reaction", meta=(ClampMin="0.0"))
+	float HitKnockBackDamageThreshold = 100.f;
+
+	// 마지막 피격 후 이 시간 동안 추가 대미지가 없으면 누적값을 초기화한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Combat|Hit Reaction", meta=(ClampMin="0.01", Units="s"))
+	float HitKnockBackDamageResetDelay = 3.f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Combat|Hit Reaction")
+	float AccumulatedHitKnockBackDamage = 0.f;
+
+	float IncomingHitDamage = 0.f;
+	FTimerHandle HitKnockBackDamageResetTimerHandle;
+	bool AccumulateHitKnockBackDamage(float Damage);
+	void ResetHitKnockBackDamage();
 
 	// Skeletal mesh overlay used for a brief hit flash. Assign in enemy Blueprint defaults.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Hit Reaction")
@@ -301,7 +355,47 @@ protected:
 
 private:
 	AMetropiaLootableActor* CreateLootableActor();
-	
+
+	// ===== 풀링 내부 ( 261022 ) =====
+	// 쉬는 중이면 모든 클라이언트도 숨기고 충돌을 끈다. false로 돌아오면 시각 상태도 되돌린다.
+	UPROPERTY(ReplicatedUsing = OnRep_PooledIdle)
+	bool bPooledIdle = false;
+
+	UFUNCTION()
+	void OnRep_PooledIdle();
+
+	// 숨김/충돌/틱/애님/시야 게이팅을 쉬는 상태 또는 활동 상태로 맞춘다. 서버와 클라이언트 공통.
+	void ApplyPooledIdleState(bool bIdle);
+
+	// 래그돌 해제, 메시 재부착, 충돌 프로필, 디졸브 값, 히트 오버레이를 되돌린다. 서버와 클라이언트 공통.
+	void RestoreVisualsForReuse();
+
+	// 사망/전투에서 걸린 타이머를 모두 정지한다.
+	void ClearPoolTimers();
+
+	// 풀을 쓰기 전의 값을 기억해 둔다. 되돌릴 기준이다.
+	void CacheInitialPoolState();
+
+	// GAS 초기화가 끝난 직후의 속성 값(체력/마나/스태미나/이동속도 배율)을 기억해 두고, 재사용 때 그 값으로 직접 되돌린다.
+	// 시작 GE(GE_InitVitals)를 다시 적용하면 Mana/MaxStamina/Stamina의 ADD_BASE가 재사용마다 쌓이기 때문이다. ( 261022 )
+	void CacheInitialAttributes();
+	void RestoreInitialAttributes();
+	TArray<float> InitialAttributeValues;
+
+	bool bPooledInstance = false;
+	bool bInitialStateCached = false;
+	float InitialMaxWalkSpeed = 0.f;
+	bool bInitialBlockChase = false;
+	bool bInitialInvulnerable = false;
+	bool bInitialManageWidgetVisibility = true;
+	ECollisionEnabled::Type InitialCapsuleCollisionEnabled = ECollisionEnabled::QueryAndPhysics;
+	ECollisionEnabled::Type InitialMeshCollisionEnabled = ECollisionEnabled::NoCollision;
+	FName InitialMeshCollisionProfile = NAME_None;
+	FTransform InitialMeshRelativeTransform = FTransform::Identity;
+
+	// DeathMaterialInstances와 같은 순서. BeginPlay에서 MID를 만들 때 처음 DissolveAmount를 기억한다.
+	TArray<float> InitialDissolveAmounts;
+
 	// 적 현재 상태
 	// note : 리플리케이션 해서 모든 클라이언트가 적의 상태를 알고 수정해야함.
 	UPROPERTY(ReplicatedUsing = OnRep_CurrentState, EditAnywhere, BlueprintReadOnly, meta = (AllowPrivateAccess = true))

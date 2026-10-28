@@ -1,4 +1,5 @@
 /*
+* [261022] 영업 종료 버튼의 게임 완료 확정에서 진행 초기화를 분리, 완료 연출 후 FinishGameCompletion으로 초기화
 * [261020] 플레이 테스트용 재료 재고 999 채우기 옵션(bUnlimitedIngredientStock) 추가
 * [261020] 요리 레벨의 상호작용 DT 초기화 컴포넌트(InteractionDataInitializerComponent)와 BeginPlay 초기화 호출 제거
 * [261016] 설정된 아이템 카탈로그의 DisplayName을 주문 UI에 제공
@@ -292,9 +293,18 @@ bool AMeropiaCookingGameMode::TryCompleteGameAfterBusiness()
 		return false;
 	}
 
+	// 소지금과 진행 정보는 완료 연출이 끝난 뒤 FinishGameCompletion에서 초기화한다.
 	StopClock();
-	Progress->ResetProgress();
 	return true;
+}
+
+void AMeropiaCookingGameMode::FinishGameCompletion()
+{
+	UMetropiaGameProgressSubsystem* Progress = GetProgressSubsystem();
+	if (IsValid(Progress))
+	{
+		Progress->ResetProgress();
+	}
 }
 
 UMeropiaCookingClockSubsystem* AMeropiaCookingGameMode::GetClockSubsystem() const

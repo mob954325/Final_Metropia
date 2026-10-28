@@ -1,4 +1,12 @@
 /*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 중복 include 정리
+* [261023] 스포너가 없으면 경고 로그 후 즉시 OnExitReady 호출
+* [261023] bUseTimerAndWarningWidgets가 false면 탈출 타이머 위젯과 호출 경고 알림 생략
+* [261023] bUseExitReadyNotice가 false면 탈출 준비 알림 생략
+*/
+// @date 2026-10-23
+/*
 * [261014] 디자이너 배치 전환에 따라 빈 C++ 위젯 생성 경로 제거
 * @date 2026-10-14
 * [261013] 실제 탈출 대기시간으로 위젯 시작, 조기 완료 도착 표시와 실패·종료 정리 추가
@@ -8,6 +16,7 @@
 * @date 2026-10-06
 */
 #include "MetropiaExitCallButtonActor.h"
+#include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
@@ -25,6 +34,8 @@
 
 AMetropiaExitCallButtonActor::AMetropiaExitCallButtonActor()
 {
+	QuestInteractionComponent = CreateDefaultSubobject<UQuestInteractionComponent>(TEXT("QuestInteractionComponent"));
+
 	PrimaryActorTick.bCanEverTick = false;
 }
 
@@ -43,36 +54,65 @@ void AMetropiaExitCallButtonActor::EndPlay(const EEndPlayReason::Type EndPlayRea
 	Super::EndPlay(EndPlayReason);
 }
 
-void AMetropiaExitCallButtonActor::BindWaveSpawner()
+bool AMetropiaExitCallButtonActor::BindWaveSpawner()
 {
-	if (BoundWaveSpawner == WaveSpawner)
+	UnbindWaveSpawner();
+	TSet<AMetropiaEnemySpawnerActor*> Visited;
+	for (AMetropiaEnemySpawnerActor* Spawner = WaveSpawner; IsValid(Spawner); Spawner = Spawner->GetNextSpawner())
 	{
-		return;
+		if (Visited.Contains(Spawner))
+		{
+			BoundWaveSpawners.Reset();
+			return false;
+		}
+		Visited.Add(Spawner);
+		BoundWaveSpawners.Add(Spawner);
 	}
 
-	UnbindWaveSpawner();
 	BoundWaveSpawner = WaveSpawner;
-	if (IsValid(BoundWaveSpawner))
+	for (AMetropiaEnemySpawnerActor* Spawner : BoundWaveSpawners)
 	{
-		BoundWaveSpawner->OnEncounterCleared.AddUniqueDynamic(this, &ThisClass::OnWaveComplete);
-		BoundWaveSpawner->OnSpawnFailed.AddUniqueDynamic(this, &ThisClass::OnWaveSpawnFailed);
+		Spawner->OnAllSpawnedEnemyDead.AddUniqueDynamic(this, &ThisClass::OnWaveComplete);
+		Spawner->OnSpawnFailed.AddUniqueDynamic(this, &ThisClass::OnWaveSpawnFailed);
 	}
+	return true;
 }
 
 void AMetropiaExitCallButtonActor::UnbindWaveSpawner()
 {
-	if (IsValid(BoundWaveSpawner))
+	for (AMetropiaEnemySpawnerActor* Spawner : BoundWaveSpawners)
 	{
-		BoundWaveSpawner->OnEncounterCleared.RemoveDynamic(this, &ThisClass::OnWaveComplete);
-		BoundWaveSpawner->OnSpawnFailed.RemoveDynamic(this, &ThisClass::OnWaveSpawnFailed);
+		if (IsValid(Spawner))
+		{
+			Spawner->OnAllSpawnedEnemyDead.RemoveDynamic(this, &ThisClass::OnWaveComplete);
+			Spawner->OnSpawnFailed.RemoveDynamic(this, &ThisClass::OnWaveSpawnFailed);
+		}
 	}
+	BoundWaveSpawners.Reset();
 	BoundWaveSpawner = nullptr;
 }
 
 bool AMetropiaExitCallButtonActor::TryWorldInteract_Implementation(AActor* Interactor)
 {
-	if (!HasAuthority() || !IsValid(Interactor) || !IsValid(WaveSpawner) || bCallStarted || bExitReady ||
-		WaveSpawner->GetSpawnerState() != EMetropiaSpawnerState::Inactive)
+	if (!HasAuthority() || !IsValid(Interactor) || bCallStarted || bExitReady)
+	{
+		return false;
+	}
+
+	if (!IsValid(WaveSpawner))
+	{
+		// 스포너가 없으면 기다릴 웨이브가 없으므로 즉시 탈출 준비를 완료한다.
+		UE_LOG(LogTemp, Warning, TEXT("Exit call %s has no wave spawner; opening immediately."), *GetName());
+		ActiveCompletionCondition = CompletionCondition;
+		bCallFailed = false;
+		bCallStarted = true;
+		CompleteExitCall();
+		ShowEscapeTimer(Interactor);
+		UMetropiaSoundFunctionLibrary::PlaySFX(this, InteractionSFXID, GetActorLocation());
+		return true;
+	}
+
+	if (WaveSpawner->GetSpawnerState() != EMetropiaSpawnerState::Inactive)
 	{
 		return false;
 	}
@@ -83,11 +123,24 @@ bool AMetropiaExitCallButtonActor::TryWorldInteract_Implementation(AActor* Inter
 		return false;
 	}
 
-	BindWaveSpawner();
+	if (!BindWaveSpawner())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Exit call %s has a cyclic wave spawner chain."), *GetName());
+		return false;
+	}
 	ActiveCompletionCondition = CompletionCondition;
 	bCallFailed = false;
 	// 활성화 중 실패 이벤트가 즉시 발생할 수 있으므로 먼저 호출 상태를 기록한다.
 	bCallStarted = true;
+	for (AMetropiaEnemySpawnerActor* Spawner : BoundWaveSpawners)
+	{
+		if (Spawner->GetSpawnerState() == EMetropiaSpawnerState::Failed)
+		{
+			OnWaveSpawnFailed(TEXT("WaveAlreadyFailed"));
+			bCallStarted = false;
+			return false;
+		}
+	}
 	BoundWaveSpawner->ActivateSpawner(Cast<AMetropiaCharacter>(Interactor));
 	if (bCallFailed || BoundWaveSpawner->GetSpawnerState() == EMetropiaSpawnerState::Failed)
 	{
@@ -98,8 +151,11 @@ bool AMetropiaExitCallButtonActor::TryWorldInteract_Implementation(AActor* Inter
 	// 즉시 완료되는 호출에는 대기 연출을 시작하지 않는다.
 	if (!bExitReady && (ActiveCompletionCondition == EMetropiaExitCompletionCondition::AllEnemiesDead || ExitOpenDelay > 0.f))
 	{
-		UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(this,
-			UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, CallWarningTextRow), CallWarningEffectRow);
+		if (bUseTimerAndWarningWidgets)
+		{
+			UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(this,
+				UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, CallWarningTextRow), CallWarningEffectRow);
+		}
 		StartWaitingSequence();
 	}
 
@@ -124,10 +180,21 @@ bool AMetropiaExitCallButtonActor::TryWorldInteract_Implementation(AActor* Inter
 
 void AMetropiaExitCallButtonActor::OnWaveComplete()
 {
-	if (ActiveCompletionCondition != EMetropiaExitCompletionCondition::TimeElapsed)
+	if (!bCallStarted || bCallFailed || bExitReady ||
+		ActiveCompletionCondition == EMetropiaExitCompletionCondition::TimeElapsed || BoundWaveSpawners.IsEmpty())
 	{
-		CompleteExitCall();
+		return;
 	}
+
+	// 진행 임계값과 무관하게 미시작 웨이브, 남은 소환 및 이전 웨이브의 생존 적까지 확인한다.
+	for (AMetropiaEnemySpawnerActor* Spawner : BoundWaveSpawners)
+	{
+		if (!IsValid(Spawner) || !Spawner->AreAllPlannedEnemiesDead())
+		{
+			return;
+		}
+	}
+	CompleteExitCall();
 }
 
 void AMetropiaExitCallButtonActor::OnExitOpenTimerExpired()
@@ -151,8 +218,11 @@ void AMetropiaExitCallButtonActor::CompleteExitCall()
 	GetWorldTimerManager().ClearTimer(ExitOpenTimerHandle);
 	StopWaitingSequence();
 	OnExitReady();
-	UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(this,
-		UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, ExitReadyTextRow), ExitReadyEffectRow);
+	if (bUseExitReadyNotice)
+	{
+		UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(this,
+			UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, ExitReadyTextRow), ExitReadyEffectRow);
+	}
 }
 
 void AMetropiaExitCallButtonActor::OnWaveSpawnFailed(FName Reason)
@@ -215,7 +285,7 @@ double AMetropiaExitCallButtonActor::GetExitCallRemainingTime() const
 
 void AMetropiaExitCallButtonActor::ShowEscapeTimer(AActor* Interactor)
 {
-	if (IsActorBeingDestroyed() || bCallFailed)
+	if (IsActorBeingDestroyed() || bCallFailed || !bUseTimerAndWarningWidgets)
 	{
 		return;
 	}

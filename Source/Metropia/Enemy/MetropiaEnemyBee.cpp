@@ -22,3 +22,11 @@ void AMetropiaEnemyBee::BeginPlay()
 		MovementComp->GravityScale = 0.f;
 	}
 }
+
+void AMetropiaEnemyBee::OnResetForReuse()
+{
+	if (UCharacterMovementComponent* MovementComp = GetCharacterMovement())
+	{
+		MovementComp->SetMovementMode(MOVE_Flying);
+	}
+}

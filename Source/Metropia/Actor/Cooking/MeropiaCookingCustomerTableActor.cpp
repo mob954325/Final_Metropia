@@ -1,3 +1,8 @@
+/*
+* [261021] 손님 퇴장 전에 서빙 성공 여부를 기록해 주문 카드 퇴장 연출에 전달
+* @date 2026-10-21
+*/
+
 #include "MeropiaCookingCustomerTableActor.h"
 #include "Kismet/GameplayStatics.h"
 #include "Metropia/Components/Cooking/MetropiaCookingCoinRewardComponent.h"
@@ -219,6 +224,8 @@ void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 	
 	// 성공 및 실패 반응
 	CurrentCustomer->SetState(EMetropiaCookingCustomerState::Leaving); // 먹었으니 떠남
+	// 퇴장 델리게이트를 받은 주문 카드가 결과별 퇴장 애니메이션을 고르도록 먼저 기록한다.
+	CurrentCustomer->SetServeSucceeded(bOrderMatched);
 	CurrentCustomer->LeaveTable();	
 	if (!bOrderMatched)
 	{

@@ -1,8 +1,14 @@
-﻿/*
+/*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 중복 include 정리
+*/
+// @date 2026-10-23
+/*
  * [250805] 깨어나기 전 상태일때 상호작용 위젯을 띄움.
  */
 
 #include "MetropiaEnemyMimicChest.h"
+#include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
@@ -25,6 +31,8 @@
 
 AMetropiaEnemyMimicChest::AMetropiaEnemyMimicChest()
 {
+	QuestInteractionComponent = CreateDefaultSubobject<UQuestInteractionComponent>(TEXT("QuestInteractionComponent"));
+
 	bCanBleed = false;
 	bBlockChase = true; // 깨어나기(Wake) 전에는 Idle로 대기하며 추격하지 않는다.
 	HealthBarWidgetComponent = CreateDefaultSubobject<UWidgetComponent>(TEXT("HealthBarWidgetComponent"));

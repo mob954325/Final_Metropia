@@ -24,9 +24,6 @@ struct FMetropiaRivalEquippedWeaponVisualState
 	FName AttachSocketName{TEXT("WeaponHandSocket")};
 
 	UPROPERTY()
-	FTransform RelativeTransform = FTransform::Identity;
-
-	UPROPERTY()
 	bool bHasWeaponMesh = false;
 };
 
@@ -45,6 +42,9 @@ public:
 	AMetropiaRivalPlayerEnemy();
 	
 	virtual void BeginPlay() override;
+
+	// 스포너가 소환하는 적이 아니고 무기/인벤토리 상태가 있어 풀에서 제외한다. ( 261022 )
+	virtual bool CanBePooled() const override { return false; }
 	virtual void OnNoiseDetected_Implementation(ENoiseType noiseType, const FSubwayLocationData& emitLocation) override;
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
@@ -62,9 +62,9 @@ private:
 	
 	void RefreshEquippedWeaponVisual();
 	
-	void SetEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName, FTransform RelativeTransform);
+	void SetEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName);
 	void ClearEquippedWeaponMesh();
-	void ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName, const FTransform& RelativeTransform);
+	void ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName);
 	
 	void FindWeaponAndEquip();
 

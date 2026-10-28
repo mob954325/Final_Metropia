@@ -258,6 +258,15 @@ void UMetropiaLensFlareComponent::ScanForNewlyVisibleEnemies()
 			continue;
 		}
 
+		// 풀에서 쉬는 적은 숨겨져 있다. 봤다고 치지 않고, 다시 나올 때 처음 보는 적으로 취급하도록 기록도 지운다. ( 261022 )
+		if (const AMetropiaEnemyCharacterBase* PooledEnemy = Cast<AMetropiaEnemyCharacterBase>(Enemy);
+			PooledEnemy && PooledEnemy->IsPooledIdle())
+		{
+			SeenEnemies.Remove(Enemy);
+			++NumDead;
+			continue;
+		}
+
 		if (SeenEnemies.Contains(Enemy))
 		{
 			++NumAlreadySeen;

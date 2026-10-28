@@ -28,6 +28,9 @@ public:
 
 	void ShowWidget();
 
+	// 풀에서 되살아날 때 체력바를 숨긴 채로 연출을 멈추고 체력을 보간 없이 맞춘다. 보이는 것은 시야 게이팅이 맡는다. ( 261022 )
+	void ResetForReuse();
+
 private:
 	// 머리 위 체력바 위젯을 찾습니다
 	UMetropiaCharacterHealthBar* FindCharacterHealthBarWidget();

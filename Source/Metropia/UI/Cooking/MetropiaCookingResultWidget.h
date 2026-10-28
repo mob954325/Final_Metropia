@@ -1,7 +1,10 @@
 /*
 * [261021] 영업 종료 버튼 클릭을 알리는 OnCookingExit 델리게이트 추가, ShowGameCompletedWidget 공개
+* [261022] 하단 집계 텍스트는 숫자 전용으로 사용하고 라벨은 BP에서 분리
+* [261022] 김밥별 이름·수량·판매총액 텍스트 분리
+* [261022] 게임 완료 위젯은 종료 버튼이 아니라 완료 연출 종료 후 스포너가 ShowGameCompletedWidget으로 표시
+* @date 2026-10-22
 */
-
 #pragma once
 
 #include "CoreMinimal.h"
@@ -37,11 +40,11 @@ public:
 	FMetropiaOnGameCompleted OnGameCompleted;
 
 	// 영업 종료 버튼을 눌러 결과창을 닫을 때 게임 완료 여부와 누적 돈을 전달한다.
-	// 구독자가 있으면 게임 완료 위젯 표시는 구독자가 ShowGameCompletedWidget으로 맡는다.
 	UPROPERTY(BlueprintAssignable, Category="Cooking|Progress")
 	FMetropiaOnCookingExit OnCookingExit;
 
-	// 최초 게임 성공 시 메뉴 스택에 설명 위젯을 표시한다. 연출이 끝난 뒤 호출할 수 있도록 공개한다.
+	// 최초 게임 성공 시 메뉴 스택에 설명 위젯을 표시한다. 완료 연출(시퀀스)이 끝난 뒤 스포너가 호출한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Progress")
 	void ShowGameCompletedWidget();
 
 protected:
@@ -55,33 +58,72 @@ protected:
 	void HandleExitButtonClicked();
 	
 	// 주문 성공 횟수
+	// 라벨은 SuccessCountLabelText에 두고 이 바인딩에는 숫자만 표시한다.
 	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UTextBlock> SuccessCountText;
 	
 	// 주문 실패 횟수
+	// 라벨은 FailCountLabelText에 두고 이 바인딩에는 숫자만 표시한다.
 	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UTextBlock> FailCountText;
 	
-	// 김밥별 판매 개수와 금액을 각각 독립된 줄로 표시한다.
+	// 김밥별 행의 이름, 판매 개수, 실제 누적 판매액을 분리해 표시한다.
 	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
-	TObjectPtr<UTextBlock> NormalKimbapSalesText;
+	TObjectPtr<UTextBlock> Normal_NameText;
 
 	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
-	TObjectPtr<UTextBlock> MeatKimbapSalesText;
+	TObjectPtr<UTextBlock> Normal_CountText;
 
 	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
-	TObjectPtr<UTextBlock> VegetableKimbapSalesText;
+	TObjectPtr<UTextBlock> Normal_IncomeText;
 
 	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
-	TObjectPtr<UTextBlock> VegetableMeatKimbapSalesText;
+	TObjectPtr<UTextBlock> Meat_NameText;
 
 	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
-	TObjectPtr<UTextBlock> EctoplasmKimbapSalesText;
+	TObjectPtr<UTextBlock> Meat_CountText;
 
 	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
-	TObjectPtr<UTextBlock> MeatEctoplasmKimbapSalesText;
+	TObjectPtr<UTextBlock> Meat_IncomeText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> Vegetable_NameText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> Vegetable_CountText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> Vegetable_IncomeText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> VegetableMeat_NameText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> VegetableMeat_CountText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> VegetableMeat_IncomeText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> Ectoplasm_NameText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> Ectoplasm_CountText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> Ectoplasm_IncomeText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> MeatEctoplasm_NameText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> MeatEctoplasm_CountText;
+
+	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
+	TObjectPtr<UTextBlock> MeatEctoplasm_IncomeText;
 
 	// 이번 영업의 최종 매출을 마지막 줄에 표시한다.
+	// 라벨은 TotalEarnMoneyLabelText에 두고 이 바인딩에는 숫자만 표시한다.
 	UPROPERTY(BlueprintReadOnly, Category="Cooking|Result", meta=(BindWidget))
 	TObjectPtr<UTextBlock> TotalEarnMoneyText;
 	
@@ -94,7 +136,8 @@ protected:
 
 private:
 	void RefreshSalesText();
-	void RefreshItemSalesText(UTextBlock* Text, FName ItemId, const FText& DefaultName);
+	void RefreshItemSalesText(UTextBlock* NameText, UTextBlock* CountText, UTextBlock* IncomeText,
+		FName ItemId, const FText& DefaultName);
 
 	UPROPERTY(Transient)
 	TArray<FMetropiaCookingItemSales> ItemSales;

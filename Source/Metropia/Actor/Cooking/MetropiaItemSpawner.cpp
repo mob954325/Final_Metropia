@@ -1,10 +1,20 @@
 /*
+* [261027] 포커스 안내 숨김 전에 애니메이션 정지 및 상태 복원
+* @date 2026-10-27
+*/
+/*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 중복 include 정리
+*/
+// @date 2026-10-23
+/*
 * [261020] 상호작용 가능할 때(포커스) 스포너 위에 키·문장 안내 위젯 표시
 * [261020] 상호작용을 받을 때 안내 위젯의 점멸 애니메이션을 한 번 재생
 * @date 2026-10-20
 */
 
 #include "MetropiaItemSpawner.h"
+#include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -20,6 +30,8 @@
 
 AMetropiaItemSpawner::AMetropiaItemSpawner()
 {
+	QuestInteractionComponent = CreateDefaultSubobject<UQuestInteractionComponent>(TEXT("QuestInteractionComponent"));
+
 	PrimaryActorTick.bCanEverTick = false;
 	
 	bReplicates = true;
@@ -170,7 +182,7 @@ void AMetropiaItemSpawner::SetInteractionFocused_Implementation(AActor* Interact
 	// 포커스는 로컬 플레이어에게만 호출되므로 안내도 그 플레이어 화면에만 보인다.
 	if (IsValid(PromptWidget))
 	{
-		PromptWidget->SetVisibility(bFocused);
+		UMetropiaInteractionActionWidget::SetComponentVisibility(PromptWidget, bFocused);
 	}
 
 	if (!IsValid(SpawnerMesh))

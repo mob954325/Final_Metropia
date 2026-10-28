@@ -5,6 +5,14 @@
 #include "Items/Inv_InventoryItem.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 
+UMetropiaShotgunRangedAttack::UMetropiaShotgunRangedAttack()
+{
+	// 맞히면 데미지 숫자를 3~4개로 나눠 보여 준다. 40이면 10~16 세 개(합 40). ( 261021 : KAN-1025 )
+	DamageNumberSplit.Count = 3;
+	DamageNumberSplit.MaxCount = 4;
+	DamageNumberSplit.MinRatio = 0.25f;
+	DamageNumberSplit.MaxRatio = 0.40f;
+}
 
 void UMetropiaShotgunRangedAttack::HandleProjectileSpawnNotify()
 {

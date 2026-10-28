@@ -1,4 +1,8 @@
 /*
+* [261026] 시야각 반각 덮어쓰기와 블렌드 추가, MPC에는 유효 시야각을 전달
+* @date 2026-10-26
+*/
+/*
 * [260929] Radius 덮어쓰기 값이 있으면 매 틱 MPC에 반영, 해제 시 이전 값 복원
 * [260929] InnerRadius 덮어쓰기 값이 있으면 CloseRangeAlwaysVisibleRadius 대신 MPC에 반영
 * @date 2026-09-29
@@ -97,9 +101,54 @@ void UMetropiaVisionVignetteComponent::ClearRadiusOverride()
 	}
 }
 
+float UMetropiaVisionVignetteComponent::ComputeBlendedFieldOfView(float Current, float Target, float DegreesPerSecond, float DeltaTime)
+{
+	if (DegreesPerSecond <= 0.f)
+	{
+		return Target;
+	}
+
+	return FMath::FInterpConstantTo(Current, Target, DeltaTime, DegreesPerSecond);
+}
+
+float UMetropiaVisionVignetteComponent::GetEffectiveFieldOfViewHalfAngleDegrees() const
+{
+	return EffectiveFieldOfViewHalfAngle < 0.f ? FieldOfViewHalfAngleDegrees : EffectiveFieldOfViewHalfAngle;
+}
+
+void UMetropiaVisionVignetteComponent::SetFieldOfViewOverride(float InHalfAngleDegrees, float BlendTime)
+{
+	const float Target = FMath::Clamp(InHalfAngleDegrees, 0.f, 180.f);
+	const float Start = GetEffectiveFieldOfViewHalfAngleDegrees();
+
+	FieldOfViewOverride = Target;
+	EffectiveFieldOfViewHalfAngle = Start;
+	FieldOfViewBlendSpeed = BlendTime > 0.f ? FMath::Abs(Target - Start) / BlendTime : 0.f;
+}
+
+void UMetropiaVisionVignetteComponent::ClearFieldOfViewOverride(float BlendTime)
+{
+	if (!FieldOfViewOverride.IsSet())
+	{
+		return;
+	}
+
+	const float Start = GetEffectiveFieldOfViewHalfAngleDegrees();
+
+	FieldOfViewOverride.Reset();
+	EffectiveFieldOfViewHalfAngle = Start;
+	FieldOfViewBlendSpeed = BlendTime > 0.f ? FMath::Abs(FieldOfViewHalfAngleDegrees - Start) / BlendTime : 0.f;
+}
+
 void UMetropiaVisionVignetteComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	// 유효 시야각은 MPC가 없어도 가시성 게이팅이 읽으므로 MPC 검사보다 먼저 갱신한다.
+	const float TargetFieldOfView = FieldOfViewOverride.Get(FieldOfViewHalfAngleDegrees);
+	EffectiveFieldOfViewHalfAngle = EffectiveFieldOfViewHalfAngle < 0.f
+		? TargetFieldOfView
+		: ComputeBlendedFieldOfView(EffectiveFieldOfViewHalfAngle, TargetFieldOfView, FieldOfViewBlendSpeed, DeltaTime);
 
 	if (!ShouldUpdateVisionMPC(VisionMPC))
 	{
@@ -114,7 +163,7 @@ void UMetropiaVisionVignetteComponent::TickComponent(float DeltaTime, ELevelTick
 
 	UKismetMaterialLibrary::SetVectorParameterValue(GetWorld(), VisionMPC, PlayerLocationParamName, FLinearColor(Owner->GetActorLocation()));
 	UKismetMaterialLibrary::SetVectorParameterValue(GetWorld(), VisionMPC, PlayerForwardParamName, FLinearColor(Owner->GetActorForwardVector()));
-	UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), VisionMPC, FieldOfViewHalfAngleDegreesParamName, FieldOfViewHalfAngleDegrees);
+	UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), VisionMPC, FieldOfViewHalfAngleDegreesParamName, EffectiveFieldOfViewHalfAngle);
 	UKismetMaterialLibrary::SetScalarParameterValue(GetWorld(), VisionMPC, CloseRangeAlwaysVisibleRadiusParamName,
 		InnerRadiusOverride.Get(CloseRangeAlwaysVisibleRadius));
 	if (RadiusOverride.IsSet())

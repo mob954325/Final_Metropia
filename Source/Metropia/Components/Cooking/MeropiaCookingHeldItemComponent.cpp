@@ -184,6 +184,25 @@ bool UMeropiaCookingHeldItemComponent::CanHoldTogetherWithItemType(const FGamepl
 			return false;
 		}
 	}
+
+	// [261021] 칸 2·3(재료 칸)이 모두 차 있으면 김이 아닌 재료는 더 집을 수 없다(KAN-1021).
+	const FGameplayTag NoriTag = FGameplayTag::RequestGameplayTag(NoriItemTypeName, false);
+	if (bIncomingIngredient && MaxIngredientCountExceptNori > 0 && !(NoriTag.IsValid() && ItemType.MatchesTagExact(NoriTag)))
+	{
+		int32 HeldIngredientCount = 0;
+		for (const AMeropiaCookingItemActor* HeldItem : GetHeldAllItem())
+		{
+			const FGameplayTag HeldType = GetCookingItemType(HeldItem);
+			if (HeldType.MatchesTag(IngredientRootTag) && !(NoriTag.IsValid() && HeldType.MatchesTagExact(NoriTag)))
+			{
+				++HeldIngredientCount;
+			}
+		}
+		if (HeldIngredientCount >= MaxIngredientCountExceptNori)
+		{
+			return false;
+		}
+	}
 	return true;
 }
 

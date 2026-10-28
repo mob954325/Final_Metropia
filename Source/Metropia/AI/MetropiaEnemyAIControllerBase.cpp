@@ -6,6 +6,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
 #include "BehaviorTree/BlackboardComponent.h"
+#include "BehaviorTree/BlackboardData.h"
 #include "Metropia/Character/MetropiaCharacter.h"
 #include "Metropia/Enemy/MetropiaEnemyStatsDataAsset.h"
 #include "Perception/AIPerceptionComponent.h"
@@ -110,6 +111,21 @@ void AMetropiaEnemyAIControllerBase::StopAILogic()
 	if (BrainComponent)
 	{
 		BrainComponent->StopLogic(TEXT("Enemy Ai logic stopped"));
+	}
+}
+
+void AMetropiaEnemyAIControllerBase::ResetForReuse()
+{
+	GetWorldTimerManager().ClearTimer(PlayerSearchTimer);
+	StopAILogic();
+
+	// 이전 생의 플레이어/목표/상태 값이 남아 있으면 다음 생의 BT가 그 값으로 시작한다.
+	if (UBlackboardComponent* BlackboardComponent = GetBlackboardComponent())
+	{
+		if (UBlackboardData* BlackboardAsset = BlackboardComponent->GetBlackboardAsset())
+		{
+			BlackboardComponent->InitializeBlackboard(*BlackboardAsset);
+		}
 	}
 }
 

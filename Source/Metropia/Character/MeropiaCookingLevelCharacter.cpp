@@ -1,3 +1,7 @@
+/*
+* [261027] 영업 전환 시 포커스를 갱신하고 영업 외 재료 상자 안내를 차단
+* @date 2026-10-27
+*/
 #include "MeropiaCookingLevelCharacter.h"
 #include "Metropia/Components/Cooking/MetropiaCookingCoinAbsorberComponent.h"
 
@@ -9,14 +13,18 @@
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
 #include "Metropia/Actor/Cooking/MetropiaTrashCanActor.h"
+#include "Metropia/Actor/Cooking/MetropiaItemSpawner.h"
+#include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/Components/GAS/MetropiaAbilitySetupComponent.h"
 #include "Metropia/Components/Character/MetropiaRoutingRangeComponent.h"
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
 #include "Metropia/Components/Character/MetropiaFootstepDustComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Metropia/UI/Cooking/MetropiaCookingHeldSlotsWidget.h"
 #include "Metropia/UI/Cooking/MetropiaCookingPlayerHeldWidget.h"
 #include "Metropia/UI/Cooking/WorldIconWidget.h"
 
@@ -58,6 +66,7 @@ AMeropiaCookingLevelCharacter::AMeropiaCookingLevelCharacter()
 	HeldItemIconWidget = CreateDefaultSubobject<UWidgetComponent>("HeldItemIconWidget");
 	HeldItemIconWidget->SetupAttachment(GetMesh());
 	HeldItemIconWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HeldSlotsWidgetClass = UMetropiaCookingHeldSlotsWidget::StaticClass();
 }
 
 UAbilitySystemComponent* AMeropiaCookingLevelCharacter::GetAbilitySystemComponent() const
@@ -115,7 +124,23 @@ void AMeropiaCookingLevelCharacter::BeginPlay()
 	if (IsValid(HeldItemIconWidget))
 	{
 		HeldItemIconWidget->SetVisibility(false);
+
+		// [261021] 재료 소지 패널로 교체. 패널 아래쪽이 머리 위 기준점에 오도록 피벗을 아래 가운데로 둔다.
+		if (HeldSlotsWidgetClass)
+		{
+			HeldItemIconWidget->SetWidgetClass(HeldSlotsWidgetClass);
+			HeldItemIconWidget->SetPivot(FVector2D(0.5f, 1.f));
+			HeldItemIconWidget->SetDrawAtDesiredSize(false);
+			HeldItemIconWidget->InitWidget();
+			if (const UMetropiaCookingHeldSlotsWidget* SlotsWidget = Cast<UMetropiaCookingHeldSlotsWidget>(HeldItemIconWidget->GetUserWidgetObject()))
+			{
+				const FVector2D PanelSize = SlotsWidget->GetPanelSize();
+				HeldItemIconWidget->SetDrawSize(FVector2D(FMath::CeilToFloat(PanelSize.X), FMath::CeilToFloat(PanelSize.Y)));
+			}
+		}
 	}
+
+	BindCustomerSpawner();
 
 	if (IsValid(HeldItemComponent))
 	{
@@ -124,6 +149,60 @@ void AMeropiaCookingLevelCharacter::BeginPlay()
 		// 이미 뭔가 들고 스폰되는 경우(리스폰 등)를 대비해 현재 상태로 한 번 맞춰둔다.
 		RefreshHeldItemIcon();
 	}
+}
+
+void AMeropiaCookingLevelCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (AMetropiaCookingCustomerSpawner* CustomerSpawner = CachedCustomerSpawner.Get())
+	{
+		CustomerSpawner->OnCustomerSpawnStartSignature.RemoveDynamic(this, &ThisClass::HandleCustomerSpawnStart);
+		CustomerSpawner->OnCustomerSpawnEndSignature.RemoveDynamic(this, &ThisClass::HandleCustomerSpawnEnd);
+	}
+	CachedCustomerSpawner.Reset();
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void AMeropiaCookingLevelCharacter::BindCustomerSpawner()
+{
+	if (CachedCustomerSpawner.IsValid())
+	{
+		return;
+	}
+
+	AMetropiaCookingCustomerSpawner* CustomerSpawner = Cast<AMetropiaCookingCustomerSpawner>(
+		UGameplayStatics::GetActorOfClass(this, AMetropiaCookingCustomerSpawner::StaticClass()));
+	if (!IsValid(CustomerSpawner))
+	{
+		return;
+	}
+
+	CachedCustomerSpawner = CustomerSpawner;
+	CustomerSpawner->OnCustomerSpawnStartSignature.AddUniqueDynamic(this, &ThisClass::HandleCustomerSpawnStart);
+	CustomerSpawner->OnCustomerSpawnEndSignature.AddUniqueDynamic(this, &ThisClass::HandleCustomerSpawnEnd);
+}
+
+bool AMeropiaCookingLevelCharacter::IsHeldItemIconAllowed()
+{
+	BindCustomerSpawner();
+
+	const AMetropiaCookingCustomerSpawner* CustomerSpawner = CachedCustomerSpawner.Get();
+	// 손님 스포너가 없는 레벨(테스트 등)에서는 영업 상태를 알 수 없으므로 항상 보여 준다.
+	return !IsValid(CustomerSpawner) || CustomerSpawner->IsRoundActive();
+}
+
+void AMeropiaCookingLevelCharacter::HandleCustomerSpawnStart(const float Duration)
+{
+	RefreshHeldItemIcon();
+	SetFocusedInteractable(nullptr);
+	RefreshFocusedInteractable();
+}
+
+void AMeropiaCookingLevelCharacter::HandleCustomerSpawnEnd()
+{
+	RefreshHeldItemIcon();
+	SetFocusedInteractable(nullptr);
+	RefreshFocusedInteractable();
 }
 
 void AMeropiaCookingLevelCharacter::Tick(float DeltaSeconds)
@@ -144,11 +223,41 @@ void AMeropiaCookingLevelCharacter::RefreshHeldItemIcon()
 		return;
 	}
 	
+	// [261026] 장사 전·후에는 패널을 끈다(KAN-1048).
+	if (!IsHeldItemIconAllowed())
+	{
+		HeldItemIconWidget->SetVisibility(false);
+		return;
+	}
+
 	UUserWidget* UserWidget = HeldItemIconWidget->GetUserWidgetObject();
 	if (!UserWidget)
 	{
 		HeldItemIconWidget->InitWidget();
 		UserWidget = HeldItemIconWidget->GetUserWidgetObject();
+	}
+
+	// [261021] 재료 소지 패널: 빈손이어도 패널(칸 1 회전)을 보여 준다. 칸 배정과 연출은 패널이 한다.
+	if (UMetropiaCookingHeldSlotsWidget* SlotsWidget = Cast<UMetropiaCookingHeldSlotsWidget>(UserWidget))
+	{
+		TArray<FMetropiaHeldSlotItem> SlotItems;
+		for (AMeropiaCookingItemActor* Item : HeldItemComponent->GetHeldAllItem())
+		{
+			const AMetropiaItemActor* HeldItem = Cast<AMetropiaItemActor>(Item);
+			if (!IsValid(HeldItem) || !IsValid(HeldItem->GetItemComponent()))
+			{
+				continue;
+			}
+			const FInv_ItemManifest Manifest = HeldItem->GetItemComponent()->GetItemManifest();
+			const FInv_ImageFragment* ImageFragment = UMetropiaBlueprintFunctionLibrary::FindIconFragmentOrNull(Manifest);
+			FMetropiaHeldSlotItem& SlotItem = SlotItems.AddDefaulted_GetRef();
+			SlotItem.Key = HeldItem;
+			SlotItem.ItemType = Manifest.GetItemType();
+			SlotItem.Icon = ImageFragment ? ImageFragment->GetIcon() : nullptr;
+		}
+		SlotsWidget->SetHeldItems(SlotItems);
+		HeldItemIconWidget->SetVisibility(true);
+		return;
 	}
 
 	UMetropiaCookingPlayerHeldWidget* IconWidget = Cast<UMetropiaCookingPlayerHeldWidget>(UserWidget);
@@ -305,6 +414,14 @@ AActor* AMeropiaCookingLevelCharacter::FindClosestWorldInteractable() const
 		}
 
 		CheckedActors.Add(Candidate);
+
+		// 종료 후 같은 상자를 계속 바라봐도 안내가 다시 켜지지 않게 후보에서 제외한다.
+		const AMetropiaCookingCustomerSpawner* CustomerSpawner = CachedCustomerSpawner.Get();
+		if (Candidate->IsA<AMetropiaItemSpawner>() && IsValid(CustomerSpawner)
+			&& !CustomerSpawner->IsRoundActive())
+		{
+			continue;
+		}
 
 		const float DistanceSquared = FVector::DistSquared2D(
 			GetActorLocation(),

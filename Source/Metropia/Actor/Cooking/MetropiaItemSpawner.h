@@ -1,4 +1,9 @@
 /*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 컴포넌트 참조 카테고리를 Components로 정리
+*/
+// @date 2026-10-23
+/*
 * [261020] 상호작용 가능할 때(포커스) 스포너 위에 키·문장 안내 위젯 표시
 * [261020] 상호작용을 받을 때 안내 위젯의 점멸 애니메이션을 한 번 재생(MulticastPlayPromptFlash)
 * @date 2026-10-20
@@ -11,6 +16,8 @@
 #include "GameFramework/Actor.h"
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MetropiaItemSpawner.generated.h"
+
+class UQuestInteractionComponent;
 
 class AMeropiaCookingItemActor;
 class ATargetPoint;
@@ -28,6 +35,9 @@ class METROPIA_API AMetropiaItemSpawner : public AActor, public IMetropiaWorldIn
 	GENERATED_BODY()
 
 public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UQuestInteractionComponent> QuestInteractionComponent;
+
 	AMetropiaItemSpawner();
 
 	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;

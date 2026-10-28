@@ -81,7 +81,8 @@ UNiagaraComponent* UMetropiaNiagaraSubsystem::SpawnNiagaraAtLocation(
 	const FGameplayTag& NiagaraTag,
 	FVector Location,
 	FRotator Rotation,
-	FVector ScaleMultiplier
+	FVector ScaleMultiplier,
+	bool bAllowPooling
 )
 {
 	if (!CanSpawnNiagara())
@@ -96,15 +97,18 @@ UNiagaraComponent* UMetropiaNiagaraSubsystem::SpawnNiagaraAtLocation(
 		return nullptr;
 	}
 
-	return UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+	UNiagaraComponent* Spawned = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 		GetWorld(),
 		Entry->NiagaraSystem,
 		Location,
 		Rotation,
 		Entry->Scale * ScaleMultiplier,
 		Entry->bAutoDestroy,
-		Entry->bAutoActivate
+		Entry->bAutoActivate,
+		Entry->GetPoolMethod(bAllowPooling)
 	);
+	ExcludeFromOccludedSilhouette(Spawned);
+	return Spawned;
 }
 
 UNiagaraComponent* UMetropiaNiagaraSubsystem::SpawnNiagaraAttached(
@@ -114,7 +118,8 @@ UNiagaraComponent* UMetropiaNiagaraSubsystem::SpawnNiagaraAttached(
 	FVector Location,
 	FRotator Rotation,
 	FVector ScaleMultiplier,
-	EAttachLocation::Type LocationType
+	EAttachLocation::Type LocationType,
+	bool bAllowPooling
 )
 {
 	if (!CanSpawnNiagara() || !IsValid(AttachToComponent))
@@ -129,7 +134,7 @@ UNiagaraComponent* UMetropiaNiagaraSubsystem::SpawnNiagaraAttached(
 		return nullptr;
 	}
 
-	return UNiagaraFunctionLibrary::SpawnSystemAttached(
+	UNiagaraComponent* Spawned = UNiagaraFunctionLibrary::SpawnSystemAttached(
 		Entry->NiagaraSystem,
 		AttachToComponent,
 		AttachPointName,
@@ -138,13 +143,25 @@ UNiagaraComponent* UMetropiaNiagaraSubsystem::SpawnNiagaraAttached(
 		Entry->Scale * ScaleMultiplier,
 		LocationType,
 		Entry->bAutoDestroy,
-		ENCPoolMethod::None,
+		Entry->GetPoolMethod(bAllowPooling),
 		Entry->bAutoActivate
 	);
+	ExcludeFromOccludedSilhouette(Spawned);
+	return Spawned;
 }
 
 bool UMetropiaNiagaraSubsystem::CanSpawnNiagara() const
 {
 	const UWorld* World = GetWorld();
 	return IsValid(World) && World->GetNetMode() != NM_DedicatedServer;
+}
+
+void UMetropiaNiagaraSubsystem::ExcludeFromOccludedSilhouette(UNiagaraComponent* Component)
+{
+	if (!IsValid(Component))
+	{
+		return;
+	}
+	Component->SetRenderCustomDepth(true);
+	Component->SetCustomDepthStencilValue(SilhouetteExcludedStencilValue);
 }

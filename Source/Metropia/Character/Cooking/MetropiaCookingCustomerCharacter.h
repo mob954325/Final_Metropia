@@ -1,4 +1,14 @@
 /*
+* [261021] 손님 몸체 마우스 호버·클릭을 공통 주문 컨트롤러로 전달하고 호버 시 스텐실 기반 스크린 스페이스 외곽선 적용 추가
+* @date 2026-10-21
+*/
+
+/*
+* [261021] 테이블을 떠나기 전 서빙 성공 여부를 기록·조회하는 함수 추가
+* @date 2026-10-21
+*/
+
+/*
 * [261014] 모자(Crowd_Cap) 착용 확률 변수(HatSpawnChance) 추가
 * @date 2026-10-14
 * [261001] 주문 위젯 Exit 완료 후 컴포넌트 숨김 콜백 추가
@@ -20,6 +30,8 @@
 #include "MetropiaCookingCustomerCharacter.generated.h"
 
 class UAnimSequenceBase;
+class UMaterialInterface;
+class UOrderInteractionController;
 class UWidgetComponent;
 class UMetropiaFootstepDustComponent;
 class USkeletalMeshComponent;
@@ -46,11 +58,17 @@ public:
 	UFUNCTION(BlueprintPure, Category="Character|Outline")
 	USkeletalMeshComponent* GetCharacterOutlineMeshComponent() const;
 
+	/** 공통 주문 컨트롤러가 호출한다. 주문 대기 중일 때만 아웃라인을 호버 머터리얼로 바꾼다. */
+	void ApplyOrderHovered(bool bHovered);
+
 protected:
 	virtual void PostInitProperties() override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void NotifyActorBeginCursorOver() override;
+	virtual void NotifyActorEndCursorOver() override;
+	virtual void NotifyActorOnClicked(FKey ButtonPressed) override;
 
 public:
 	virtual bool TryReceiveItem_Implementation(AActor* ItemActor) override;
@@ -110,6 +128,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Cooking|Customer")
 	void LeaveTable();
 	
+	// 서빙 완료 시 테이블이 LeaveTable 전에 기록한다. 인내심이 다해 떠나면 false로 남는다.
+	void SetServeSucceeded(bool bSucceeded) { bServeSucceeded = bSucceeded; }
+	bool IsServeSucceeded() const { return bServeSucceeded; }
+	
 	void SetReturnPosition(const FVector& TargetVector);
 	FVector GetReturnPosition() const;
 	
@@ -136,6 +158,14 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<USkeletalMeshComponent> CharacterOutline;
+
+	/** 호버 중인 손님의 CustomDepth 스텐실 경계에만 외곽선을 그리는 포스트프로세스 머터리얼이다. 비워 두면 호버 외곽선을 쓰지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="Character|Outline")
+	TObjectPtr<UMaterialInterface> HoverOutlinePostProcess;
+
+	/** 호버 중 손님 메시에 쓰는 스텐실 값이다. 포스트프로세스 머터리얼의 StencilId와 같아야 하며 다른 효과(실루엣 2, 눈 3)와 겹치지 않아야 한다. */
+	UPROPERTY(EditDefaultsOnly, Category="Character|Outline", meta=(ClampMin="1", ClampMax="255"))
+	int32 HoverOutlineStencilValue = 5;
 
 	UFUNCTION()
 	void OnPatienceExpired();
@@ -216,7 +246,17 @@ protected:
 private:
 	void HandleOrderWidgetHidden();
 
+	UOrderInteractionController* FindInteractionController() const;
+	void RegisterBodyInteraction();
+	void UnregisterBodyInteraction();
+	void SetHoverOutline(bool bHovered);
+
+	TWeakObjectPtr<UOrderInteractionController> InteractionController;
+	bool bBodyHovered = false;
+	bool bHoverOutlineActive = false;
+
 	bool bIsEating = false;
+	bool bServeSucceeded = false;
 
 	UFUNCTION()
 	void HideEmote();

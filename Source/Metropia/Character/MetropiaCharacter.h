@@ -1,4 +1,5 @@
 /*
+* [261027] 조준 카메라 밀기 제거, 조준과 무관한 커서 따라가는 카메라와 조준 FOV 추가(KAN-1086)
 * [260929] 사망 흑백 연출 컴포넌트 추가
 * @date 2026-09-29
 * [260929] 캐릭터 표시 컴포넌트 설명에서 제거된 체력바 역할 정리
@@ -70,9 +71,6 @@ struct FMetropiaEquippedWeaponVisualState
 	FName AttachSocketName{TEXT("WeaponHandSocket")};
 
 	UPROPERTY()
-	FTransform RelativeTransform = FTransform::Identity;
-
-	UPROPERTY()
 	bool bHasWeaponMesh = false;
 };
 
@@ -99,10 +97,14 @@ public:
 	void BroadcastComboAttackMontage(UAnimMontage* Montage, const FGameplayTag& MontageTag);
 
 	UFUNCTION(BlueprintCallable, Category="Combat|Weapon")
-	void SetEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName, FTransform RelativeTransform);
+	// 무기는 캐릭터 스켈레톤의 무기별 소켓(Weapon_wp_003 등)에 그대로 붙는다. 위치 조정은 소켓에서 한다. ( 261022 : KAN-1031 )
+	void SetEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName);
 	
 	UFUNCTION(BlueprintCallable, Category="Combat|Weapon")
 	USkeletalMeshComponent* GetWeaponMeshComponent(); // note : muzzle notify에서 무기 메쉬를 찾기 위한 함수가 필요해서 추가 ( 260616 : 이성호 )
+
+	// 장착 무기가 붙은 소켓 이름(Weapon_wp_003 등). 무기가 없으면 None. ABP 무기별 조준 IK가 가지를 고를 때 쓴다. ( 261022 : KAN-1031 )
+	FName GetEquippedWeaponSocketName() const { return EquippedWeaponVisualState.bHasWeaponMesh ? EquippedWeaponVisualState.AttachSocketName : NAME_None; }
 
 	UFUNCTION(BlueprintPure, Category="Character|Outline")
 	USkeletalMeshComponent* GetCharacterOutlineMeshComponent() const;
@@ -219,6 +221,12 @@ public:
 	 */
 	float GetNearAimPitchDegrees() const;
 
+	// 조준 Control Rig(무기 조준 IK)가 지금 총구 방향을 맞추고 있는가. ( KAN-1031 )
+	bool IsWeaponAimRigDriving() const;
+
+	// 구르기 자세가 화면에 남아 있는지(태그 또는 구르기 몽타주 블렌드 아웃 중). 레이저를 끄는 데 쓴다. ( KAN-1049 )
+	bool IsRollingVisually() const { return IsRollingForAimCorrection(); }
+
 	/**
 	 * 총구가 겨눌 지점. 레이저/탄/상체가 모두 이 점을 쓴다. ( KAN-944 )
 	 *
@@ -244,10 +252,12 @@ public:
 	 * 바닥 점에서 기울어 있던 만큼(카메라 광선 기울기)은 가장자리에서 그대로, 중심으로 갈수록 0으로 줄인다.
 	 * 그래야 경계에서 이어지고, 중심 근처에서 방향이 카메라 쪽으로 쏠리지 않는다.
 	 * FallbackDirection은 커서가 정확히 중심일 때 쓸 방향(보통 정면). MinDistance가 0 이하면 아무것도 안 한다.
+	 * HoldDirection을 주면 커서 방향 대신 그 방향으로 민다. 원 안에서는 조준을 유지하려는 것이다. ( 261027 : KAN-1074 )
+	 * bForceInside면 바닥 거리와 상관없이 원 안으로 보고 민다. 원 판정을 화면에서 따로 했을 때 쓴다.
 	 */
 	static void PushAimOutOfMinDistance(
 		const FVector& CenterLocation, const FVector& FallbackDirection, float MinDistance,
-		FVector& InOutAimLocation, FVector& InOutCursorLocation);
+		FVector& InOutAimLocation, FVector& InOutCursorLocation, const FVector* HoldDirection = nullptr, bool bForceInside = false);
 
 	// 곡선 자리에 쓰는 기본 숙임 비율. 350cm에서 0으로 시작해 30cm에서 1이 되는 S자(smoothstep). 월드 없이 테스트한다.
 	static float ComputeDefaultNearAimPitchWeight(float Distance);
@@ -660,6 +670,37 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0", UIMax="300.0", ForceUnits="cm"))
 	float MinAimDistance = 100.f;
 
+	// MinAimDistance 원의 중심 본. 원은 화면에서 이 본을 중심으로 그린 원이다. ( 261027 : KAN-1074 )
+	// 발밑(액터 중심)에서 바닥 커서까지 잰 월드 거리는 기울어진 카메라로 보면 원이 찌그러져, 화면 아래쪽은 너무 넓고 위쪽은 너무 좁았다.
+	// 반지름은 이 본 깊이에서 MinAimDistance(cm)가 화면에서 차지하는 길이다. 본이 없으면 액터 위치를 쓴다.
+	// 이 스켈레톤에는 pelvis가 없어 골반 자리인 root_x(척추·허벅지의 부모)를 쓴다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim")
+	FName MinAimCircleBoneName = TEXT("root_x");
+
+	// 원 경계 여유(cm). 원 밖으로 나간 커서는 반지름보다 이만큼 더 들어와야 다시 원 안이 된다.
+	// 경계에서 안/밖을 오가며 레이저가 이전 방향으로 잠깐 튀는 것을 막는다. ( 261027 : KAN-1074 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Combat|Aim", meta=(ClampMin="0.0", UIMin="0.0", UIMax="60.0", ForceUnits="cm"))
+	float MinAimDistanceHysteresis = 20.f;
+	// 커서가 화면에서 MinAimCircleBoneName 중심 원 안인지와, 중심에서 커서까지 거리(cm 환산)를 구한다. 화면을 못 쓰면 false.
+	bool ComputeScreenMinAimDistance(const APlayerController* PlayerController, float& OutDistance) const;
+
+	/** 화면상 커서가 몸 중심에서 이 거리(cm) 안이면 방향을 정할 수 없어 마지막 방향을 유지한다. ( 261023 : KAN-1031 ) */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combat|Aim")
+	float ScreenAimHoldDistance = 20.f;
+
+	bool GetScreenAimDirection(const FVector& MuzzleLocation, const FVector& AimLocation, const FVector& CursorLocation, FVector& OutDirection, FVector* OutMuzzleDirection = nullptr) const;
+	mutable FVector LastScreenAimDirection = FVector::ZeroVector;
+
+	// 커서가 MinAimDistance 원 밖에 있던 마지막 방향(수평). 원 안에서는 이 방향 조준을 유지한다. ( 261027 : KAN-1074 )
+	// 예전에는 원 안에서도 커서 방향으로 밀어내, 커서가 몸을 지나면 조준이 반대쪽으로 획 돌았다.
+	mutable FVector LastOutsideMinAimDirection = FVector::ZeroVector;
+	// 마지막으로 읽은 커서가 MinAimDistance 원 안이었는지. GetScreenAimDirection이 같은 원으로 방향을 붙잡는 데 쓴다.
+	mutable bool bCursorInsideMinAim = false;
+	// 지난 프레임 GetScreenAimDirection이 방향을 붙잡고 있었는지. 원 밖으로 나온 첫 프레임을 알아내 바로 돌린다.
+	mutable bool bScreenAimWasHeld = false;
+	mutable FVector SmoothedScreenAimDirection = FVector::ZeroVector;
+	mutable uint64 ScreenAimFrame = 0;
+
 	// 마지막 순간(커서가 아주 가까움) 상한 위로 더 숙이는 각도(도). 0이면 꺼진다. ( KAN-944 )
 	// 레이저가 꺼지는 가까운 구역에서 25도로 멈추면 총은 거의 정면이라 발밑 커서를 겨누는 느낌이 안 났다.
 	// NearAimFinalLookDownDistance부터 S자로 붙어 MinAimDistance에서 전부 더해진다.
@@ -724,14 +765,45 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Combat|Aim")
 	float AimPitchOffset = 0.f;
 
+	// ---- 커서 따라가는 카메라 ( 261027 : KAN-1086 ) ------------------------
+	// 조준 여부와 상관없이, 마우스가 있는 화면 쪽으로 카메라가 움직여 그쪽 시야를 더 보여 준다.
+	// (예전 "조준 중에만 조준 방향으로 120cm 미는" 기능은 없앴다.)
+	// 이동량 = (화면 중앙 아래 바닥점 → 커서 아래 바닥점) x 강도. 커서가 캐릭터(화면 중앙)에서 멀수록 더 많이 간다.
+	// 카메라가 움직여도 화면 중앙과 커서 사이 바닥 거리는 그대로라, 따라간 만큼 다시 밀리는 되먹임이 없다.
+
+	// 끄면 카메라가 커서를 따라가지 않는다(데드존만 남는다).
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Cursor Follow")
+	bool bEnableCursorFollowCamera = true;
+
+	// 커서까지 바닥 거리 중 카메라가 따라가는 비율(0~1). 멀미가 나면 낮춘다. 0.25면 화면 끝 커서까지 거리의 1/4만큼 간다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Cursor Follow", meta=(ClampMin="0.0", ClampMax="1.0", UIMin="0.0", UIMax="1.0"))
+	float CursorFollowStrength = 0.25f;
+
+	// 화면 가운데 데드존 반지름(화면 세로 절반 대비 비율). 커서가 이 안이면 카메라는 정중앙을 본다.
+	// 밖으로 나가면 경계에서 0부터 시작해 커서가 멀수록 더 따라간다. 0.4면 1080p에서 중앙 반경 216px. ( KAN-1086 그림 )
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Cursor Follow", meta=(ClampMin="0.0", ClampMax="1.5", UIMin="0.0", UIMax="1.0"))
+	float CursorFollowDeadZone = 0.4f;
+
+	// 카메라가 커서 쪽으로 갈 수 있는 최대 거리(cm). 0 이하면 제한 없음.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Cursor Follow", meta=(ClampMin="0.0", UIMin="0.0", ForceUnits="cm"))
+	float CursorFollowMaxDistance = 400.f;
+
+	// 카메라가 목표 위치로 따라가는 속도(1/초). 낮을수록 부드럽고 늦게 따라간다. 0이면 즉시.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Cursor Follow", meta=(ClampMin="0.0", UIMin="0.0", UIMax="20.0"))
+	float CursorFollowInterpSpeed = 4.f;
+
+	// ---- 조준 FOV ( 261027 : KAN-1086 ) -----------------------------------
+	// 조준하는 동안 FOV에 더할 값(도). 음수면 줌 인(화면이 커진다). 0이면 조준해도 FOV가 그대로다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim", meta=(UIMin="-40.0", UIMax="40.0", ForceUnits="deg"))
+	float RangedAimFOVOffset = -10.f;
+
+	// 켜면 조준 줌이 화면 중앙(캐릭터)이 아니라 커서 쪽으로 확대된다. 커서 아래 지점이 화면에서 제자리에 남는다. ( KAN-1086 )
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim")
-	bool bEnableRangedAimCameraOffset = true;
+	bool bZoomTowardCursor = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim", meta=(ClampMin="0.0", UIMin="0.0"))
-	float RangedAimCameraOffsetDistance = 120.f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim", meta=(ClampMin="0.0", UIMin="0.0"))
-	float RangedAimCameraInterpolationSpeed = 8.f;
+	// 조준 FOV로 바뀌는 속도(1/초). 0이면 즉시.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Ranged Aim", meta=(ClampMin="0.0", UIMin="0.0", UIMax="20.0"))
+	float RangedAimFOVInterpSpeed = 8.f;
 
 	/**
 	 * 커서 조준점을 구할 때 쓰는 트레이스 채널이다.
@@ -819,13 +891,22 @@ protected:
 
 private:
 	void RefreshPresentation();
-	void ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName, const FTransform& RelativeTransform);
+	void ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName);
 
 	// 무기 메시는 애님이 있거나 물리로 떨어질 때만 틱한다. 장착·사망 때 다시 판단한다. ( 261019 )
 	void RefreshWeaponTickState();
 	void UpdateMouseBeamEnabled();
 	void UpdateRangedAimCameraOffset(float DeltaTime);
-	bool GetRangedAimCameraWorldOffset(FVector& OutWorldOffset) const;
+	// 커서 따라가는 카메라의 목표 월드 오프셋(바닥 평면). 커서를 못 읽으면 직전 값을 돌려준다. ( KAN-1086 )
+	// OutZoomOffset: 조준 줌을 커서 쪽으로 하기 위한 이동. 보간하지 않고 바로 더한다.
+	FVector ComputeCursorFollowCameraOffset(FVector& OutZoomOffset);
+	FVector LastCursorFollowCameraOffset = FVector::ZeroVector;
+	FVector LastCursorZoomCameraOffset = FVector::ZeroVector;
+	// 직전 프레임에 더한 줌 이동분. 따라가기 보간의 시작점에서 빼야 줌이 보간에 섞이지 않는다.
+	FVector CachedZoomOffset = FVector::ZeroVector;
+	// 프로파일 FOV(복도 등)와 조준 FOV 변화량을 따로 보간해 더한다. ( KAN-1086 )
+	float BlendedProfileFOV = 0.f;
+	float BlendedAimFOVOffset = 0.f;
 	USpringArmComponent* GetRangedAimCameraSpringArmComponent();
 	USceneComponent* GetRangedAimCameraOffsetComponent();
 	void RefreshCombatMoveSpeed();

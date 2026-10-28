@@ -1,4 +1,9 @@
 /*
+* [261020] 손님 번호별 고정 주문 위젯 3개 동기화로 변경
+* @date 2026-10-20
+*/
+
+/*
 * [261020] 주문 목록 항목 클릭의 서빙 요청 핸들러 추가
 * @date 2026-10-20
 */
@@ -29,13 +34,13 @@
 #include "TimerManager.h"
 #include "CookingOrderWidgetController.generated.h"
 
-class UCommonListView;
+class UCookingMainWidget;
 class UOrderEntryObject;
 class UTexture2D;
 class AMetropiaItemActor;
 class AMetropiaCookingCustomerCharacter;
 
-/** 주문 모델 목록을 보관하고 CookingMainWidget의 CommonListView_Orders에 반영한다. */
+/** 주문 모델을 보관하고 손님 번호별 CookingMainWidget 고정 카드에 반영한다. */
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
 class METROPIA_API UCookingOrderWidgetController : public UActorComponent
 {
@@ -67,9 +72,9 @@ private:
 	UFUNCTION()
 	void HandleCustomerLeavedTable(AMetropiaCookingCustomerCharacter* Customer, FMetropiaCookingOrderDef Order);
 	void UpdateOrderStressValues();
-	void HandleOrderClicked(UObject* Item);
+	void HandleOrderClicked(UOrderEntryObject* OrderEntry);
 
-	UCommonListView* GetOrdersListView() const;
+	UCookingMainWidget* GetMainWidget() const;
 
 	// HUD 생성 전에도 주문 모델이 GC되지 않도록 보관한다.
 	UPROPERTY(Transient)

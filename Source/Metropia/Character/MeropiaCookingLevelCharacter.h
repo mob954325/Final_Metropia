@@ -14,6 +14,8 @@ class UMetropiaFootstepDustComponent;
 class USkeletalMeshComponent;
 class UWidgetComponent;
 class UMetropiaCookingCoinAbsorberComponent;
+class UMetropiaCookingHeldSlotsWidget;
+class AMetropiaCookingCustomerSpawner;
 
 /**
  * @brief 요리 레벨에서 사용할 캐릭터 클래스
@@ -64,6 +66,7 @@ public:
 protected:
 	virtual void PostInitProperties() override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 
 	// HeldItemComponent->OnHeldItemChangedNative에 물려서, 들고 있는 아이템이 바뀔 때마다
@@ -102,6 +105,11 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UWidgetComponent> HeldItemIconWidget;
 
+	// [261021] 머리 위 재료 소지 패널(3칸, 다음 칸 점선 회전). 지정하면 HeldItemIconWidget의 위젯을 이것으로 바꾼다(KAN-1021).
+	// 비우면 예전 아이콘 위젯(WBP_CookingPlayerHeldWidget)을 그대로 쓴다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|HeldItem")
+	TSubclassOf<UMetropiaCookingHeldSlotsWidget> HeldSlotsWidgetClass;
+
 	// 아이템 버리기(G키)의 목적지. 비어 있으면 가장 가까운 쓰레기통을 찾아 사용한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Trash")
 	TObjectPtr<AMetropiaTrashCanActor> TrashCanActor;
@@ -110,6 +118,18 @@ private:
 	// 상호작용 강조용
 	void RefreshFocusedInteractable();
 	void SetFocusedInteractable(AActor* NewTarget);
+
+	// [261026] 머리 위 재료 패널은 장사 중에만 보인다(KAN-1048). 손님 스포너의 영업 시작/종료에 맞춰 다시 그린다.
+	void BindCustomerSpawner();
+	bool IsHeldItemIconAllowed();
+
+	UFUNCTION()
+	void HandleCustomerSpawnStart(float Duration);
+
+	UFUNCTION()
+	void HandleCustomerSpawnEnd();
+
+	TWeakObjectPtr<AMetropiaCookingCustomerSpawner> CachedCustomerSpawner;
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<AActor> FocusedInteractable;

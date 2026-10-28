@@ -1,7 +1,10 @@
 /*
 * [261019] 매출 화폐 단위를 "원"에서 "냥"으로 변경
+* [261021] 매출 화폐 단위를 "냥" 제거
 * [261021] 영업 종료 버튼 클릭 시 OnCookingExit 방송, 구독자가 있으면 게임 완료 위젯 표시를 구독자에게 위임
-* @date 2026-10-21
+* [261022] 하단 주문 건수와 전체 매출은 라벨과 분리된 숫자만 갱신
+* [261022] 김밥별 이름·수량·실제 판매총액을 개별 텍스트에 표시
+* [261022] 게임 완료 위젯은 종료 버튼이 아니라 완료 연출 종료 후 스포너가 ShowGameCompletedWidget으로 표시
 */
 
 #include "MetropiaCookingResultWidget.h"
@@ -51,12 +54,7 @@ void UMetropiaCookingResultWidget::HandleExitButtonClicked()
 	}
 
 	// 구독자가 레벨을 이동시킬 수 있으므로 화면과 입력 정리 후 마지막에 알린다.
-	// 구독자(영업 종료 연출)가 있으면 완료 위젯은 연출이 끝난 뒤 구독자가 표시한다.
-	const bool bPresenterHandlesCompletion = OnCookingExit.IsBound();
-	if (bCompletedNow && !bPresenterHandlesCompletion)
-	{
-		ShowGameCompletedWidget();
-	}
+	// 게임 완료 연출은 구독자(스포너)가 완료 확정 후 상호작용 시점에 재생한다.
 	if (bCompletedNow)
 	{
 		OnGameCompleted.Broadcast(TotalMoney);
@@ -115,13 +113,7 @@ void UMetropiaCookingResultWidget::SetSuccessCount(int32 value)
 	{
 		return;
 	}
-	SuccessCountText->SetText(
-		FText::Format(
-			NSLOCTEXT(
-				"CookingResult",
-				"SuccessCountFormat",
-				"성공한 주문 : {0}"),
-			FText::AsNumber(value)));
+	SuccessCountText->SetText(FText::AsNumber(value));
 }
 
 void UMetropiaCookingResultWidget::SetFailCount(int32 value)
@@ -130,13 +122,7 @@ void UMetropiaCookingResultWidget::SetFailCount(int32 value)
 	{
 		return;
 	}
-	FailCountText->SetText(
-		FText::Format(
-			NSLOCTEXT(
-				"CookingResult",
-				"FailCountFormat",
-				"실패한 주문 : {0}"),
-			FText::AsNumber(value)));
+	FailCountText->SetText(FText::AsNumber(value));
 }
 
 void UMetropiaCookingResultWidget::SetTotalEarnMoney(int32 value)
@@ -153,40 +139,46 @@ void UMetropiaCookingResultWidget::SetItemSales(const TArray<FMetropiaCookingIte
 
 void UMetropiaCookingResultWidget::RefreshSalesText()
 {
-	RefreshItemSalesText(NormalKimbapSalesText, TEXT("kimbap_Normal"),
+	RefreshItemSalesText(Normal_NameText, Normal_CountText, Normal_IncomeText, TEXT("kimbap_Normal"),
 		NSLOCTEXT("CookingResult", "NormalKimbap", "기본 김밥"));
-	RefreshItemSalesText(MeatKimbapSalesText, TEXT("kimbap_Meat"),
+	RefreshItemSalesText(Meat_NameText, Meat_CountText, Meat_IncomeText, TEXT("kimbap_Meat"),
 		NSLOCTEXT("CookingResult", "MeatKimbap", "고기 김밥"));
-	RefreshItemSalesText(VegetableKimbapSalesText, TEXT("kimbap_Vegetable"),
+	RefreshItemSalesText(Vegetable_NameText, Vegetable_CountText, Vegetable_IncomeText, TEXT("kimbap_Vegetable"),
 		NSLOCTEXT("CookingResult", "VegetableKimbap", "야채 김밥"));
-	RefreshItemSalesText(VegetableMeatKimbapSalesText, TEXT("kimbap_VegetableMeat"),
+	RefreshItemSalesText(VegetableMeat_NameText, VegetableMeat_CountText, VegetableMeat_IncomeText, TEXT("kimbap_VegetableMeat"),
 		NSLOCTEXT("CookingResult", "VegetableMeatKimbap", "고기 야채 김밥"));
-	RefreshItemSalesText(EctoplasmKimbapSalesText, TEXT("kimbap_Ectoplasm"),
+	RefreshItemSalesText(Ectoplasm_NameText, Ectoplasm_CountText, Ectoplasm_IncomeText, TEXT("kimbap_Ectoplasm"),
 		NSLOCTEXT("CookingResult", "EctoplasmKimbap", "치즈 김밥"));
-	RefreshItemSalesText(MeatEctoplasmKimbapSalesText, TEXT("kimbap_MeatEctoplasm"),
+	RefreshItemSalesText(MeatEctoplasm_NameText, MeatEctoplasm_CountText, MeatEctoplasm_IncomeText, TEXT("kimbap_MeatEctoplasm"),
 		NSLOCTEXT("CookingResult", "MeatEctoplasmKimbap", "고단백 김밥"));
  
 	if (IsValid(TotalEarnMoneyText))
 	{
-		TotalEarnMoneyText->SetText(FText::Format(
-			NSLOCTEXT("CookingResult", "FinalRevenueFormat", "최종 매출 : {0}냥"),
-			FText::AsNumber(TotalEarnMoney)));
+		TotalEarnMoneyText->SetText(FText::AsNumber(TotalEarnMoney));
 	}
 }
 
-void UMetropiaCookingResultWidget::RefreshItemSalesText(UTextBlock* Text, FName ItemId, const FText& DefaultName)
+void UMetropiaCookingResultWidget::RefreshItemSalesText(
+	UTextBlock* NameText, UTextBlock* CountText, UTextBlock* IncomeText,
+	FName ItemId, const FText& DefaultName)
 {
-	if (!IsValid(Text))
-	{
-		return;
-	}
-
 	// 주문 목록의 순서가 바뀌어도 해당 김밥의 줄에 실적을 표시한다.
 	const FMetropiaCookingItemSales* Sales = ItemSales.FindByPredicate(
 		[ItemId](const FMetropiaCookingItemSales& Row) { return Row.ItemId == ItemId; });
 	const FText Name = Sales && !Sales->DisplayName.IsEmpty() ? Sales->DisplayName : DefaultName;
-	Text->SetText(FText::Format(
-		NSLOCTEXT("CookingResult", "ItemSalesFormat", "{0} : {1}개 / {2}냥"),
-		Name, FText::AsNumber(Sales ? Sales->SoldCount : 0),
-		FText::AsNumber(Sales ? Sales->EarnedMoney : 0)));
+	if (IsValid(NameText))
+	{
+		NameText->SetText(Name);
+	}
+	if (IsValid(CountText))
+	{
+		CountText->SetText(FText::Format(
+			NSLOCTEXT("CookingResult", "ItemCountFormat", "x{0}"),
+			FText::AsNumber(Sales ? Sales->SoldCount : 0)));
+	}
+	if (IsValid(IncomeText))
+	{
+		// 현재 단가로 재계산하지 않고 이 김밥의 실제 누적 판매액을 사용한다.
+		IncomeText->SetText(FText::AsNumber(Sales ? Sales->EarnedMoney : 0));
+	}
 }

@@ -39,7 +39,11 @@ public:
 	void OnRushBoxOverlapBegin(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
 							   const FHitResult& SweepResult);
 
-protected:	
+protected:
+	// 풀로 돌아갈 때 돌진 예고선과 돌진 판정을 정리하고, 다시 나올 때 판정을 끈 상태로 시작한다. ( 261022 )
+	virtual void OnEnterPool() override;
+	virtual void OnResetForReuse() override;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Enemy|WildBoar")
 	TObjectPtr<UBoxComponent> RushBoxComponent; // 돌진할 때 사용하는 박스 컴포넌트
 	

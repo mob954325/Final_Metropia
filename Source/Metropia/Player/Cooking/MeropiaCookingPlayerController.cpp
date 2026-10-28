@@ -1,4 +1,9 @@
 /*
+* [261021] 손님 몸체 마우스 호버·클릭 이벤트 활성화
+* @date 2026-10-21
+*/
+
+/*
 * [260922] CookingMoneyWidgetController 컴포넌트 추가
 * [260922] CookingTimerWidgetController 컴포넌트 추가
 * @date 2026-09-22
@@ -61,6 +66,9 @@ void AMeropiaCookingPlayerController::BeginPlay()
 	Super::BeginPlay();
 	
 	bShowMouseCursor = true;
+	// 손님 몸체의 커서 호버·클릭 이벤트(AActor::NotifyActorOnClicked 등)를 받는다.
+	bEnableClickEvents = true;
+	bEnableMouseOverEvents = true;
 	FInputModeGameAndUI InputMode;
 	InputMode.SetHideCursorDuringCapture(false);
 	SetInputMode(InputMode);

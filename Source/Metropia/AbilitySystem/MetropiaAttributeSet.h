@@ -16,6 +16,8 @@
 #include "Metropia/MetropiaAbilityTypes.h"
 #include "MetropiaAttributeSet.generated.h"
 
+class ACharacter;
+
 /**
  * @brief : GAS에서 지원하는 define 문입니다. 이걸 해주면 Get, Set 함수를 자동생성해줍니다.
  * @details :
@@ -87,7 +89,8 @@ public:
 	 */
 	virtual void PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue) override;
 	virtual void PostGameplayEffectExecute(const struct FGameplayEffectModCallbackData& Data) override;
-	void HandleIncomingDamage(const FEffectProperties& Props);
+	// Spec은 데미지 숫자 연출(헤드샷 여부)에만 쓴다. ( 261021 : KAN-1025 )
+	void HandleIncomingDamage(const FEffectProperties& Props, const FGameplayEffectSpec& Spec);
 	virtual void PostAttributeChange(const FGameplayAttribute& Attribute, float OldValue, float NewValue) override;
 
 	void SetEffectProperties(const FGameplayEffectModCallbackData& OutData, FEffectProperties& OutEffectProperties) const;

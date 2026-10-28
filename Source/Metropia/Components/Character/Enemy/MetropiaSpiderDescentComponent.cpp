@@ -9,6 +9,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "TimerManager.h"
 
 UMetropiaSpiderDescentComponent::UMetropiaSpiderDescentComponent()
 {
@@ -81,6 +82,12 @@ void UMetropiaSpiderDescentComponent::BeginPlay()
 	{
 		OnRep_DescentState();
 	}
+}
+
+void UMetropiaSpiderDescentComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	LeaveHangingIdle();
+	Super::EndPlay(EndPlayReason);
 }
 
 float UMetropiaSpiderDescentComponent::GetServerTime() const
@@ -316,17 +323,78 @@ void UMetropiaSpiderDescentComponent::RestorePresentation()
 	Character->GetCapsuleComponent()->SetCollisionEnabled(OriginalCollision);
 }
 
+void UMetropiaSpiderDescentComponent::EnterHangingIdle()
+{
+	// 천장 대기 자세는 한 번만 적용하고 컴포넌트 틱은 끈다. 틱이 없으면 CMC 스무딩이 메시를 덮어써도 되돌릴 수 없다.
+	UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+	if (!OriginalSmoothingMode.IsSet())
+	{
+		OriginalSmoothingMode = Movement->NetworkSmoothingMode;
+	}
+	Movement->NetworkSmoothingMode = ENetworkSmoothingMode::Disabled;
+
+	const bool bShowCable = GetNetMode() != NM_DedicatedServer;
+	Cable->SetVisibility(bShowCable);
+	UpdatePresentationFromState();
+	SetComponentTickEnabled(false);
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	Timers.ClearTimer(HangingCableSettleTimer);
+	if (!bShowCable || HangingCableSettleTime <= 0.f)
+	{
+		Cable->SetComponentTickEnabled(false);
+		return;
+	}
+	// 거미줄은 입자 시뮬레이션이 안정될 때까지만 틱을 유지한다.
+	Cable->SetComponentTickEnabled(true);
+	Timers.SetTimer(HangingCableSettleTimer, this, &UMetropiaSpiderDescentComponent::OnHangingCableSettled, HangingCableSettleTime, false);
+}
+
+void UMetropiaSpiderDescentComponent::LeaveHangingIdle()
+{
+	if (const UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(HangingCableSettleTimer);
+	}
+	if (OriginalSmoothingMode.IsSet())
+	{
+		if (IsValid(Character) && Character->GetCharacterMovement())
+		{
+			Character->GetCharacterMovement()->NetworkSmoothingMode = OriginalSmoothingMode.GetValue();
+		}
+		OriginalSmoothingMode.Reset();
+	}
+}
+
+void UMetropiaSpiderDescentComponent::OnHangingCableSettled()
+{
+	// 대기 도중 하강이 시작됐다면 거미줄 틱을 계속 사용해야 한다.
+	if (DescentState.Phase == EMetropiaSpiderDescentPhase::Hanging && Cable)
+	{
+		Cable->SetComponentTickEnabled(false);
+	}
+}
+
 void UMetropiaSpiderDescentComponent::OnRep_DescentState()
 {
 	if (!CacheOwnerComponents())
 	{
 		return;
 	}
+	if (DescentState.Phase != EMetropiaSpiderDescentPhase::Hanging)
+	{
+		LeaveHangingIdle();
+	}
 	if (IsSuspended())
 	{
 		SuspendMovement();
 		Cable->SetAttachEndToComponent(Character->GetMesh(), WebSocketName);
 		Cable->EndLocation = WebEndOffset;
+		if (DescentState.Phase == EMetropiaSpiderDescentPhase::Hanging)
+		{
+			EnterHangingIdle();
+			return;
+		}
 		Cable->SetVisibility(GetNetMode() != NM_DedicatedServer);
 		Cable->SetComponentTickEnabled(GetNetMode() != NM_DedicatedServer);
 		SetComponentTickEnabled(true);

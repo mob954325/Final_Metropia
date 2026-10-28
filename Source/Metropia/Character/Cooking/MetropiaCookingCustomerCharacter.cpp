@@ -1,4 +1,9 @@
 /*
+* [261021] 몸체 호버·클릭을 공통 주문 컨트롤러에 전달하고 호버 시 스텐실 값을 바꿔 스크린 스페이스 외곽선 적용
+* @date 2026-10-21
+*/
+
+/*
 * [261020] 이모트 표시 시 주문 위젯 즉시 숨김 및 팝업 애니메이션 재생
 * @date 2026-10-20
 */
@@ -21,11 +26,15 @@
 #include "MetropiaCookingCustomerCharacter.h"
 
 #include "Animation/AnimSequenceBase.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/Texture2D.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Items/Components/Inv_ItemComponent.h"
@@ -41,6 +50,7 @@
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/UI/Cooking/WorldIconWidget.h"
 #include "Metropia/UI/Cooking/CustomerOrderWidget.h"
+#include "Metropia/UI/Cooking/OrderInteractionController.h"
 
 namespace MetropiaCookingCustomerAnimation
 {
@@ -48,6 +58,12 @@ namespace MetropiaCookingCustomerAnimation
 	const TCHAR* IdlePath = TEXT("/Game/Assets/Characters/MyAlice/Animations/MyAlice_MM_Idle.MyAlice_MM_Idle");
 	const TCHAR* MovePath = TEXT("/Game/Assets/Characters/MyAlice/Animations/MyAlice_MF_Unarmed_Walk_Fwd.MyAlice_MF_Unarmed_Walk_Fwd");
 	const TCHAR* EatingPath = TEXT("/Game/Assets/Characters/MyAlice/Animations/MyAlice_Interaction_Loop.MyAlice_Interaction_Loop");
+}
+
+namespace MetropiaCookingCustomerOutline
+{
+	// 주문 호버용 스크린 스페이스 외곽선 포스트프로세스 머터리얼.
+	const TCHAR* HoverPostProcessPath = TEXT("/Game/Visual/PP_CustomerHoverOutline.PP_CustomerHoverOutline");
 }
 
 AMetropiaCookingCustomerCharacter::AMetropiaCookingCustomerCharacter()
@@ -94,6 +110,12 @@ AMetropiaCookingCustomerCharacter::AMetropiaCookingCustomerCharacter()
 	{
 		EatingAnimation = EatingFinder.Object;
 	}
+
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> HoverOutlineFinder(MetropiaCookingCustomerOutline::HoverPostProcessPath);
+	if (HoverOutlineFinder.Succeeded())
+	{
+		HoverOutlinePostProcess = HoverOutlineFinder.Object;
+	}
 }
 
 USkeletalMeshComponent* AMetropiaCookingCustomerCharacter::GetCharacterOutlineMeshComponent() const
@@ -118,6 +140,9 @@ void AMetropiaCookingCustomerCharacter::PostInitProperties()
 void AMetropiaCookingCustomerCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// 커서 호버·클릭은 Visibility 트레이스로 판정한다. BP에 저장된 충돌 응답과 무관하게 캡슐이 막도록 한다.
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 
 	if (CharacterOutline)
 	{
@@ -261,8 +286,124 @@ void AMetropiaCookingCustomerCharacter::RefreshAnimation()
 	}
 }
 
+UOrderInteractionController* AMetropiaCookingCustomerCharacter::FindInteractionController() const
+{
+	return UOrderInteractionController::GetForPlayer(UGameplayStatics::GetPlayerController(this, 0));
+}
+
+void AMetropiaCookingCustomerCharacter::RegisterBodyInteraction()
+{
+	UOrderInteractionController* InController = FindInteractionController();
+	if (InteractionController.Get() != InController)
+	{
+		UnregisterBodyInteraction();
+		InteractionController = InController;
+	}
+	if (IsValid(InController))
+	{
+		InController->RegisterSource(this, this);
+	}
+}
+
+void AMetropiaCookingCustomerCharacter::UnregisterBodyInteraction()
+{
+	if (InteractionController.IsValid())
+	{
+		InteractionController->UnregisterSource(this);
+	}
+	InteractionController.Reset();
+	bBodyHovered = false;
+	SetHoverOutline(false);
+}
+
+void AMetropiaCookingCustomerCharacter::ApplyOrderHovered(bool bHovered)
+{
+	SetHoverOutline(bHovered && State == EMetropiaCookingCustomerState::Waiting);
+}
+
+void AMetropiaCookingCustomerCharacter::SetHoverOutline(bool bHovered)
+{
+	if (bHoverOutlineActive == bHovered || !IsValid(HoverOutlinePostProcess))
+	{
+		return;
+	}
+	bHoverOutlineActive = bHovered;
+
+	if (bHovered)
+	{
+		// 외곽선은 화면 후처리라 플레이어 카메라에 등록해야 그려진다. 같은 재질은 중복 등록되지 않는다.
+		const APlayerController* PlayerController = UGameplayStatics::GetPlayerController(this, 0);
+		const AActor* ViewTarget = IsValid(PlayerController) ? PlayerController->GetViewTarget() : nullptr;
+		if (UCameraComponent* Camera = IsValid(ViewTarget) ? ViewTarget->FindComponentByClass<UCameraComponent>() : nullptr)
+		{
+			Camera->AddOrUpdateBlendable(HoverOutlinePostProcess, 1.f);
+		}
+	}
+
+	// 호버 중에는 손님 메시 전체를 호버 스텐실로 기록하고, 끝나면 평상시 실루엣 설정으로 되돌린다.
+	TArray<USkeletalMeshComponent*> MeshComponents;
+	GetComponents<USkeletalMeshComponent>(MeshComponents);
+	for (USkeletalMeshComponent* MeshComponent : MeshComponents)
+	{
+		if (!IsValid(MeshComponent))
+		{
+			continue;
+		}
+		const bool bSilhouetteComponent = MeshComponent == GetMesh() || MeshComponent == CharacterOutline;
+		const bool bRestoreSilhouette = bSilhouetteComponent && bEnableOccludedSilhouette;
+		MeshComponent->SetRenderCustomDepth(bHovered || bRestoreSilhouette);
+		MeshComponent->SetCustomDepthStencilValue(bHovered ? HoverOutlineStencilValue : OccludedSilhouetteStencilValue);
+	}
+}
+
+void AMetropiaCookingCustomerCharacter::NotifyActorBeginCursorOver()
+{
+	Super::NotifyActorBeginCursorOver();
+
+	if (State != EMetropiaCookingCustomerState::Waiting)
+	{
+		return;
+	}
+	RegisterBodyInteraction();
+	bBodyHovered = true;
+	if (InteractionController.IsValid())
+	{
+		InteractionController->SetSourceHovered(this, true);
+	}
+}
+
+void AMetropiaCookingCustomerCharacter::NotifyActorEndCursorOver()
+{
+	Super::NotifyActorEndCursorOver();
+
+	if (bBodyHovered && InteractionController.IsValid())
+	{
+		InteractionController->SetSourceHovered(this, false);
+	}
+	bBodyHovered = false;
+}
+
+void AMetropiaCookingCustomerCharacter::NotifyActorOnClicked(FKey ButtonPressed)
+{
+	Super::NotifyActorOnClicked(ButtonPressed);
+
+	if (ButtonPressed != EKeys::LeftMouseButton || State != EMetropiaCookingCustomerState::Waiting)
+	{
+		return;
+	}
+	// 주문 위젯과 같은 경로로 선택 사운드와 서빙 요청을 처리한다. 실제 서빙 판정은 서버가 한다.
+	RegisterBodyInteraction();
+	if (InteractionController.IsValid())
+	{
+		InteractionController->PlaySelectSound(this);
+		InteractionController->RequestServe(this);
+	}
+}
+
 void AMetropiaCookingCustomerCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	UnregisterBodyInteraction();
+
 	if (IsValid(OrderViewerWidget))
 	{
 		if (UCustomerOrderWidget* OrderWidget = Cast<UCustomerOrderWidget>(OrderViewerWidget->GetUserWidgetObject()))
@@ -348,6 +489,15 @@ void AMetropiaCookingCustomerCharacter::SetState(EMetropiaCookingCustomerState N
 	if (State != NewState)
 	{
 		State = NewState;
+		// 주문 위젯과 같은 시점에 컨트롤러에 등록해 몸체에 마우스가 닿기 전에도 카드·아이콘 호버가 몸체 외곽선에 반영되게 한다.
+		if (State == EMetropiaCookingCustomerState::Waiting)
+		{
+			RegisterBodyInteraction();
+		}
+		else
+		{
+			UnregisterBodyInteraction();
+		}
 	}
 }
 

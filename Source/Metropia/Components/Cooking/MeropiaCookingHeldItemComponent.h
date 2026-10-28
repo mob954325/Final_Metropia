@@ -51,6 +51,7 @@ public:
 
 	// 완성 음식(GameItems.Foods)과 재료(GameItems.Ingredients)는 한 손에 함께 들 수 없다.
 	// 이미 들고 있는 아이템과 함께 들 수 있는지 확인한다. 음식/재료가 아닌 종류와 태그가 없는 아이템은 제한하지 않는다.
+	// [261021] 김을 뺀 재료는 MaxIngredientCountExceptNori개까지만 함께 들 수 있다(재료통 비활성화도 이 판정을 따른다).
 	UFUNCTION(BlueprintPure, Category="Cooking|HeldItem")
 	bool CanHoldTogetherWithItemType(const FGameplayTag& ItemType) const;
 
@@ -114,4 +115,12 @@ private:
 	
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|HeldItem", meta=(AllowPrivateAccess=true))
 	int32 MaxHeldCount = 3;
+
+	// [261021] 머리 위 패널은 칸 1이 김 전용, 칸 2·3이 재료 칸이다(KAN-1021).
+	// 김(이 태그)을 뺀 재료는 이 개수까지만 집을 수 있다. 0 이하면 제한하지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|HeldItem", meta=(AllowPrivateAccess=true))
+	int32 MaxIngredientCountExceptNori = 2;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|HeldItem", meta=(AllowPrivateAccess=true))
+	FName NoriItemTypeName = TEXT("GameItems.Ingredients.Kimbap");
 };

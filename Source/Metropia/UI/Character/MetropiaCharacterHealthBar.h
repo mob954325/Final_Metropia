@@ -73,6 +73,9 @@ public:
 	// GameplayCue 피격 이벤트 분기. 캐릭터의 IGameplayCueInterface 핸들러가 호출해 피격 애니메이션을 재생한다
 	void OnHitCue(const FGameplayCueParameters& Parameters);
 
+	// 풀에서 되살아난 캐릭터를 위해 연출을 멈추고, 풀린 델리게이트를 다시 걸고, 체력을 보간 없이 맞춘다. ( 261022 )
+	void ResetForReuse();
+
 protected:
 	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
@@ -115,7 +118,10 @@ private:
 	UAbilitySystemComponent* GetOwnerAbilitySystemComponent() const;
 	void BindAttributeDelegates();
 	void UnbindAttributeDelegates();
-	void RefreshHealthBar();
+
+	// 위젯이 뷰포트에서 빠졌다 다시 붙으면(NativeDestruct) 델리게이트가 풀린다. 주인이 있는데 풀려 있으면 다시 건다. ( 261022 )
+	void EnsureAttributeDelegatesBound();
+	void RefreshHealthBar(bool bImmediate = false);
 	void ApplyFillStyle();
 	void HandleHealthChanged(const FOnAttributeChangeData& Data);
 	void HandleMaxHealthChanged(const FOnAttributeChangeData& Data);

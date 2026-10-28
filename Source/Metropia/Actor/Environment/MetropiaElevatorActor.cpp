@@ -1,5 +1,13 @@
+/*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 중복 include 정리
+* [261023] 결과 위젯 없이도 트리거 시퀀스 발동, bUseResultWidget으로 결과 위젯 표시 여부 결정
+* [261023] 위젯 클래스가 비어 있는 정상 설정에서 경고 로그 제거, 위젯 표시 경로에서만 플레이어 보관
+*/
+// @date 2026-10-23
 
 #include "MetropiaElevatorActor.h"
+#include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "Components/SphereComponent.h"
 #include "Engine/World.h"
@@ -12,6 +20,8 @@
 
 AMetropiaElevatorActor::AMetropiaElevatorActor()
 {
+	QuestInteractionComponent = CreateDefaultSubobject<UQuestInteractionComponent>(TEXT("QuestInteractionComponent"));
+
 	PrimaryActorTick.bCanEverTick = false;
 	
 	RootSceneComponent = CreateDefaultSubobject<USceneComponent>("SceneComponent");
@@ -29,8 +39,8 @@ void AMetropiaElevatorActor::BeginPlay()
 {
 	// 블루프린트의 컴포넌트 기본값과 관계없이 잠긴 상태로 시작한다.
 	DisableExitTrigger();
-	TriggerSphereComponent->OnComponentBeginOverlap.AddUniqueDynamic(this, &ThisClass::HandleTriggerBeginOverlap);
 	Super::BeginPlay();
+	TriggerSphereComponent->OnComponentBeginOverlap.AddUniqueDynamic(this, &ThisClass::HandleTriggerBeginOverlap);
 }
 
 void AMetropiaElevatorActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -96,21 +106,19 @@ void AMetropiaElevatorActor::HandleTriggerBeginOverlap(UPrimitiveComponent* Over
 		return;
 	}
 
-	if (!ResultWidgetClass)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("엘리베이터 결과 위젯 클래스가 지정되지 않았습니다: %s"), *GetName());
-		return;
-	}
+	// 위젯 클래스가 비어 있거나 bUseResultWidget이 꺼져 있으면 시퀀스만 재생하고 결과 위젯은 생략한다.
+	const bool bShowResult = ShouldShowResultWidget() && ResultWidgetClass != nullptr;
 
 	// 시퀀스 재생 중 발생하는 추가 오버랩도 무시한다.
 	bResultDisplayRequested = true;
-	ResultPlayerController = PlayerController;
 	PlayElevatorSequence();
 
-	if (IsActorBeingDestroyed())
+	if (IsActorBeingDestroyed() || !bShowResult)
 	{
 		return;
 	}
+
+	ResultPlayerController = PlayerController;
 
 	// 트리거에서 나가더라도 최초 진입에 예약한 결과창을 표시한다.
 	if (ResultDisplayDelay <= 0.f)
@@ -124,8 +132,20 @@ void AMetropiaElevatorActor::HandleTriggerBeginOverlap(UPrimitiveComponent* Over
 	}
 }
 
+bool AMetropiaElevatorActor::ShouldShowResultWidget() const
+{
+	return bUseResultWidget;
+}
+
 void AMetropiaElevatorActor::ShowResultWidget()
 {
+	// 예약 후 플래그가 꺼진 경우에도 표시하지 않는다.
+	if (!ShouldShowResultWidget())
+	{
+		ResultPlayerController.Reset();
+		return;
+	}
+
 	APlayerController* PlayerController = ResultPlayerController.Get();
 	if (!IsValid(PlayerController) || !PlayerController->IsLocalController() || !ResultWidgetClass)
 	{

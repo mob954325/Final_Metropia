@@ -24,6 +24,8 @@ class METROPIA_API UMetropiaShotgunRangedAttack : public UMetropiaRangedAttack
 	GENERATED_BODY()
 
 public:
+	UMetropiaShotgunRangedAttack();
+
 	virtual float GetCurrentSpreadAngle() const override;
 
 	// RequiredWeaponItemId와 그 판정은 UMetropiaRangedAttack으로 올렸다. ( 260917 : KAN-477 )

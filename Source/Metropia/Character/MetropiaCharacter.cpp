@@ -1,4 +1,6 @@
 /*
+* [261027] 조준 카메라 밀기 제거, 조준과 무관하게 커서 쪽으로 따라가는 카메라와 조준 FOV 줌 추가(KAN-1086)
+* [261027] 조준점 밀어내기 원(MinAimDistance) 안에서는 마지막 방향 조준을 유지하고, 원 밖으로 나가면 바로 그쪽으로 조준(KAN-1074)
 * [260929] 사망 연출 컨트롤러 타입을 CombatDeathEffectController로 변경
 * @date 2026-09-29
 * [260929] 사망 흑백 연출 컴포넌트 생성 및 접근 함수 추가
@@ -11,9 +13,11 @@
 */
 
 #include "MetropiaCharacter.h"
+#include "Metropia/Animation/MetropiaAnimInstance.h"
 #include "Metropia/GameInstance/MetropiaMathLibrary.h"
 
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/BrushComponent.h"
@@ -373,8 +377,9 @@ void AMetropiaCharacter::Tick(float DeltaTime)
 		SetRangedAiming(true);
 	}
 
-	UpdateRangedAimCameraOffset(DeltaTime);
+	// FOV를 먼저 갱신한다. 커서 쪽 줌 이동이 이번 프레임 FOV로 계산돼야 줌과 이동이 한 프레임도 어긋나지 않는다. ( KAN-1086 )
 	UpdateCameraProfile(DeltaTime);
+	UpdateRangedAimCameraOffset(DeltaTime);
 	UpdateStamina(DeltaTime);
 	UpdateFireAimPose(DeltaTime);
 	UpdateSkyAimRecoil(DeltaTime);
@@ -423,7 +428,7 @@ void AMetropiaCharacter::BroadcastComboAttackMontage(UAnimMontage* Montage, cons
 	}
 }
 
-void AMetropiaCharacter::SetEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName, FTransform RelativeTransform)
+void AMetropiaCharacter::SetEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName)
 {
 	if (!HasAuthority())
 	{
@@ -432,13 +437,11 @@ void AMetropiaCharacter::SetEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FNam
 
 	EquippedWeaponVisualState.WeaponMesh = InWeaponMesh;
 	EquippedWeaponVisualState.AttachSocketName = AttachSocketName.IsNone() ? MetropiaCharacterWeapon::DefaultWeaponSocketName : AttachSocketName;
-	EquippedWeaponVisualState.RelativeTransform = RelativeTransform;
 	EquippedWeaponVisualState.bHasWeaponMesh = IsValid(InWeaponMesh);
 
 	ApplyEquippedWeaponMesh(
 		EquippedWeaponVisualState.WeaponMesh,
-		EquippedWeaponVisualState.AttachSocketName,
-		EquippedWeaponVisualState.RelativeTransform);
+		EquippedWeaponVisualState.AttachSocketName);
 	ForceNetUpdate();
 }
 
@@ -491,10 +494,9 @@ void AMetropiaCharacter::ClearEquippedWeaponMesh()
 
 	EquippedWeaponVisualState.WeaponMesh = nullptr;
 	EquippedWeaponVisualState.AttachSocketName = MetropiaCharacterWeapon::DefaultWeaponSocketName;
-	EquippedWeaponVisualState.RelativeTransform = FTransform::Identity;
 	EquippedWeaponVisualState.bHasWeaponMesh = false;
 
-	ApplyEquippedWeaponMesh(nullptr, EquippedWeaponVisualState.AttachSocketName, EquippedWeaponVisualState.RelativeTransform);
+	ApplyEquippedWeaponMesh(nullptr, EquippedWeaponVisualState.AttachSocketName);
 	ForceNetUpdate();
 }
 
@@ -791,7 +793,7 @@ float AMetropiaCharacter::GetCombatMoveAnimationPlayRate() const
 		WalkMoveAnimationPlayRateMultiplier));
 }
 
-void AMetropiaCharacter::ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName, const FTransform& RelativeTransform)
+void AMetropiaCharacter::ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName)
 {
 	if (!IsValid(Weapon))
 	{
@@ -799,11 +801,16 @@ void AMetropiaCharacter::ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FN
 	}
 
 	const bool bHasWeaponMesh = IsValid(InWeaponMesh);
-	const FName SocketName = AttachSocketName.IsNone() ? MetropiaCharacterWeapon::DefaultWeaponSocketName : AttachSocketName;
+	// 무기별 소켓에 그대로 붙인다(소켓 위치가 곧 무기 위치). 소켓이 없으면 공용 소켓으로 붙인다. ( 261022 : KAN-1031 )
+	FName SocketName = AttachSocketName.IsNone() ? MetropiaCharacterWeapon::DefaultWeaponSocketName : AttachSocketName;
+	if (GetMesh() && !GetMesh()->DoesSocketExist(SocketName))
+	{
+		SocketName = MetropiaCharacterWeapon::DefaultWeaponSocketName;
+	}
 
 	Weapon->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, SocketName);
 	Weapon->SetSkeletalMesh(InWeaponMesh);
-	Weapon->SetRelativeTransform(RelativeTransform);
+	Weapon->SetRelativeTransform(FTransform::Identity);
 	Weapon->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Weapon->SetVisibility(bHasWeaponMesh, true);
 	Weapon->SetHiddenInGame(!bHasWeaponMesh, true);
@@ -834,8 +841,7 @@ void AMetropiaCharacter::OnRep_EquippedWeaponVisualState()
 {
 	ApplyEquippedWeaponMesh(
 		EquippedWeaponVisualState.bHasWeaponMesh ? EquippedWeaponVisualState.WeaponMesh : nullptr,
-		EquippedWeaponVisualState.AttachSocketName,
-		EquippedWeaponVisualState.RelativeTransform);
+		EquippedWeaponVisualState.AttachSocketName);
 }
 
 void AMetropiaCharacter::OnRep_RangedAiming()
@@ -949,7 +955,7 @@ void AMetropiaCharacter::UpdateRangedAimCameraOffset(float DeltaTime)
 		return;
 	}
 
-	// 데드존은 조준 밀기와 독립이다. bEnableRangedAimCameraOffset을 꺼도 데드존은 살아 있어야 한다.
+	// 데드존은 커서 따라가기와 독립이다. bEnableCursorFollowCamera를 꺼도 데드존은 살아 있어야 한다.
 	// 그래서 조준 밀기 가드보다 앞에서 계산한다. ( 260918 : KAN-723 )
 	FVector DeadZoneOffset = FVector::ZeroVector;
 	if (CameraDeadZoneComponent)
@@ -957,11 +963,11 @@ void AMetropiaCharacter::UpdateRangedAimCameraOffset(float DeltaTime)
 		DeadZoneOffset = CameraDeadZoneComponent->UpdateAndGetCameraWorldOffset(DeltaTime);
 	}
 
-	FVector WorldOffset = FVector::ZeroVector;
-	if (bEnableRangedAimCameraOffset && bIsRangedAiming)
-	{
-		GetRangedAimCameraWorldOffset(WorldOffset);
-	}
+	// 조준 중 조준 방향으로 미는 기능은 없앴다. 조준과 상관없이 커서 쪽 화면을 보여 준다. ( 261027 : KAN-1086 )
+	// 커서 따라가기분만 보간한다. 커서 쪽 줌 이동은 지금 FOV에 맞춰 바로 더해야 줌이 처음부터 커서를 향한다.
+	// (함께 보간하면 FOV보다 늦게 따라와 "중앙으로 확대되다가 커서로 이동"처럼 보였다.) ( 261027 : KAN-1086 )
+	FVector ZoomOffset = FVector::ZeroVector;
+	const FVector WorldOffset = ComputeCursorFollowCameraOffset(ZoomOffset);
 
 	if (USpringArmComponent* SpringArmComponent = GetRangedAimCameraSpringArmComponent())
 	{
@@ -972,14 +978,15 @@ void AMetropiaCharacter::UpdateRangedAimCameraOffset(float DeltaTime)
 		}
 
 		const FVector TargetOffset = RangedAimCameraOriginalSpringArmTargetOffset + WorldOffset;
-		// 보간 대상은 조준분만이다. 여기에 데드존까지 넣으면 직전 프레임의 데드존 오프셋이
+		// 보간 대상은 커서 따라가기분만이다. 여기에 데드존까지 넣으면 직전 프레임의 데드존 오프셋이
 		// TargetOffset에 남아 있어 보간의 시작점이 오염된다.
-		const FVector NewOffset = RangedAimCameraInterpolationSpeed > 0.f
-			? FMath::VInterpTo(SpringArmComponent->TargetOffset - CachedDeadZoneOffset, TargetOffset, DeltaTime, RangedAimCameraInterpolationSpeed)
+		const FVector NewOffset = CursorFollowInterpSpeed > 0.f
+			? FMath::VInterpTo(SpringArmComponent->TargetOffset - CachedDeadZoneOffset - CachedZoomOffset, TargetOffset, DeltaTime, CursorFollowInterpSpeed)
 			: TargetOffset;
 
-		SpringArmComponent->TargetOffset = NewOffset + DeadZoneOffset;
+		SpringArmComponent->TargetOffset = NewOffset + DeadZoneOffset + ZoomOffset;
 		CachedDeadZoneOffset = DeadZoneOffset;
+		CachedZoomOffset = ZoomOffset;
 		return;
 	}
 
@@ -996,39 +1003,117 @@ void AMetropiaCharacter::UpdateRangedAimCameraOffset(float DeltaTime)
 	}
 
 	FVector RelativeOffset = WorldOffset;
+	FVector RelativeZoomOffset = ZoomOffset;
 	if (const USceneComponent* ParentComponent_ = CameraOffsetComponent->GetAttachParent())
 	{
 		RelativeOffset = ParentComponent_->GetComponentTransform().InverseTransformVectorNoScale(WorldOffset);
+		RelativeZoomOffset = ParentComponent_->GetComponentTransform().InverseTransformVectorNoScale(ZoomOffset);
 	}
 
 	const FVector TargetLocation = RangedAimCameraOriginalRelativeLocation + RelativeOffset;
-	const FVector CurrentLocation = CameraOffsetComponent->GetRelativeLocation();
-	const FVector NewLocation = RangedAimCameraInterpolationSpeed > 0.f
-		? FMath::VInterpTo(CurrentLocation, TargetLocation, DeltaTime, RangedAimCameraInterpolationSpeed)
+	const FVector CurrentLocation = CameraOffsetComponent->GetRelativeLocation() - CachedZoomOffset;
+	const FVector NewLocation = CursorFollowInterpSpeed > 0.f
+		? FMath::VInterpTo(CurrentLocation, TargetLocation, DeltaTime, CursorFollowInterpSpeed)
 		: TargetLocation;
 
-	CameraOffsetComponent->SetRelativeLocation(NewLocation);
+	CameraOffsetComponent->SetRelativeLocation(NewLocation + RelativeZoomOffset);
+	CachedZoomOffset = RelativeZoomOffset;
 }
 
-bool AMetropiaCharacter::GetRangedAimCameraWorldOffset(FVector& OutWorldOffset) const
+FVector AMetropiaCharacter::ComputeCursorFollowCameraOffset(FVector& OutZoomOffset)
 {
-	OutWorldOffset = FVector::ZeroVector;
-
-	// 오프셋 거리를 0으로 둬서 조준 카메라 밀기를 끈 경우는 여기서만 막는다.
-	// 방향 자체는 카메라 쉐이크도 쓰므로 GetRangedAimWorldDirection에는 이 가드를 두지 않는다. ( 260908 : KAN-603 )
-	if (RangedAimCameraOffsetDistance <= 0.f)
+	OutZoomOffset = FVector::ZeroVector;
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	// 조준 FOV 줌 배율 k(지금 FOV 화면 폭 / 기본 FOV 화면 폭). 조준하지 않으면 1. ( 261027 : KAN-1086 )
+	float ZoomRatio = 1.f;
+	if (bZoomTowardCursor && BlendedProfileFOV > 0.f)
 	{
-		return false;
+		if (const UCameraComponent* FollowCamera = GetFollowCameraComponent())
+		{
+			const float BaseTan = FMath::Tan(FMath::DegreesToRadians(BlendedProfileFOV * 0.5f));
+			const float CurrentTan = FMath::Tan(FMath::DegreesToRadians(FollowCamera->FieldOfView * 0.5f));
+			if (BaseTan > KINDA_SMALL_NUMBER && CurrentTan > KINDA_SMALL_NUMBER)
+			{
+				ZoomRatio = CurrentTan / BaseTan;
+			}
+		}
+	}
+	const bool bFollow = bEnableCursorFollowCamera && CursorFollowStrength > 0.f;
+	const bool bZoom = !FMath::IsNearlyEqual(ZoomRatio, 1.f, 1.e-3f);
+	if ((!bFollow && !bZoom) || !PlayerController)
+	{
+		LastCursorFollowCameraOffset = FVector::ZeroVector;
+		LastCursorZoomCameraOffset = FVector::ZeroVector;
+		return LastCursorFollowCameraOffset;
 	}
 
-	FVector Direction = FVector::ZeroVector;
-	if (!GetRangedAimWorldDirection(Direction))
+	// 커서가 창 밖이면 마지막 값을 유지한다. 바로 0으로 돌리면 창을 벗어날 때마다 화면이 확 돌아온다.
+	float MouseX = 0.f;
+	float MouseY = 0.f;
+	int32 ViewportX = 0;
+	int32 ViewportY = 0;
+	PlayerController->GetViewportSize(ViewportX, ViewportY);
+	if (!PlayerController->GetMousePosition(MouseX, MouseY) || ViewportX <= 0 || ViewportY <= 0)
 	{
-		return false;
+		OutZoomOffset = LastCursorZoomCameraOffset;
+		return LastCursorFollowCameraOffset;
 	}
 
-	OutWorldOffset = Direction * RangedAimCameraOffsetDistance;
-	return true;
+	// 화면 점을 캐릭터 높이의 바닥 평면에 내린다.
+	const float PlaneZ = GetActorLocation().Z;
+	auto ProjectToPlane = [PlayerController, PlaneZ](const float ScreenX, const float ScreenY, FVector& OutPoint)
+	{
+		FVector Origin, Direction;
+		if (!PlayerController->DeprojectScreenPositionToWorld(ScreenX, ScreenY, Origin, Direction) || FMath::IsNearlyZero(Direction.Z))
+		{
+			return false;
+		}
+		const float Along = (PlaneZ - Origin.Z) / Direction.Z;
+		if (Along <= 0.f)
+		{
+			return false;
+		}
+		OutPoint = Origin + Direction * Along;
+		return true;
+	};
+
+	FVector CenterPoint, CursorPoint;
+	if (!ProjectToPlane(ViewportX * 0.5f, ViewportY * 0.5f, CenterPoint) || !ProjectToPlane(MouseX, MouseY, CursorPoint))
+	{
+		OutZoomOffset = LastCursorZoomCameraOffset;
+		return LastCursorFollowCameraOffset;
+	}
+
+	// 화면 중앙 → 커서의 바닥 거리는 카메라가 평행이동해도 변하지 않는다. 그래서 따라간 만큼 다시 밀리지 않는다.
+	// 줌 중이면 같은 커서라도 바닥 거리가 k배로 줄어 있으므로, 줌 전 기준 거리로 되돌려 쓴다(줌 때문에 따라가기가 줄지 않게).
+	FVector BaseDelta = (CursorPoint - CenterPoint) / ZoomRatio;
+	BaseDelta.Z = 0.f;
+
+	FVector Offset = FVector::ZeroVector;
+
+	// 커서 따라가기: 화면 가운데 데드존 안이면 정중앙. 밖이면 데드존 경계를 넘은 만큼만 따라간다(경계에서 0부터 이어진다).
+	const FVector2D ScreenDelta = FVector2D(MouseX - ViewportX * 0.5f, MouseY - ViewportY * 0.5f) / (ViewportY * 0.5f);
+	const float ScreenDistance = ScreenDelta.Size();
+	if (bFollow && ScreenDistance > CursorFollowDeadZone && ScreenDistance > KINDA_SMALL_NUMBER)
+	{
+		const float BeyondDeadZone = (ScreenDistance - CursorFollowDeadZone) / ScreenDistance;
+		Offset = BaseDelta * (BeyondDeadZone * CursorFollowStrength);
+		if (CursorFollowMaxDistance > 0.f)
+		{
+			Offset = Offset.GetClampedToMaxSize(CursorFollowMaxDistance);
+		}
+	}
+
+	// 커서 쪽으로 줌: 줌으로 화면이 k배 좁아진 만큼 카메라를 커서 쪽으로 옮겨, 커서 아래 지점이 화면에서 제자리에 있게 한다.
+	// 필요한 이동 = (1 - k) x 줌 전 커서 거리. 조준하지 않으면 k=1이라 0이다. 데드존·최대 거리 제한을 받지 않는다. ( KAN-1086 )
+	if (bZoom)
+	{
+		OutZoomOffset = BaseDelta * (1.f - ZoomRatio);
+	}
+
+	LastCursorFollowCameraOffset = Offset;
+	LastCursorZoomCameraOffset = OutZoomOffset;
+	return Offset;
 }
 
 float AMetropiaCharacter::ComputeAimYawOffset(float ActorYaw, float DesiredAimYaw, float MaxOffsetDegrees)
@@ -1178,6 +1263,11 @@ float AMetropiaCharacter::ComputeBarrelAimPitch(
 
 float AMetropiaCharacter::GetNearAimYawCorrection(const float AimYawOffset) const
 {
+	// 조준 Control Rig가 총구를 직접 맞추는 무기는 상체로 총열을 보정하지 않는다(서로 되먹임해 몸이 돌아간다). ( KAN-1031 )
+	if (IsWeaponAimRigDriving())
+	{
+		return 0.f;
+	}
 	// 소켓 이름은 GetWeaponBarrelWorldYaw / UMetropiaMouseBeam::MuzzleSocketName과 같아야 한다.
 	static const FName MuzzleSocketName(TEXT("MuzzleSocket"));
 	const USkeletalMeshComponent* MeshComponent = GetMesh();
@@ -1292,6 +1382,87 @@ float AMetropiaCharacter::GetSmoothedNearAimPitchWeight(const float Distance) co
 	return SmoothedNearAimPitchWeight;
 }
 
+bool AMetropiaCharacter::GetScreenAimDirection(const FVector& MuzzleLocation, const FVector& AimLocation, const FVector& CursorLocation, FVector& OutDirection, FVector* OutMuzzleDirection) const
+{
+	// 카메라->커서 광선이 총구 높이 평면을 지나는 점(화면에서 커서가 있는 곳).
+	FVector ScreenPoint = CursorLocation;
+	APlayerController* PlayerController = Cast<APlayerController>(GetController());
+	FVector RayOrigin, RayDirection;
+	if (PlayerController && UMetropiaMathLibrary::DeprojectCursorWithoutCameraShake(PlayerController, RayOrigin, RayDirection)
+		&& !FMath::IsNearlyZero(RayDirection.Z))
+	{
+		const float Along = (MuzzleLocation.Z - RayOrigin.Z) / RayDirection.Z;
+		if (Along > 0.f)
+		{
+			ScreenPoint = RayOrigin + RayDirection * Along;
+		}
+	}
+	// 몸 중심 -> 화면상 커서 방향. 몸은 항상 이쪽으로 돈다. 커서가 몸 바로 위(아주 가까움)일 때만 마지막 방향을 쓴다.
+	// 몸은 가까워도 계속 커서 쪽으로 돈다. 커서가 몸 중심 바로 위(ScreenAimHoldDistance 안)일 때만 방향을 정할 수 없어 마지막 방향을 쓴다.
+	// 방향이 크게 바뀔 때는 아래에서 빠르게 돌려 반대쪽으로 확 꺾이지 않게 한다. ( 261023 : KAN-1031 )
+	FVector BodyDirection = ScreenPoint - GetActorLocation();
+	BodyDirection.Z = 0.f;
+	const float HoldRadius = ScreenAimHoldDistance;
+	// 커서가 MinAimDistance 원 안이면 방향을 정할 수 있어도 마지막 방향을 붙잡는다. 원 안에서 커서가 몸을 지나도
+	// 조준이 반대로 획 돌지 않는다. 호출 직전에 GetMouseAimTargetLocation이 원 안 여부를 갱신한다. ( 261027 : KAN-1074 )
+	const bool bHold = BodyDirection.Size() < HoldRadius || bCursorInsideMinAim;
+	if (bHold)
+	{
+		// 조준 중이 아니면 지금 정면을 붙잡는다. 원 안에서 우클릭해도 몸이 돌지 않는다. ( 261027 : KAN-1074 )
+		// 조준 중에 밖에서 들어오면 마지막 조준 방향(LastScreenAimDirection)을 그대로 쓴다. 몸 정면은 아직 돌아오는 중일 수 있다.
+		if (ScreenAimFrame != GFrameCounter && !IsRangedAiming())
+		{
+			LastScreenAimDirection = GetActorForwardVector().GetSafeNormal2D();
+		}
+		if (LastScreenAimDirection.IsNearlyZero())
+		{
+			LastScreenAimDirection = GetActorForwardVector().GetSafeNormal2D();
+		}
+		BodyDirection = LastScreenAimDirection;
+	}
+	BodyDirection.Normalize();
+
+	// 원 밖으로 나가 방향이 크게 바뀌어도 한 번에 꺾지 않고 빠르게 돌려(초당 540도) 레이저가 끊겨 보이지 않게 한다.
+	// 원 안에서 붙잡거나 원 밖으로 막 나온 프레임은 바로 그 방향으로 돈다(몸 회전은 탁 돌아도 된다). 팔은 애님 인스턴스에서 보간한다.
+	// 한 프레임에 여러 번(몸/레이저/탄/리그) 불려도 한 번만 돌린다.
+	if (ScreenAimFrame != GFrameCounter)
+	{
+		ScreenAimFrame = GFrameCounter;
+		const bool bLeftHold = !bHold && bScreenAimWasHeld;
+		bScreenAimWasHeld = bHold;
+		if (SmoothedScreenAimDirection.IsNearlyZero() || bHold || bLeftHold)
+		{
+			SmoothedScreenAimDirection = BodyDirection;
+		}
+		else
+		{
+			const UWorld* World = GetWorld();
+			const float Step = FMath::DegreesToRadians(540.f) * (World ? World->GetDeltaSeconds() : 0.f);
+			const float Angle = FMath::Acos(FMath::Clamp(FVector::DotProduct(SmoothedScreenAimDirection, BodyDirection), -1.f, 1.f));
+			SmoothedScreenAimDirection = Angle <= Step ? BodyDirection
+				: FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(SmoothedScreenAimDirection, BodyDirection), Step / Angle).RotateVector(SmoothedScreenAimDirection).GetSafeNormal();
+		}
+		if (!bHold)
+		{
+			LastScreenAimDirection = BodyDirection;
+		}
+	}
+	BodyDirection = SmoothedScreenAimDirection;
+	OutDirection = BodyDirection;
+	const bool bHeld = bHold;
+
+	// 총구 -> 화면상 커서가 몸 방향과 크게 다르지 않으면 그쪽으로 쏴 레이저가 화면에서 커서를 정확히 지나게 한다.
+	// 커서가 총구 옆/뒤로 들어오면(아주 가까움) 몸 방향 그대로 쭉 쏜다(총이 옆으로 꺾이지 않게).
+	FVector MuzzleDirection = ScreenPoint - MuzzleLocation;
+	MuzzleDirection.Z = 0.f;
+	if (OutMuzzleDirection)
+	{
+		*OutMuzzleDirection = (!bHeld && MuzzleDirection.Normalize() && FVector::DotProduct(MuzzleDirection, BodyDirection) > FMath::Cos(FMath::DegreesToRadians(25.f)))
+			? MuzzleDirection : BodyDirection;
+	}
+	return true;
+}
+
 bool AMetropiaCharacter::GetCurvedMuzzleAimLocation(const FVector& MuzzleLocation, FVector& OutTarget) const
 {
 	FVector AimLocation = FVector::ZeroVector;
@@ -1304,9 +1475,17 @@ bool AMetropiaCharacter::GetCurvedMuzzleAimLocation(const FVector& MuzzleLocatio
 	OutTarget = AimLocation;
 	const float CursorDistance = FVector::Dist2D(GetActorLocation(), CursorLocation);
 
-	// 앞 벡터 모드: 가까운 커서에서 숙이지 않고 총구 높이 정면으로 쭉 쏜다. 레이저와 탄이 모두 이 함수를 거친다. ( 261019 )
+	// 앞 벡터 모드(숙이지 않음): 거리와 상관없이 총구 높이에서 "화면상 커서" 쪽으로 수평으로 쭉 쏜다. 레이저와 탄이 모두 이 함수를 거친다.
+	// 화면상 커서 = 카메라->커서 광선이 총구 높이를 지나는 점(P). 위에서 내려다보는 카메라라 바닥 커서나 가슴 높이 조준점 쪽으로 쏘면
+	// 가까울수록 화면에서 커서와 다른 쪽을 가리켰다. P가 몸에 아주 가까우면(방향이 불안정) 마지막 방향을 유지한다. ( 261023 : KAN-1031 )
 	if (!bBendUpperBodyForNearAim)
 	{
+		FVector Direction, MuzzleDirection;
+		if (GetScreenAimDirection(MuzzleLocation, AimLocation, CursorLocation, Direction, &MuzzleDirection))
+		{
+			OutTarget = MuzzleLocation + MuzzleDirection * UMetropiaMathLibrary::CloseAimFarDistance;
+			return true;
+		}
 		const float CloseBlendAlpha = UMetropiaMathLibrary::ComputeCloseAimBlendAlpha(CursorDistance, CloseAimRadius);
 		OutTarget = ComputeForwardNearAimTarget(MuzzleLocation, AimLocation, GetActorForwardVector(), CloseBlendAlpha);
 		return true;
@@ -1353,6 +1532,16 @@ bool AMetropiaCharacter::GetMouseAimFacingLocation(FVector& OutFacingLocation) c
 	// 거르지 않은 값을 쓴다. 몸통 방향이 프레임 순서에 따라 달라지지 않게 한다.
 	const float NearWeight = EvaluateNearAimPitchWeight(FVector::Dist2D(GetActorLocation(), CursorLocation));
 	OutFacingLocation = ComputeAimFacingLocation(AimLocation, CursorLocation, NearWeight);
+
+	// 앞 벡터 모드: 몸은 레이저(총구 -> 화면상 커서)와 같은 방향을 본다. 가까워도 최대한 커서 쪽으로 돈다. ( 261023 : KAN-1031 )
+	static const FName MuzzleSocketName(TEXT("MuzzleSocket"));
+	FVector Direction;
+	if (!bBendUpperBodyForNearAim && Weapon && Weapon->DoesSocketExist(MuzzleSocketName)
+		&& GetScreenAimDirection(Weapon->GetSocketLocation(MuzzleSocketName), AimLocation, CursorLocation, Direction))
+	{
+		OutFacingLocation = GetActorLocation() + Direction * UMetropiaMathLibrary::CloseAimFarDistance;
+		OutFacingLocation.Z = AimLocation.Z;
+	}
 	return true;
 }
 
@@ -1392,6 +1581,13 @@ FVector AMetropiaCharacter::ComputeForwardNearAimTarget(
 		}
 	}
 	return MuzzleLocation + Direction * UMetropiaMathLibrary::CloseAimFarDistance;
+}
+
+bool AMetropiaCharacter::IsWeaponAimRigDriving() const
+{
+	const USkeletalMeshComponent* MeshComponent = GetMesh();
+	const UMetropiaAnimInstance* AnimInstance = MeshComponent ? Cast<UMetropiaAnimInstance>(MeshComponent->GetAnimInstance()) : nullptr;
+	return AnimInstance && AnimInstance->IsWeaponAimRigDriving();
 }
 
 float AMetropiaCharacter::GetNearAimPitchDegrees() const
@@ -1453,7 +1649,9 @@ float AMetropiaCharacter::GetNearAimPitchDegrees() const
 			// 보정은 자세가 정하는 값이라, 거르면 사격 반동 애니메이션이 총을 튕길 때 상체가 따라 움찔하지 않는다.
 			const float LookPitch = FMath::RadiansToDegrees(FMath::Atan2(PivotToLook.Z, LookForward));
 			constexpr float MaxPoseCorrection = 60.f;
-			const float MeasuredCorrection = FMath::Clamp(LastAppliedUpperBodyPitch + Delta - LookPitch, -MaxPoseCorrection, MaxPoseCorrection);
+			// 조준 Control Rig가 총구를 맞추는 무기는 자세 보정을 하지 않는다(숙이는 각도만 따른다). ( KAN-1031 )
+			const float MeasuredCorrection = IsWeaponAimRigDriving() ? 0.f
+				: FMath::Clamp(LastAppliedUpperBodyPitch + Delta - LookPitch, -MaxPoseCorrection, MaxPoseCorrection);
 
 			// 조준을 막 시작했으면(지난 프레임에 안 쟀으면) 거르지 않고 바로 잡는다. 한 프레임에 두 번 불려도 한 번만 거른다.
 			// 구르는 동안은 총열이 구르기 모션대로 뒹굴어 측정이 무의미하므로 구르기 전 값을 지킨다. ( KAN-967 )
@@ -1722,11 +1920,46 @@ bool AMetropiaCharacter::GetMouseAimTargetLocation(
 	}
 
 	// 너무 가까운 커서는 겨누지 않는다. 몸통 회전/레이저/탄/상체가 모두 이 함수를 거치므로 한 곳에서 민다. ( KAN-944 )
+	// 원 판정은 화면에서 골반(MinAimCircleBoneName) 중심 원으로 한다. 화면을 못 쓰면 예전처럼 발밑→바닥 커서 거리. ( 261027 : KAN-1074 )
+	float UnpushedCursorDistance = FVector::Dist2D(GetActorLocation(), CursorLocation);
+	const bool bScreenCircle = ComputeScreenMinAimDistance(PlayerController, UnpushedCursorDistance);
 	if (OutUnpushedCursorDistance)
 	{
-		*OutUnpushedCursorDistance = FVector::Dist2D(GetActorLocation(), CursorLocation);
+		*OutUnpushedCursorDistance = UnpushedCursorDistance;
 	}
-	PushAimOutOfMinDistance(GetActorLocation(), GetActorForwardVector(), MinAimDistance, TargetLocation, CursorLocation);
+	// 원 안에서는 커서 방향이 아니라 원 밖에 있던 마지막 방향으로 민다. 커서가 몸을 지나도 조준이 반대로 돌지 않고,
+	// 원 밖으로 나가는 순간 그쪽으로 바로 바뀐다. ( 261027 : KAN-1074 )
+	// 원 경계에 여유를 둔다. 한 번 밖으로 나가면 반지름보다 MinAimDistanceHysteresis만큼 더 들어와야 다시 안이다.
+	// 여유가 없으면 막 나간 커서가 경계에서 안/밖을 오가며 레이저가 이전 방향으로 잠깐 튀었다. ( 261027 : KAN-1074 )
+	const bool bWasInsideMinAim = bCursorInsideMinAim;
+	const float EnterRadius = FMath::Max(MinAimDistance - FMath::Max(MinAimDistanceHysteresis, 0.f), 0.f);
+	bCursorInsideMinAim = MinAimDistance > 0.f && UnpushedCursorDistance < (bWasInsideMinAim ? MinAimDistance : EnterRadius);
+
+	// 원 안에서 붙잡을 방향 ( 261027 : KAN-1074 )
+	// - 조준 중에 밖에서 들어오면: 원 밖에서 마지막으로 겨누던 커서 방향. 몸 정면은 아직 돌아오는 중일 수 있어 쓰지 않는다.
+	// - 조준 중이 아니면: 지금 캐릭터 정면. 이동 방향을 보던 몸이 원 안에서 우클릭(조준)해도 돌지 않는다.
+	if (!bCursorInsideMinAim)
+	{
+		const FVector OutsideDirection = FVector(CursorLocation.X - GetActorLocation().X, CursorLocation.Y - GetActorLocation().Y, 0.f).GetSafeNormal();
+		if (!OutsideDirection.IsNearlyZero())
+		{
+			LastOutsideMinAimDirection = OutsideDirection;
+		}
+	}
+	else if (!IsRangedAiming())
+	{
+		const FVector Forward = GetActorForwardVector().GetSafeNormal2D();
+		if (!Forward.IsNearlyZero())
+		{
+			LastOutsideMinAimDirection = Forward;
+		}
+	}
+	if (!bScreenCircle || bCursorInsideMinAim)
+	{
+		// 화면 원 판정이면 바닥 거리와 상관없이 그 결과대로 민다(원 밖이면 밀지 않는다).
+		PushAimOutOfMinDistance(GetActorLocation(), GetActorForwardVector(), MinAimDistance, TargetLocation, CursorLocation,
+			LastOutsideMinAimDirection.IsNearlyZero() ? nullptr : &LastOutsideMinAimDirection, /*bForceInside=*/bScreenCircle);
+	}
 
 	OutTargetLocation = TargetLocation;
 	if (OutCursorLocation)
@@ -1738,7 +1971,7 @@ bool AMetropiaCharacter::GetMouseAimTargetLocation(
 
 void AMetropiaCharacter::PushAimOutOfMinDistance(
 	const FVector& CenterLocation, const FVector& FallbackDirection, const float MinDistance,
-	FVector& InOutAimLocation, FVector& InOutCursorLocation)
+	FVector& InOutAimLocation, FVector& InOutCursorLocation, const FVector* HoldDirection, const bool bForceInside)
 {
 	if (MinDistance <= 0.f)
 	{
@@ -1747,12 +1980,14 @@ void AMetropiaCharacter::PushAimOutOfMinDistance(
 
 	const FVector CenterToCursor(InOutCursorLocation.X - CenterLocation.X, InOutCursorLocation.Y - CenterLocation.Y, 0.f);
 	const float Distance = CenterToCursor.Size();
-	if (Distance >= MinDistance)
+	if (Distance >= MinDistance && !bForceInside)
 	{
 		return;
 	}
 
-	FVector Direction = Distance > KINDA_SMALL_NUMBER
+	const FVector Hold = HoldDirection ? FVector(HoldDirection->X, HoldDirection->Y, 0.f).GetSafeNormal() : FVector::ZeroVector;
+	FVector Direction = !Hold.IsNearlyZero() ? Hold
+		: Distance > KINDA_SMALL_NUMBER
 		? CenterToCursor / Distance
 		: FVector(FallbackDirection.X, FallbackDirection.Y, 0.f).GetSafeNormal();
 	if (Direction.IsNearlyZero())
@@ -1762,10 +1997,52 @@ void AMetropiaCharacter::PushAimOutOfMinDistance(
 
 	const FVector Edge = CenterLocation + Direction * MinDistance;
 	const FVector2D Slant = FVector2D(InOutAimLocation.X - InOutCursorLocation.X, InOutAimLocation.Y - InOutCursorLocation.Y)
-		* (Distance / MinDistance);
+		* FMath::Min(Distance / MinDistance, 1.f);
 
 	InOutCursorLocation = FVector(Edge.X, Edge.Y, InOutCursorLocation.Z);
 	InOutAimLocation = FVector(Edge.X + Slant.X, Edge.Y + Slant.Y, InOutAimLocation.Z);
+}
+
+bool AMetropiaCharacter::ComputeScreenMinAimDistance(const APlayerController* PlayerController, float& OutDistance) const
+{
+	if (MinAimDistance <= 0.f || !PlayerController || !PlayerController->PlayerCameraManager)
+	{
+		return false;
+	}
+
+	float MouseX = 0.f;
+	float MouseY = 0.f;
+	if (!PlayerController->GetMousePosition(MouseX, MouseY))
+	{
+		return false;
+	}
+
+	// 원 중심: 수평 위치는 액터 중심, 높이만 골반 본. 본 위치를 그대로 쓰면 몸이 돌 때 골반이 흔들려 원 경계가 움직였다.
+	// 본이 없으면 액터 위치.
+	const USkeletalMeshComponent* MeshComponent = GetMesh();
+	FVector Center = GetActorLocation();
+	if (MeshComponent && MeshComponent->GetBoneIndex(MinAimCircleBoneName) != INDEX_NONE)
+	{
+		Center.Z = MeshComponent->GetBoneLocation(MinAimCircleBoneName).Z;
+	}
+
+	// 반지름: 중심 깊이에서 카메라 오른쪽으로 MinAimDistance(cm)만큼 간 점이 화면에서 떨어진 길이. 해상도·줌이 바뀌어도 같은 크기다.
+	const FVector CameraRight = FRotationMatrix(PlayerController->PlayerCameraManager->GetCameraRotation()).GetScaledAxis(EAxis::Y);
+	FVector2D CenterScreen, EdgeScreen;
+	if (!PlayerController->ProjectWorldLocationToScreen(Center, CenterScreen)
+		|| !PlayerController->ProjectWorldLocationToScreen(Center + CameraRight * MinAimDistance, EdgeScreen))
+	{
+		return false;
+	}
+	const float PixelsPerCm = FVector2D::Distance(CenterScreen, EdgeScreen) / MinAimDistance;
+	if (PixelsPerCm <= KINDA_SMALL_NUMBER)
+	{
+		return false;
+	}
+
+	// 화면 거리(px)를 cm로 되돌린다. 레이저의 근접 구역 판정도 이 값을 MinAimDistance와 비교한다.
+	OutDistance = FVector2D::Distance(FVector2D(MouseX, MouseY), CenterScreen) / PixelsPerCm;
+	return true;
 }
 
 bool AMetropiaCharacter::GetRangedAimWorldDirection(FVector& OutDirection) const
@@ -2110,12 +2387,17 @@ void AMetropiaCharacter::UpdateCameraProfile(float DeltaTime)
 			DeltaTime,
 			CameraBlendSpeed));
 
-	FollowCamera->SetFieldOfView(
-		FMath::FInterpTo(
-			FollowCamera->FieldOfView,
-			TargetFOV,
-			DeltaTime,
-			CameraBlendSpeed));
+	// 프로파일 FOV와 조준 FOV 변화량을 따로 보간해 더한다. 조준 줌은 프로파일 블렌드 속도와 무관하게 정해진 속도로 바뀐다. ( 261027 : KAN-1086 )
+	if (BlendedProfileFOV <= 0.f)
+	{
+		BlendedProfileFOV = FollowCamera->FieldOfView;
+	}
+	BlendedProfileFOV = FMath::FInterpTo(BlendedProfileFOV, TargetFOV, DeltaTime, CameraBlendSpeed);
+	const float TargetAimFOVOffset = bIsRangedAiming ? RangedAimFOVOffset : 0.f;
+	BlendedAimFOVOffset = RangedAimFOVInterpSpeed > 0.f
+		? FMath::FInterpTo(BlendedAimFOVOffset, TargetAimFOVOffset, DeltaTime, RangedAimFOVInterpSpeed)
+		: TargetAimFOVOffset;
+	FollowCamera->SetFieldOfView(FMath::Clamp(BlendedProfileFOV + BlendedAimFOVOffset, 5.f, 170.f));
 }
 
 void AMetropiaCharacter::SetGenericTeamId(const FGenericTeamId& TeamID)

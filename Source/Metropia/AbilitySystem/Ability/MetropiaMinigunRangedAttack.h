@@ -24,6 +24,8 @@ class METROPIA_API UMetropiaMinigunRangedAttack : public UMetropiaShotgunRangedA
 	GENERATED_BODY()
 
 public:
+	UMetropiaMinigunRangedAttack();
+
 	virtual void ActivateAbility(
 		const FGameplayAbilitySpecHandle Handle,
 		const FGameplayAbilityActorInfo* ActorInfo,

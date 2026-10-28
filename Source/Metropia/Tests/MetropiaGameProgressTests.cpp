@@ -196,13 +196,26 @@ bool FMetropiaGameProgressBusinessExitTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Exit button reaches the presenter and activates the shutter"), Shutter->IsShutterActive());
 	TestEqual(TEXT("Unmet target keeps the money"), Fixture.GameMode->GetMoney(), Target - 1);
 
-	// 목표를 넘긴 영업 종료는 완료로 확정되어(소지금이 초기화된다) 구독자에게도 알려야 한다.
+	// 목표를 넘긴 영업 종료는 완료로 확정되지만, 셔터는 켜지지 않고 소지금도 완료 연출이 끝날 때까지 유지된다.
 	Shutter->SetShutterActive(false);
 	Fixture.GameMode->SetMoney(Target + 1);
 	Result->Show();
 	ExitButton->OnClicked.Broadcast();
-	TestTrue(TEXT("Completion exit also reaches the presenter"), Shutter->IsShutterActive());
-	TestEqual(TEXT("Completion exit is committed before the presenter runs"), Fixture.GameMode->GetMoney(), 0);
+	TestTrue(TEXT("Completion exit is committed"), Fixture.Progress->IsGameCompleted());
+	TestTrue(TEXT("Completion exit makes the spawner wait for the completion sequence"), Spawner->IsGameClearPending());
+	TestFalse(TEXT("Completion exit keeps the shutter inactive"), Shutter->IsShutterActive());
+	TestEqual(TEXT("Completion exit keeps the money until the sequence ends"), Fixture.GameMode->GetMoney(), Target + 1);
+
+	// 완료 대기 중에는 영업을 시작할 수 없다.
+	Spawner->StartSpawning();
+	TestFalse(TEXT("Pending completion blocks a new business round"), Spawner->IsRoundActive());
+
+	// 상호작용으로 연출을 재생한다. 시퀀스가 없으면 바로 마무리되어 진행 정보가 초기화된다.
+	Spawner->StartGameClearSequence();
+	TestFalse(TEXT("Finished completion is no longer pending"), Spawner->IsGameClearPending());
+	TestFalse(TEXT("Finished completion resets the game progress"), Fixture.Progress->IsGameCompleted());
+	TestEqual(TEXT("Finished completion resets the money"), Fixture.GameMode->GetMoney(), 0);
+	TestFalse(TEXT("Finished completion keeps the shutter inactive"), Shutter->IsShutterActive());
 	return true;
 }
 
@@ -222,7 +235,9 @@ bool FMetropiaGameProgressResetTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Completion remains committed across level changes"), Fixture.Progress->IsGameCompleted());
 	TestFalse(TEXT("A recreated game mode cannot complete the same game twice"),
 		Fixture.GameMode->TryCompleteGameAfterBusiness());
-	Fixture.Progress->ResetProgress();
+	TestEqual(TEXT("Completion keeps the money until the completion sequence ends"),
+		Fixture.GameMode->GetMoney(), Target + 1);
+	Fixture.GameMode->FinishGameCompletion();
 	TestEqual(TEXT("New game clears cumulative money"), Fixture.GameMode->GetMoney(), 0);
 	TestFalse(TEXT("New game clears completion"), Fixture.Progress->IsGameCompleted());
 	Fixture.GameMode->SetMoney(Target + 1);

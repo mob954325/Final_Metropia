@@ -1,4 +1,9 @@
 /*
+* [261020] 주문 ListView를 손님 번호별 고정 주문 위젯 3개로 교체
+* @date 2026-10-20
+*/
+
+/*
 * [261001] 수익 위젯에 미니게임 시작 상태 전달
 * @date 2026-10-01
 * [260922] 요리 메인 위젯의 BindWidget 노출 및 수익 표시 진입점 추가
@@ -21,7 +26,7 @@
 #include "CookingMainWidget.generated.h"
 
 class UButton;
-class UCommonListView;
+class UMetropiaOrderEntryWidget;
 class UIncomeWidget;
 class UOverlay;
 class URemainTimeBar;
@@ -39,7 +44,7 @@ public:
 	void FinishIncomeFeedback();
 	void SetRemainTimeText(const FText& InText);
 	void SetRemainTimeProgress(float Progress);
-	UCommonListView* GetOrdersListView() const;
+	UMetropiaOrderEntryWidget* GetOrderWidget(int32 CustomerNumber) const;
 
 	/* @Briefs 숨겨둔 주문 목록(Overlay_0)과 남은 시간 바를 보이고 Animation_Intro를 재생한다. */
 	void PlayIntroAnimation();
@@ -56,7 +61,13 @@ protected:
 	TObjectPtr<UOverlay> Overlay_Orders;
 
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
-	TObjectPtr<UCommonListView> CommonListView_Orders;
+	TObjectPtr<UMetropiaOrderEntryWidget> WBP_OrderEntryWidget_1;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	TObjectPtr<UMetropiaOrderEntryWidget> WBP_OrderEntryWidget_2;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	TObjectPtr<UMetropiaOrderEntryWidget> WBP_OrderEntryWidget_3;
 
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
 	TObjectPtr<UIncomeWidget> WBP_IncomeWidget;

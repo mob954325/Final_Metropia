@@ -1,4 +1,14 @@
 /*
+* [261027] 결과창·종료 연출 중 영업 안내 표시를 차단하고 포커스 해제 반영
+* [261027] 영업 안내 숨김 전에 애니메이션 정지·복원 처리
+* @date 2026-10-27
+*/
+/*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 중복 include 정리
+*/
+// @date 2026-10-23
+/*
 * [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 호출 추가
 * [260923] 새 손님을 주문 프레젠터에 등록
 * [260923] 주문 위젯 컨트롤러 조회를 공용 함수로 정리
@@ -18,9 +28,13 @@
 * [261021] 영업 후 첫 셔터 활성화에서 플레이어를 ShutterTeleportPoint로 순간이동(TeleportPlayerToShutterPoint)
 * [261021] 레벨 시작 시 셔터가 활성화되면 다음 프레임에 플레이어를 순간이동(TeleportPlayerToShutterPointNextFrame)
 * [261021] 요리 레벨 첫 방문이 아니면 시작 시 가게 셔터를 비활성화(이때는 순간이동도 하지 않음)
+* [261022] 목표액 도달 시 셔터를 켜지 않고 완료 대기, 스포너 상호작용 시 GameSuccessSequenceActor 재생 후 진행 초기화.
+*          게임 완료 위젯은 시퀀스 이벤트가 ShowGameCompletedWidget으로 표시하고, 시퀀스가 없을 때만 코드가 표시
+* [261022] 게임 완료 대기 중 안내 문장을 GameClearGuideText("간판달기")로 바꿈(GetActiveGuideText)
 */
 
 #include "MetropiaCookingCustomerSpawner.h"
+#include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "MeropiaCookingCustomerTableActor.h"
 #include "MetropiaCookingShutterActor.h"
@@ -54,6 +68,8 @@
 
 AMetropiaCookingCustomerSpawner::AMetropiaCookingCustomerSpawner()
 {
+	QuestInteractionComponent = CreateDefaultSubobject<UQuestInteractionComponent>(TEXT("QuestInteractionComponent"));
+
 	PrimaryActorTick.bCanEverTick = false;	
 	
 	RootSceneComponent = CreateDefaultSubobject<USceneComponent>(TEXT("RootSceneComponent"));
@@ -64,6 +80,8 @@ AMetropiaCookingCustomerSpawner::AMetropiaCookingCustomerSpawner()
 	
 	GuideWidgetComponent = CreateDefaultSubobject<UWidgetComponent>(TEXT("GuideWidgetComponent"));
 	GuideWidgetComponent->SetupAttachment(RootSceneComponent);
+
+	GameClearGuideText = NSLOCTEXT("MetropiaCookingCustomerSpawner", "GameClearGuideText", "간판달기");
 }
 
 void AMetropiaCookingCustomerSpawner::BeginPlay()
@@ -84,10 +102,13 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 	UMetropiaGameProgressSubsystem* ProgressSubsystem = IsValid(OwningGameInstance)
 		? OwningGameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>() : nullptr;
 
+	// 게임 완료가 확정된 채 레벨에 들어오면 완료 연출을 기다린다. 이때는 셔터를 켜지 않는다.
+	bGameClearPending = IsValid(ProgressSubsystem) && ProgressSubsystem->IsGameCompleted();
+
 	// 첫 방문이 아니면 셔터를 꺼 둔 채 시작한다. 방문 횟수를 알 수 없거나 아직 기록 전이면 켠다.
 	const bool bLaterVisit = IsValid(ProgressSubsystem) && ProgressSubsystem->GetCookingLevelVisitCount() > 1;
 	// 셔터가 활성화된 채 시작하면 플레이어를 셔터 지점으로 옮긴다. 폰이 아직 없을 수 있어 다음 프레임에 옮긴다.
-	const bool bShuttersActiveAtStart = !bSkipFirstVisitRestriction && !bLaterVisit;
+	const bool bShuttersActiveAtStart = !bGameClearPending && !bSkipFirstVisitRestriction && !bLaterVisit;
 	SetShuttersActive(bShuttersActiveAtStart);
 	if (bShuttersActiveAtStart)
 	{
@@ -99,7 +120,7 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 	if (IsValid(ProgressSubsystem))
 	{
 		int32 visitCount = ProgressSubsystem->GetCookingLevelVisitCount();
-		if (visitCount == 1 && !bSkipFirstVisitRestriction) // 최초 시작 시 조작 비활성화 (디버그 플래그로 우회 가능)
+		if (visitCount == 1 && !bSkipFirstVisitRestriction && !bGameClearPending) // 최초 시작 시 조작 비활성화 (디버그 플래그로 우회 가능)
 		{
 			SetActiveGuideWidget(false);
 			bIsActiveInteract = false;
@@ -259,7 +280,16 @@ bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* In
 	{
 		return false;
 	}
-	
+
+	// 목표액을 달성했다면 영업 대신 게임 완료 연출을 재생한다.
+	if (bGameClearPending)
+	{
+		StartGameClearSequence();
+		SetActiveGuideWidget(false);
+		UMetropiaSoundFunctionLibrary::PlaySFX(this, InteractSoundID, GetActorLocation());
+		return true;
+	}
+
 	StartSpawning();
 	SetActiveGuideWidget(false); // 상호작용 위젯 비활성화
 	UMetropiaSoundFunctionLibrary::PlaySFX(this, InteractSoundID, GetActorLocation());
@@ -269,27 +299,16 @@ bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* In
 
 void AMetropiaCookingCustomerSpawner::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
 {
-	if (!IsValid(Interactor))
-	{
-		return;
-	}
-	
-	if(!bIsActiveInteract)
-	{
-		return;
-	}
-	
-	if (!bSpawningActive)
-	{
-		// 스폰이 안되는 상태에서만 상호작용을 보여준다.
-		SetActiveGuideWidget(bFocused);
-	}
+	const bool bCanInteract = IsValid(Interactor) && bIsActiveInteract
+		&& !bRoundActive && !bSpawningActive && !bExitSequencePlaying
+		&& !(IsValid(ResultWidget) && ResultWidget->IsInViewport());
+	SetActiveGuideWidget(bFocused && bCanInteract);
 }
 
 void AMetropiaCookingCustomerSpawner::StartSpawning()
 {
 	UWorld* World = GetWorld();
-	if (!World || bRoundActive || bSpawningActive || bExitSequencePlaying
+	if (!World || bRoundActive || bSpawningActive || bExitSequencePlaying || bGameClearPending
 		|| (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
 	{
 		return;
@@ -609,29 +628,32 @@ AMeropiaCookingCustomerTableActor* AMetropiaCookingCustomerSpawner::FindEmptyTab
 	return nullptr;
 }
 
+UMetropiaCookingResultWidget* AMetropiaCookingCustomerSpawner::GetOrCreateResultWidget()
+{
+	APlayerController* PlayerController = UGameplayStatics::GetPlayerController(this, 0);
+	if (!IsValid(PlayerController)
+		|| !PlayerController->IsLocalController()
+		|| !ResultWidgetClass)
+	{
+		return nullptr;
+	}
+
+	if (!IsValid(ResultWidget))
+	{
+		ResultWidget = CreateWidget<UMetropiaCookingResultWidget>(PlayerController, ResultWidgetClass);
+	}
+	return ResultWidget;
+}
+
 void AMetropiaCookingCustomerSpawner::ShowResultWidget()
 {
 	APlayerController* PlayerController =
 	UGameplayStatics::GetPlayerController(this, 0);
 
-	if (!IsValid(PlayerController)
-		|| !PlayerController->IsLocalController()
-		|| !ResultWidgetClass)
+	// 위젯 설정
+	if (!IsValid(GetOrCreateResultWidget()))
 	{
 		return;
-	}
-
-	// 위젯 설정
-	if (!IsValid(ResultWidget))
-	{
-		ResultWidget = CreateWidget<UMetropiaCookingResultWidget>(
-				PlayerController,
-				ResultWidgetClass);
-
-		if (!IsValid(ResultWidget))
-		{
-			return;
-		}
 	}
 	// 영업 종료 버튼 후 종료 연출을 재생하기 위해 구독한다. 재사용되는 위젯에 중복 연결되지 않는다.
 	ResultWidget->OnCookingExit.AddUniqueDynamic(this, &ThisClass::HandleResultExit);
@@ -686,17 +708,28 @@ void AMetropiaCookingCustomerSpawner::HandleResultExit(bool bGameCompleted, int3
 {
 	// 직전 연출이 남아 있으면 정리하고 새로 시작한다.
 	StopExitSequence();
-	bPendingGameCompletedWidget = bGameCompleted;
 
-	// 게임 성공이면 성공 시퀀스를 쓰고, 지정하지 않았으면 일반 종료 시퀀스를 쓴다.
-	ALevelSequenceActor* SequenceActor = bGameCompleted && IsValid(GameSuccessSequenceActor)
-		? GameSuccessSequenceActor.Get() : RoundEndSequenceActor.Get();
+	// 목표액을 달성했다면 셔터를 활성화하는 종료 연출은 재생하지 않는다. 스포너와 상호작용하면 완료 연출을 재생한다.
+	if (bGameCompleted)
+	{
+		bGameClearPending = true;
+		ApplyGuideContent();
+		return;
+	}
+
+	if (!PlayExitSequence(RoundEndSequenceActor.Get()))
+	{
+		FinishBusinessExit();
+	}
+}
+
+bool AMetropiaCookingCustomerSpawner::PlayExitSequence(ALevelSequenceActor* SequenceActor)
+{
 	ULevelSequencePlayer* Player = IsValid(SequenceActor) ? SequenceActor->GetSequencePlayer() : nullptr;
 	// 다른 호출자가 이미 재생 중인 시퀀스는 가져오거나 정지하지 않는다.
 	if (!IsValid(Player) || !IsValid(Player->GetSequence()) || Player->IsPlaying() || Player->IsPaused())
 	{
-		FinishBusinessExit();
-		return;
+		return false;
 	}
 
 	// 결과창이 닫혀 있는 동안 새 영업이 시작되지 않도록 재생이 끝날 때까지 막는다.
@@ -706,6 +739,34 @@ void AMetropiaCookingCustomerSpawner::HandleResultExit(bool bGameCompleted, int3
 	Player->OnStop.AddUniqueDynamic(this, &ThisClass::HandleExitSequenceFinished);
 	Player->SetPlaybackPosition(FMovieSceneSequencePlaybackParams(Player->GetStartTime().Time, EUpdatePositionMethod::Jump));
 	Player->Play();
+	return true;
+}
+
+void AMetropiaCookingCustomerSpawner::StartGameClearSequence()
+{
+	if (!bGameClearPending || bRoundActive || bExitSequencePlaying
+		|| (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
+	{
+		return;
+	}
+
+	if (!PlayExitSequence(GameSuccessSequenceActor.Get()))
+	{
+		// 시퀀스가 없으면 위젯을 띄울 이벤트도 없으므로 직접 표시하고, 완료 대기에 갇히지 않도록 바로 마무리한다.
+		UE_LOG(LogTemp, Warning,
+			TEXT("MetropiaCookingCustomerSpawner : GameSuccessSequenceActor is unavailable, finishing the game completion without a sequence."));
+		ShowGameCompletedWidget();
+		FinishBusinessExit();
+	}
+}
+
+void AMetropiaCookingCustomerSpawner::ShowGameCompletedWidget()
+{
+	// 완료 대기 상태로 레벨에 다시 들어온 경우에는 결과 위젯이 아직 없으므로 화면에 올리지 않고 만들어 쓴다.
+	if (UMetropiaCookingResultWidget* Widget = GetOrCreateResultWidget())
+	{
+		Widget->ShowGameCompletedWidget();
+	}
 }
 
 void AMetropiaCookingCustomerSpawner::HandleExitSequenceFinished()
@@ -727,12 +788,19 @@ void AMetropiaCookingCustomerSpawner::HandleExitSequenceFinished()
 
 void AMetropiaCookingCustomerSpawner::FinishBusinessExit()
 {
-	if (bPendingGameCompletedWidget)
+	if (!bGameClearPending)
 	{
-		bPendingGameCompletedWidget = false;
-		if (IsValid(ResultWidget))
+		return;
+	}
+
+	// 완료 연출이 끝났으므로 보류해 둔 소지금과 진행 정보를 초기화한다. 게임 완료 위젯은 시퀀스 이벤트가 표시한다.
+	bGameClearPending = false;
+	ApplyGuideContent();
+	if (UWorld* World = GetWorld())
+	{
+		if (AMeropiaCookingGameMode* GameMode = World->GetAuthGameMode<AMeropiaCookingGameMode>())
 		{
-			ResultWidget->ShowGameCompletedWidget();
+			GameMode->FinishGameCompletion();
 		}
 	}
 }
@@ -742,7 +810,6 @@ void AMetropiaCookingCustomerSpawner::StopExitSequence()
 	ULevelSequencePlayer* Player = ActiveExitSequencePlayer;
 	ActiveExitSequencePlayer = nullptr;
 	bExitSequencePlaying = false;
-	bPendingGameCompletedWidget = false;
 	if (IsValid(Player))
 	{
 		// 델리게이트를 먼저 해제해 정지 알림이 마무리 처리를 다시 실행하지 않게 한다.
@@ -770,6 +837,7 @@ void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 	GetWorldTimerManager().ClearTimer(SpawnEndTimer);
 	GetWorldTimerManager().ClearTimer(SpawnStopTimer);
 	SetRoundBlockingEnabled(false);
+	SetActiveGuideWidget(false);
 	ShowResultWidget();
 
 	// 남은 손님을 제거할 때 스폰이 다시 예약되지 않도록 먼저 라운드를 종료한다.
@@ -1080,14 +1148,19 @@ void AMetropiaCookingCustomerSpawner::ApplyGuideContent()
 
 	if (ActionWidget)
 	{
-		ActionWidget->SetInteractionAction(GuideInputAction, GuideText);
+		ActionWidget->SetInteractionAction(GuideInputAction, GetActiveGuideText());
 	}
+}
+
+const FText& AMetropiaCookingCustomerSpawner::GetActiveGuideText() const
+{
+	return bGameClearPending ? GameClearGuideText : GuideText;
 }
 
 void AMetropiaCookingCustomerSpawner::SetActiveGuideWidget(bool bActive)
 {
 	if (GuideWidgetComponent)
 	{
-		GuideWidgetComponent->SetVisibility(bActive);		
+		UMetropiaInteractionActionWidget::SetComponentVisibility(GuideWidgetComponent, bActive);
 	}
 }

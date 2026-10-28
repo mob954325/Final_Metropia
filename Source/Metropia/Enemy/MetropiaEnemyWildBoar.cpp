@@ -43,6 +43,25 @@ void AMetropiaEnemyWildBoar::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+void AMetropiaEnemyWildBoar::OnEnterPool()
+{
+	// 예고 데칼은 액터에 붙어 있지 않아 액터가 쉬어도 남는다. 클라이언트 것까지 지운다.
+	StopRushWarning();
+	ClearRushWarning();
+	if (IsValid(RushBoxComponent))
+	{
+		RushBoxComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+}
+
+void AMetropiaEnemyWildBoar::OnResetForReuse()
+{
+	if (IsValid(RushBoxComponent))
+	{
+		RushBoxComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+}
+
 void AMetropiaEnemyWildBoar::StartRushWarning(const FVector& Direction, float Length, float Duration)
 {
 	UWorld* World = GetWorld();

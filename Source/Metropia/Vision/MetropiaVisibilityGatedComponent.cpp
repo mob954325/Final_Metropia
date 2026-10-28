@@ -1,4 +1,8 @@
 /*
+* [261026] 시야각 반각을 컴포넌트의 유효값(덮어쓰기 포함)으로 읽도록 변경
+* @date 2026-10-26
+*/
+/*
 * [260722] 시야 게이팅이 위젯 컴포넌트까지 SetVisibility(false)로 꺼서 NativeDestruct→델리게이트 해제가 터지던 문제 수정
 */
 
@@ -67,6 +71,16 @@ bool UMetropiaVisibilityGatedComponent::ShouldBeVisible(float DistanceSquared, f
 	return bWithinFieldOfView;
 }
 
+void UMetropiaVisibilityGatedComponent::SetGatingActive(bool bActive)
+{
+	SetComponentTickEnabled(bActive);
+	if (bActive)
+	{
+		// BeginPlay와 같다. 스폰 직후 첫 판정 전까지는 숨겨서 팝인을 막는다.
+		ApplyVisibility(false);
+	}
+}
+
 bool UMetropiaVisibilityGatedComponent::IsCurrentlyVisible() const
 {
 	// 외부에서 캐릭터가 비활성화 되었는지 확인하기 위해 추가. (260920 : 이성호)
@@ -128,7 +142,8 @@ bool UMetropiaVisibilityGatedComponent::ComputeVisibility() const
 
 	if (const UMetropiaVisionVignetteComponent* VignetteComponent = CachedVignetteComponent.Get())
 	{
-		EffectiveFieldOfViewHalfAngleDegrees = VignetteComponent->FieldOfViewHalfAngleDegrees;
+		// 열차 탑승 연출 등으로 덮어쓴 시야각도 화면 비네트와 같은 유효값으로 읽는다.
+		EffectiveFieldOfViewHalfAngleDegrees = VignetteComponent->GetEffectiveFieldOfViewHalfAngleDegrees();
 		EffectiveCloseRangeAlwaysVisibleRadius = VignetteComponent->CloseRangeAlwaysVisibleRadius;
 		ConeApexLocation = VignetteComponent->GetConeApexLocation();
 	}

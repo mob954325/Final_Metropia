@@ -1,4 +1,8 @@
 /*
+* [261026] 열차 탑승/하차 연출용 시야각 반각 런타임 덮어쓰기 추가 (블렌드, 화면 비네트와 적 가시성 게이팅이 같은 유효값을 읽음)
+* @date 2026-10-26
+*/
+/*
 * [260929] 사망 터널비전용 MPC_Vision.Radius 런타임 덮어쓰기 추가 (해제 시 이전 값 복원)
 * [260929] 사망 터널비전용 MPC_Vision.InnerRadius 런타임 덮어쓰기 추가
 * @date 2026-09-29
@@ -92,6 +96,22 @@ public:
 	void SetRadiusOverride(float InRadius);
 	void ClearRadiusOverride();
 
+	// 시야각 반각을 InHalfAngleDegrees로 BlendTime초 동안 보간해 덮어쓴다. (180이면 부채꼴이 없어진다. 0 이하 BlendTime은 즉시)
+	// 화면 비네트(MPC_Vision.FOVHalfAngleDegrees)와 UMetropiaVisibilityGatedComponent가 둘 다 GetEffectiveFieldOfViewHalfAngleDegrees를 읽는다.
+	void SetFieldOfViewOverride(float InHalfAngleDegrees, float BlendTime);
+
+	// 덮어쓰기를 풀고 FieldOfViewHalfAngleDegrees(기본값)로 BlendTime초 동안 보간해 돌아간다.
+	void ClearFieldOfViewOverride(float BlendTime);
+
+	bool HasFieldOfViewOverride() const { return FieldOfViewOverride.IsSet(); }
+
+	// 지금 화면 비네트와 가시성 게이팅이 쓰는 시야각 반각. 덮어쓰기/보간 중이 아니면 FieldOfViewHalfAngleDegrees와 같다.
+	UFUNCTION(BlueprintPure, Category="Vision")
+	float GetEffectiveFieldOfViewHalfAngleDegrees() const;
+
+	// 월드 없이 자동화 테스트에서 검증하기 위해 분리한 순수 계산부. Speed가 0 이하면 Target으로 즉시 간다.
+	static float ComputeBlendedFieldOfView(float Current, float Target, float DegreesPerSecond, float DeltaTime);
+
 protected:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -99,4 +119,13 @@ private:
 	TOptional<float> InnerRadiusOverride;
 	TOptional<float> RadiusOverride;
 	float RadiusBeforeOverride = 0.f;
+
+	// 시야각 덮어쓰기 목표값. 비어 있으면 FieldOfViewHalfAngleDegrees를 목표로 한다.
+	TOptional<float> FieldOfViewOverride;
+
+	// 보간 중인 현재 유효값. 음수면 아직 한 번도 갱신되지 않아 FieldOfViewHalfAngleDegrees를 그대로 쓴다.
+	float EffectiveFieldOfViewHalfAngle = -1.f;
+
+	// 보간 속도(도/초). 0 이하면 목표로 즉시 따라간다.
+	float FieldOfViewBlendSpeed = 0.f;
 };

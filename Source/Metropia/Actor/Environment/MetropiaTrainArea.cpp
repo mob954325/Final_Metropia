@@ -2,6 +2,8 @@
 
 #include "MeropiaScreenDoorActor.h"
 #include "MetropiaEnemySpawnerActor.h"
+#include "MetropiaTrainWindowBreakComponent.h"
+#include "MetropiaTrainWindowEntryComponent.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/TriggerBox.h"
 #include "Engine/World.h"
@@ -19,6 +21,7 @@
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/Enemy/MetropiaEnemyCharacterBase.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
+#include "Metropia/Vision/MetropiaVisionVignetteComponent.h"
 
 namespace
 {
@@ -68,7 +71,10 @@ AMetropiaTrainArea::AMetropiaTrainArea()
 
 	moveSpline = CreateDefaultSubobject<USplineComponent>(TEXT("MoveSpline"));
 	moveSpline->SetupAttachment(RootComponent);
-	
+
+	TrainWindowBreakComponent = CreateDefaultSubobject<UMetropiaTrainWindowBreakComponent>(TEXT("TrainWindowBreakComponent"));
+	TrainWindowEntryComponent = CreateDefaultSubobject<UMetropiaTrainWindowEntryComponent>(TEXT("TrainWindowEntryComponent"));
+
 	// Entry 볼륨은 부모의 Back/FrontCharacterTriggerVolume을 사용하므로 Exit 볼륨만 생성한다.
 	BackExitTriggerVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("BackExitTriggerVolume"));
 	SetupPlayerTriggerBox(BackExitTriggerVolume, RootComponent);
@@ -144,6 +150,12 @@ void AMetropiaTrainArea::BeginPlay()
 	if(EnemySpawner)
 	{
 		EnemySpawner->OnAllSpawnedEnemyDead.AddUniqueDynamic(this, &AMetropiaTrainArea::OnAllEnemyDead);
+
+		// 스폰된 몬스터를 창문으로 진입시킨다. (Arm 이후에만 동작)
+		if (TrainWindowEntryComponent)
+		{
+			TrainWindowEntryComponent->BindSpawner(EnemySpawner);
+		}
 	}
 	
 	// 타임라인 끝날 때 이벤트 등록
@@ -159,6 +171,7 @@ void AMetropiaTrainArea::BeginPlay()
 void AMetropiaTrainArea::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	StopTrainRideCameraShake(true);
+	SetTrainVisionRemoved(false, true);
 
 	for (AMeropiaScreenDoorActor* ScreenDoor : AlightingScreenDoors)
 	{
@@ -222,6 +235,12 @@ void AMetropiaTrainArea::MoveToEnemySpawnPoint()
 void AMetropiaTrainArea::MoveToEndPoint()
 {
 	if (!EndTargetPoint) return;
+
+	if (TrainWindowBreakComponent)
+	{
+		// 파편은 월드 좌표에서 움직이므로, 열차가 출발하기 전에 남은 파편을 모두 지운다.
+		TrainWindowBreakComponent->ClearPieces();
+	}
 
 	MoveTo(EndTargetPoint->GetActorLocation());
 	PlayTrainSound(TrainArrivedSoundID);
@@ -506,6 +525,20 @@ void AMetropiaTrainArea::OnMoveTimelineUpdate(float Alpha)
 			{
 				PlayTrainSound(CeilingCollapseSoundID);
 				PlayCameraShake(CeilingCollapseCameraShakeClass);
+				if (TrainWindowBreakComponent)
+				{
+					if (TrainWindowEntryComponent && TrainWindowEntryComponent->IsEntryEnabled())
+					{
+						// 열차 유리를 투명으로 바꾸고 창문 액터의 판을 보이게만 한다. 유리는 몬스터가 부딪힌 순간에 깨진다.
+						TrainWindowBreakComponent->PrepareGlass();
+						TrainWindowEntryComponent->Arm();
+					}
+					else
+					{
+						// 진입 연출을 끄면 몬스터가 쏟아지는 순간 창문을 한꺼번에 깨뜨린다. (스폰 위치에서 가까운 창문부터)
+						TrainWindowBreakComponent->BreakWindows(EnemySpawner->GetActorLocation());
+					}
+				}
 				EnemySpawner->SpawnEnemy();
 			}
 		}
@@ -758,7 +791,42 @@ void AMetropiaTrainArea::UpdateInsideOccupancy()
 	{
 		bAlightingPassed = false; // 하차 도중 열차 안으로 다시 들어왔으므로 통과 기록을 지운다.
 	}
+	if (bWaitingForAlighting)
+	{
+		// 종점에서 열차 밖으로 나가면 시야각이 서서히 돌아오고, 다시 들어오면 다시 없어진다.
+		SetTrainVisionRemoved(bInsideTrain);
+	}
 	RefreshDoorTimers();
+}
+
+void AMetropiaTrainArea::SetTrainVisionRemoved(bool bRemoved, bool bImmediate)
+{
+	if (bRemoved)
+	{
+		const UWorld* World = GetWorld();
+		const APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
+		if (!IsValid(PlayerController) || !PlayerController->IsLocalController())
+		{
+			return;
+		}
+
+		APawn* Pawn = PlayerController->GetPawn();
+		UMetropiaVisionVignetteComponent* VisionVignette = IsValid(Pawn) ? Pawn->FindComponentByClass<UMetropiaVisionVignetteComponent>() : nullptr;
+		if (!IsValid(VisionVignette))
+		{
+			return;
+		}
+
+		TrainVisionComponent = VisionVignette;
+		VisionVignette->SetFieldOfViewOverride(TrainVisionHalfAngle, TrainVisionRemoveBlendTime);
+		return;
+	}
+
+	if (UMetropiaVisionVignetteComponent* VisionVignette = TrainVisionComponent.Get())
+	{
+		VisionVignette->ClearFieldOfViewOverride(bImmediate ? 0.f : TrainVisionRestoreBlendTime);
+	}
+	TrainVisionComponent.Reset();
 }
 
 /**
@@ -941,6 +1009,7 @@ void AMetropiaTrainArea::OnBackEntryTimerEnd()
 	if (!bReverseDirection)
 	{
 		bBoardingDone = true;
+		SetTrainVisionRemoved(true);
 		ScheduleDeparture();
 	}
 	else
@@ -959,6 +1028,7 @@ void AMetropiaTrainArea::OnFrontEntryTimerEnd()
 	if (bReverseDirection)
 	{
 		bBoardingDone = true;
+		SetTrainVisionRemoved(true);
 		ScheduleDeparture();
 	}
 	else
@@ -975,6 +1045,7 @@ void AMetropiaTrainArea::NotifyPlayerAlighted()
 	}
 
 	bWaitingForAlighting = false;
+	SetTrainVisionRemoved(false); // 이후 틱이 꺼지므로 하차 중 해제를 못 탄 경우를 여기서 확정한다.
 	SetAlightingScreenDoorTriggersEnabled(false);
 	SetActorTickEnabled(false); // note 열차는 더 이상 사용하지 않기때문에 비활성화한다.
 	OnAlightingDelayCompleted();

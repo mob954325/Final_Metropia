@@ -178,7 +178,7 @@ void UIncomeWidget::DisplayAmount()
 {
 	if (Text_Value)
 	{
-		Text_Value->SetText(FText::Format(NSLOCTEXT("CookingIncome", "MoneyFormat", "{0}냥"),
+		Text_Value->SetText(FText::Format(NSLOCTEXT("CookingIncome", "MoneyFormat", "{0}"),
 			FText::AsNumber(static_cast<int64>(FMath::RoundToDouble(DisplayedMoney)))));
 	}
 }
@@ -212,7 +212,7 @@ void UIncomeWidget::SetMoneyAmount(int32 Amount, bool bInMiniGameStarted, int32 
 	RestoreValueAppearance();
 	Text_Value->SetRenderTransformPivot(FVector2D(.5f));
 	Text_Value->SetColorAndOpacity(GainColor);
-	Text_Gain->SetText(FText::Format(NSLOCTEXT("CookingIncome", "GainFormat", "+{0}냥"), FText::AsNumber(PositiveGain)));
+	Text_Gain->SetText(FText::Format(NSLOCTEXT("CookingIncome", "GainFormat", "+{0}"), FText::AsNumber(PositiveGain)));
 	Text_Gain->SetRenderOpacity(0.f);
 	Text_Gain->SetRenderTransform(FWidgetTransform());
 	UpdateFeedbackPosition();

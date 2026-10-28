@@ -34,6 +34,9 @@ public:
 	// 플레이어가 사망 연출 시퀀스의 사망 애니메이션으로 쓰러질 때 Die() 전에 끈다. 적은 그대로 래그돌이다.
 	void SetMeshRagdollOnDeath(bool bInRagdoll) { bMeshRagdollOnDeath = bInRagdoll; }
 
+	// 풀에서 다시 꺼낸 적을 살아있는 상태로 되돌린다. 사망 처리 플래그만 푼다. 물리/충돌 복원은 적 쪽이 한다. ( 261022 )
+	void ResetForReuse();
+
 protected:
 	// 서버에서 확정된 죽음 상태
 	// OnRep_Dead를 통해 늦게 들어온 클라이언트도 죽음 처리를 적용합니다

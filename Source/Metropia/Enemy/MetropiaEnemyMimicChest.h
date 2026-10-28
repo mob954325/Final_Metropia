@@ -1,9 +1,16 @@
+/*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 컴포넌트 참조 카테고리를 Components로 정리
+*/
+// @date 2026-10-23
 #pragma once
 
 #include "CoreMinimal.h"
 #include "MetropiaEnemyCharacterBase.h"
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MetropiaEnemyMimicChest.generated.h"
+
+class UQuestInteractionComponent;
 
 class UWidgetComponent;
 class UCameraShakeBase;
@@ -22,6 +29,9 @@ class METROPIA_API AMetropiaEnemyMimicChest : public AMetropiaEnemyCharacterBase
 	GENERATED_BODY()
 
 public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UQuestInteractionComponent> QuestInteractionComponent;
+
 	AMetropiaEnemyMimicChest();
 
 	// 위장을 해제하고 전투를 시작한다. 이미 각성했다면 아무 동작도 하지 않는다.
@@ -54,6 +64,9 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	// 위장/각성/상호작용 위젯 상태가 복잡해 풀에서 제외한다. ( 261022 )
+	virtual bool CanBePooled() const override { return false; }
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaInteractionIconComponent> InteractionIconComponent;

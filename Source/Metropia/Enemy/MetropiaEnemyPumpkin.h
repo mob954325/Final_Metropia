@@ -31,6 +31,10 @@ protected:
 	virtual void Die_Implementation(AActor* SourceActor) override;
 	virtual void OnHit_Implementation(AActor* SourceActor, AActor* TargetActor) override;
 
+	// 풀로 돌아갈 때 도화선/경고 연출을 끄고, 다시 나올 때 자폭 상태 플래그를 처음으로 되돌린다. ( 261022 )
+	virtual void OnEnterPool() override;
+	virtual void OnResetForReuse() override;
+
 private:
 	UFUNCTION()
 	void OnDetectionSphereBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,

@@ -149,7 +149,8 @@ void UMetropiaRollFxComponent::StartRollTrail()
 	const FName AttachPoint = Mesh->DoesSocketExist(BodyTrailSocketName) ? BodyTrailSocketName : NAME_None;
 	TrailComponent = UMetropiaNiagaraFunctionLibrary::SpawnNiagaraAttached(
 		this, BodyTrailTag, Mesh, AttachPoint,
-		FVector::ZeroVector, FRotator::ZeroRotator, BodyTrailScale);
+		FVector::ZeroVector, FRotator::ZeroRotator, BodyTrailScale,
+		EAttachLocation::KeepRelativeOffset, /*bAllowPooling=*/false); // 구르는 동안 들고 있다가 Deactivate한다.
 }
 
 void UMetropiaRollFxComponent::StopRollTrail()

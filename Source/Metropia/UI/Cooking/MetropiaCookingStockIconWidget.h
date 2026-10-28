@@ -4,7 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "WorldIconWidget.h"
+#include "Blueprint/UserWidget.h"
 #include "MetropiaCookingStockIconWidget.generated.h"
 
 class UTextBlock;
@@ -16,7 +16,7 @@ class UTextBlock;
  * @details 개수 값은 UMeropiaCookingIngredientStockSubsystem 재고를 가진 스포너가 SetStockCount로 전달한다.
  */
 UCLASS()
-class METROPIA_API UMetropiaCookingStockIconWidget : public UWorldIconWidget
+class METROPIA_API UMetropiaCookingStockIconWidget : public UUserWidget
 {
 	GENERATED_BODY()
 

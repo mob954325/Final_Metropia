@@ -1,4 +1,9 @@
 /*
+* [261021] 서빙 버튼 입력음을 UI 카테고리의 PlayUISound로 재생
+* @date 2026-10-21
+*/
+
+/*
 * [261016] 독립 서빙 버튼의 활성 상태·색상·입력 이벤트와 요리 UI 사운드 구현
 * @date 2026-10-16
 */
@@ -60,7 +65,7 @@ void UMetropiaServeButtonWidget::SetHovered(bool bHovered)
 	UpdateButtonColor();
 	if (bHovered)
 	{
-		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::UI_Hover, FVector::ZeroVector);
+		UMetropiaSoundFunctionLibrary::PlayUISound(this, MetropiaCookingSoundIds::UI_Hover);
 	}
 }
 
@@ -68,7 +73,7 @@ void UMetropiaServeButtonWidget::PlayPressedSound()
 {
 	if (GetIsEnabled() && bServeButtonEnabled)
 	{
-		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::UI_Select, FVector::ZeroVector);
+		UMetropiaSoundFunctionLibrary::PlayUISound(this, MetropiaCookingSoundIds::UI_Select);
 	}
 }
 

@@ -64,6 +64,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="Vision")
 	bool IsCurrentlyVisible() const;
 
+	// 풀에서 쉬는 동안은 판정(라인 트레이스)을 멈추고, 다시 꺼낼 때는 숨김 상태에서 다시 시작한다. ( 261022 )
+	void SetGatingActive(bool bActive);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;

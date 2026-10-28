@@ -1,4 +1,12 @@
 /*
+* [261026] 장사가 끝나면 연타 안내를 끄고 다음 장사 시작 때 다시 계산(KAN-1052)
+* [261027] 영업 시작·종료 시 연타 안내를 갱신하고 영업 중에만 표시
+* [261027] 공통 숨김 처리로 안내 애니메이션 정지·복원을 먼저 완료* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 중복 include 정리
+* [261023] 도마 위 아이템 크기(PlacedItemScale) 적용: 스폰 transform, 배치, 손질 실패 교체 경로
+*/
+// @date 2026-10-23
+/*
 * [261013] 배치된 가이드의 미설정 위젯 클래스와 화면 배치를 BP 템플릿에서 복구
 * [261013] 손질 상태에 따른 연타 안내 표시와 입력 색상 점등 구현
 * @date 2026-10-13
@@ -12,6 +20,7 @@
 * @date 2026-10-20
 */
 #include "MeropiaCookingCuttingBoardActor.h"
+#include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "Camera/CameraShakeBase.h"
 #include "Camera/PlayerCameraManager.h"
@@ -38,6 +47,8 @@
 
 AMeropiaCookingCuttingBoardActor::AMeropiaCookingCuttingBoardActor()
 {
+	QuestInteractionComponent = CreateDefaultSubobject<UQuestInteractionComponent>(TEXT("QuestInteractionComponent"));
+
 	PrimaryActorTick.bCanEverTick = false;
 		
 	SceneRoot = CreateDefaultSubobject<USceneComponent>("SceneRoot");
@@ -180,7 +191,9 @@ void AMeropiaCookingCuttingBoardActor::BindCustomerSpawner()
 
 void AMeropiaCookingCuttingBoardActor::HandleCustomerSpawnStart(const float Duration)
 {
+	UpdateCuttingBoardGuideVisibility();
 	UpdatePromptVisibility();
+	UpdateCuttingBoardGuideVisibility();
 	RefreshFocusHighlight();
 }
 
@@ -188,6 +201,7 @@ void AMeropiaCookingCuttingBoardActor::HandleCustomerSpawnEnd()
 {
 	// 영업이 끝나면 F로 썰기를 이어갈 수 없어 이동 잠금이 영구히 남을 수 있다.
 	ReleaseChopperMovement();
+	UpdateCuttingBoardGuideVisibility();
 	UpdatePromptVisibility();
 	RefreshFocusHighlight();
 }
@@ -341,7 +355,12 @@ bool AMeropiaCookingCuttingBoardActor::CanAcceptItemType(
 void AMeropiaCookingCuttingBoardActor::PutActorOnItemPositionOffset(AMeropiaCookingItemActor* ItemActor)
 {
 	FVector ItemPosition = CuttingBoardMesh->GetComponentLocation() + ItemPositionOffset;
-	
+
+	// 던져서 닿은 재료처럼 이미 스폰된 아이템도 크기를 맞춘다. 물리를 켜기 전에 바꿔야 충돌 형태가 어긋나지 않는다.
+	if (HasAuthority())
+	{
+		ItemActor->SetActorScale3D(PlacedItemScale);
+	}
 	ItemActor->SetPhysicsEnabled(true, false);
 	ItemActor->SetActorLocation(ItemPosition);
 	PlacedItemActor = ItemActor;
@@ -491,12 +510,10 @@ bool AMeropiaCookingCuttingBoardActor::TryReplaceWithChoppedItem()
 		return false;
 	}
 
-	FActorSpawnParameters SpawnParameters;
-	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	AMeropiaCookingItemActor* ReplacementItem = World->SpawnActor<AMeropiaCookingItemActor>(
+	AMeropiaCookingItemActor* ReplacementItem = SpawnPlacedItem(
 		ReplacementClass,
 		OriginalItem->GetActorTransform(),
-		SpawnParameters);
+		OriginalItem->GetOriginalItemScale());
 	if (!IsValid(ReplacementItem))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("AMeropiaCookingCuttingBoardActor::TryReplaceWithChoppedItem failed to spawn replacement. Item=%s Class=%s"),
@@ -549,9 +566,33 @@ AMeropiaCookingItemActor* AMeropiaCookingCuttingBoardActor::CheckIngredient(UMer
 		return nullptr;
 	}
 
+	// 기존에는 도마 스케일이 그대로 아이템 원본 스케일이 되었으므로 그 값을 유지한다.
+	return SpawnPlacedItem(CookingItemClass, GetActorTransform(), GetActorScale3D());
+}
+
+AMeropiaCookingItemActor* AMeropiaCookingCuttingBoardActor::SpawnPlacedItem(
+	const TSubclassOf<AMeropiaCookingItemActor> ItemClass, const FTransform& BaseTransform, const FVector& OriginalScale) const
+{
+	UWorld* World = GetWorld();
+	if (!ItemClass || !IsValid(World))
+	{
+		return nullptr;
+	}
+
+	// 액터 스폰 시 스케일은 클라이언트에도 전달되지만, 이후 SetActorScale3D는 복제되지 않는다.
+	// 그래서 크기를 스폰 transform에 담고, 그 값이 원본 스케일로 저장되지 않도록 서버에서 되돌린다.
+	// 클라이언트의 원본 스케일은 쓰이지 않는다(복원 경로가 모두 서버 전용).
+	FTransform SpawnTransform = BaseTransform;
+	SpawnTransform.SetScale3D(PlacedItemScale);
+
 	FActorSpawnParameters SpawnParameters;
 	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	return World->SpawnActor<AMeropiaCookingItemActor>(CookingItemClass, GetActorTransform(), SpawnParameters);
+	AMeropiaCookingItemActor* Item = World->SpawnActor<AMeropiaCookingItemActor>(ItemClass, SpawnTransform, SpawnParameters);
+	if (IsValid(Item))
+	{
+		Item->SetOriginalItemScale(OriginalScale);
+	}
+	return Item;
 }
 
 TSubclassOf<AMeropiaCookingItemActor> AMeropiaCookingCuttingBoardActor::ResolveCookingItemClass(
@@ -760,15 +801,11 @@ void AMeropiaCookingCuttingBoardActor::UpdateCuttingBoardGuideVisibility()
 
 	if (UWidgetComponent* GuideComponent = CuttingBoardGuideComponent.Get())
 	{
-		const bool bShowGuide = State == EMeropiaCookingCuttingBoardState::IngredientPlaced && IsValid(PlacedItemActor);
-		GuideComponent->SetVisibility(bShowGuide);
-		if (!bShowGuide)
-		{
-			if (UMetropiaInteractionActionWidget* GuideWidget = Cast<UMetropiaInteractionActionWidget>(GuideComponent->GetUserWidgetObject()))
-			{
-				GuideWidget->StopFlash();
-			}
-		}
+		// [261026] 장사가 끝나면 재료와 진행도는 남겨 두되 연타 안내는 끈다(KAN-1052).
+		const bool bShowGuide = State == EMeropiaCookingCuttingBoardState::IngredientPlaced
+    		&& IsValid(PlacedItemActor) && IsInteractionAllowed();
+
+		UMetropiaInteractionActionWidget::SetComponentVisibility(GuideComponent, bShowGuide);
 	}
 }
 
@@ -798,7 +835,7 @@ void AMeropiaCookingCuttingBoardActor::UpdatePromptVisibility()
 {
 	if (IsValid(PromptWidget))
 	{
-		PromptWidget->SetVisibility(bIsFocused && State == EMeropiaCookingCuttingBoardState::Empty
+		UMetropiaInteractionActionWidget::SetComponentVisibility(PromptWidget, bIsFocused && State == EMeropiaCookingCuttingBoardState::Empty
 			&& IsInteractionAllowed());
 	}
 }

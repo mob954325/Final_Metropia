@@ -1,4 +1,10 @@
+/*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 중복 include 정리
+*/
+// @date 2026-10-23
 #include "MeropiaCookingFridgeActor.h"
+#include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
@@ -9,6 +15,8 @@
 
 AMeropiaCookingFridgeActor::AMeropiaCookingFridgeActor()
 {
+	QuestInteractionComponent = CreateDefaultSubobject<UQuestInteractionComponent>(TEXT("QuestInteractionComponent"));
+
 	PrimaryActorTick.bCanEverTick = false;
 }
 

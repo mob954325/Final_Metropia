@@ -1,4 +1,11 @@
 /*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 컴포넌트 참조 카테고리를 Components로 정리
+* [261023] 탈출 타이머·호출 경고 알림을 끄는 bUseTimerAndWarningWidgets 추가
+* [261023] 탈출 준비 알림을 따로 끄는 bUseExitReadyNotice 추가, 결과 위젯 플래그는 엘리베이터로 이동
+*/
+// @date 2026-10-23
+/*
 * [261014] 디자이너 컴포넌트를 갖춘 위젯 블루프린트 지정 필수로 변경
 * @date 2026-10-14
 * [261013] 호출 성공·도착·실패에 탈출 타이머 위젯 연결 및 실제 남은 시간 조회 추가
@@ -13,6 +20,8 @@
 #include "GameFramework/Actor.h"
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MetropiaExitCallButtonActor.generated.h"
+
+class UQuestInteractionComponent;
 
 class ALevelSequenceActor;
 class ULevelSequencePlayer;
@@ -34,6 +43,9 @@ class METROPIA_API AMetropiaExitCallButtonActor : public AActor, public IMetropi
 	GENERATED_BODY()
 
 public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UQuestInteractionComponent> QuestInteractionComponent;
+
 	AMetropiaExitCallButtonActor();
 
 	virtual bool TryWorldInteract_Implementation(AActor* Interactor) override;
@@ -48,6 +60,10 @@ public:
 	// [261014] 디자이너에서 배치한 BindWidget 컴포넌트를 가진 WBP를 지정한다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Exit|Timer")
 	TSubclassOf<UMetropiaEscapeTimerWidget> EscapeTimerWidgetClass;
+
+	// false면 탈출 타이머 위젯과 호출 경고 알림을 표시하지 않는다. 탈출 준비 알림은 bUseExitReadyNotice가 따로 정한다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Exit|Timer")
+	bool bUseTimerAndWarningWidgets = true;
 
 	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "Exit|Wave")
 	TObjectPtr<AMetropiaEnemySpawnerActor> WaveSpawner;
@@ -78,6 +94,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Exit|Notice")
 	FName ExitReadyEffectRow = TEXT("Ready");
+
+	// false면 탈출 준비 알림을 표시하지 않는다. 탈출 타이머 위젯의 도착 표시는 bUseTimerAndWarningWidgets를 따른다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Exit|Notice")
+	bool bUseExitReadyNotice = true;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Exit|State")
 	bool bCallStarted = false;
@@ -120,12 +140,16 @@ private:
 
 	void OnExitOpenTimerExpired();
 	void CompleteExitCall();
-	void BindWaveSpawner();
+	bool BindWaveSpawner();
 	void UnbindWaveSpawner();
 
 	// 호출 도중 프로퍼티가 바뀌어도 시작한 웨이브와 완료 조건을 유지한다.
 	UPROPERTY(Transient)
 	TObjectPtr<AMetropiaEnemySpawnerActor> BoundWaveSpawner;
+
+	// 호출 시작 시 연결된 전체 웨이브를 보관하여 전멸과 실패를 함께 감시한다.
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AMetropiaEnemySpawnerActor>> BoundWaveSpawners;
 
 	EMetropiaExitCompletionCondition ActiveCompletionCondition = EMetropiaExitCompletionCondition::TimeElapsedOrAllEnemiesDead;
 	bool bCallFailed = false;

@@ -18,4 +18,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	// 풀에서 다시 나올 때 베이스가 걷기 모드로 되돌리므로 비행 모드를 다시 지정한다. ( 261022 )
+	virtual void OnResetForReuse() override;
 };

@@ -1,10 +1,17 @@
 /*
+* [261027] 재고 소진 및 복제 갱신 시 상호작용 안내를 숨기고 재입고 시 표시 조건 재평가
+* @date 2026-10-27
+*/
+/*
 * [261006] 보유 재고 개수 복제 및 아이콘 위젯 개수 표시 추가
 * [261016] 완성 음식을 들고 있으면 재고 차감 전에 재료 집기를 막음
 * [261020] 영업 라운드 중에만 재료를 집을 수 있도록 제한
+* [261023] 재고 유무에 따라 레벨 배치 액터 배열(IngredientActors/RidActors)의 가시성 전환, 오버레이를 배열 액터에도 적용
+* [261026] 포커스/재고 소진 오버레이를 SpawnerMesh의 자식 메시를 포함한 스포너의 모든 메시에 적용
 */
 #include "MetropiaIngredientSpawner.h"
 
+#include "Components/MeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/GameInstance.h"
@@ -14,6 +21,7 @@
 #include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/UI/Common/Interaction/MetropiaInteractionActionWidget.h"
 #include "Metropia/UI/Cooking/MetropiaCookingStockIconWidget.h"
 
 void AMetropiaIngredientSpawner::GetLifetimeReplicatedProps(
@@ -137,11 +145,14 @@ void AMetropiaIngredientSpawner::SetInteractionFocused_Implementation(AActor* In
 
 	if (bOutOfStock)
 	{
+		Super::SetInteractionFocused_Implementation(Interactor, false);
 		ApplyStockVisualState();
 		return;
 	}
 
 	Super::SetInteractionFocused_Implementation(Interactor, bFocused);
+	// 부모는 SpawnerMesh에만 오버레이를 걸므로 하위 메시도 같은 값으로 맞춘다.
+	ApplyStockVisualState();
 }
 
 bool AMetropiaIngredientSpawner::IsInteractionAllowed()
@@ -260,18 +271,52 @@ void AMetropiaIngredientSpawner::RefreshStockCountWidget()
 
 void AMetropiaIngredientSpawner::ApplyStockVisualState()
 {
-	if (!IsValid(SpawnerMesh))
-	{
-		return;
-	}
+	// 재고 변경과 클라이언트 복제 수신 시에도 현재 포커스 및 영업 상태에 맞춰 안내를 갱신한다.
+	UMetropiaInteractionActionWidget::SetComponentVisibility(
+		PromptWidget, bIsFocused && !bOutOfStock && IsInteractionAllowed());
 
-	if (bOutOfStock)
+	// 재고가 있으면 재료 액터, 없으면 뚜껑 액터만 렌더링한다. 레벨 배치 액터는 복제되지 않으므로 각 머신이 직접 바꾼다.
+	SetActorsHidden(IngredientActors, bOutOfStock);
+	SetActorsHidden(RidActors, !bOutOfStock);
+
+	UMaterialInterface* OverlayMaterial = bOutOfStock
+		? OutOfStockOverlayMaterial.Get()
+		: (bIsFocused && IsInteractionAllowed() ? FocusOverlayMaterial.Get() : nullptr);
+
+	// 부모는 SpawnerMesh에만 오버레이를 걸므로 BP에서 붙인 자식 메시와 배열 액터에도 같은 값을 적용한다.
+	ForEachComponent<UMeshComponent>(false, [OverlayMaterial](UMeshComponent* MeshComponent)
 	{
-		SpawnerMesh->SetOverlayMaterial(OutOfStockOverlayMaterial);
+		MeshComponent->SetOverlayMaterial(OverlayMaterial);
+	});
+	SetActorsOverlay(IngredientActors, OverlayMaterial);
+	SetActorsOverlay(RidActors, OverlayMaterial);
+}
+
+void AMetropiaIngredientSpawner::SetActorsHidden(const TArray<TObjectPtr<AActor>>& Actors, const bool bHidden)
+{
+	for (AActor* Actor : Actors)
+	{
+		if (IsValid(Actor))
+		{
+			Actor->SetActorHiddenInGame(bHidden);
+		}
 	}
-	else
+}
+
+void AMetropiaIngredientSpawner::SetActorsOverlay(
+	const TArray<TObjectPtr<AActor>>& Actors, UMaterialInterface* OverlayMaterial)
+{
+	for (AActor* Actor : Actors)
 	{
-		SpawnerMesh->SetOverlayMaterial(bIsFocused && IsInteractionAllowed() ? FocusOverlayMaterial : nullptr);
+		if (!IsValid(Actor))
+		{
+			continue;
+		}
+
+		Actor->ForEachComponent<UMeshComponent>(false, [OverlayMaterial](UMeshComponent* MeshComponent)
+		{
+			MeshComponent->SetOverlayMaterial(OverlayMaterial);
+		});
 	}
 }
 

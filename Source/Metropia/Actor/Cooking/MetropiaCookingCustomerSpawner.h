@@ -1,4 +1,9 @@
 /*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 컴포넌트 참조 카테고리를 Components로 정리
+*/
+// @date 2026-10-23
+/*
 * [260922] 손님 스폰 시작 시 지속 시간을 전달하는 델리게이트 추가
 * [261005] 재고로 만들 수 있는 주문만 손님에게 배정하도록 주문 선택 조건 추가
 * [261006] 영업 종료 시점을 알리는 OnCustomerSpawnEndSignature 델리게이트 추가
@@ -17,6 +22,10 @@
 * [261021] 결과창의 영업 종료 버튼 후 재생할 레벨 시퀀스(RoundEndSequenceActor, GameSuccessSequenceActor) 추가
 * [261021] bSkipFirstVisitRestriction이 켜져 있으면 시작 시 가게 셔터도 비활성화
 * [261021] 요리 레벨 첫 방문이 아니면 시작 시 가게 셔터를 비활성화
+* [261022] 목표액 도달 시 셔터를 활성화하지 않고 완료 대기(bGameClearPending), 스포너 상호작용 시 GameSuccessSequenceActor 재생
+*          (StartGameClearSequence), 연출 종료 후 진행 정보 초기화.
+*          게임 완료 위젯은 시퀀스 이벤트가 ShowGameCompletedWidget으로 표시하고, 시퀀스가 없을 때만 코드가 표시
+* [261022] 게임 완료 대기 중 안내 문장을 GameClearGuideText("간판달기")로 바꿈(GetActiveGuideText)
 */
 
 #pragma once
@@ -27,6 +36,8 @@
 #include "GameFramework/Actor.h"
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MetropiaCookingCustomerSpawner.generated.h"
+
+class UQuestInteractionComponent;
 
 class UWidgetComponent;
 class AMetropiaTrainTrailActor;
@@ -81,7 +92,10 @@ class METROPIA_API AMetropiaCookingCustomerSpawner : public AActor, public IMetr
 {
 	GENERATED_BODY()
 	
-public:	
+public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UQuestInteractionComponent> QuestInteractionComponent;
+	
 	AMetropiaCookingCustomerSpawner();
 
 protected:
@@ -143,7 +157,24 @@ public:
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Sequence")
 	TObjectPtr<ALevelSequenceActor> RoundEndSequenceActor;
 
-	// 게임 성공 시 RoundEndSequenceActor 대신 재생할 레벨 시퀀스. 비어 있으면 RoundEndSequenceActor를 쓴다.
+	// 게임 완료가 확정되어 완료 연출을 기다리는 중인지 반환한다. 이 동안 셔터는 활성화되지 않고 영업도 시작되지 않는다.
+	UFUNCTION(BlueprintPure, Category="Cooking|Progress")
+	bool IsGameClearPending() const { return bGameClearPending; }
+
+	// 지금 상태에 맞는 안내 문장. 게임 완료 대기 중이면 GameClearGuideText, 아니면 GuideText.
+	const FText& GetActiveGuideText() const;
+
+	// 완료 대기 중 스포너와 상호작용하면 GameSuccessSequenceActor를 재생한다. 시퀀스를 재생할 수 없으면 바로 완료를 마무리한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Progress")
+	void StartGameClearSequence();
+
+	// 게임 완료 위젯을 표시한다. 완료 연출 시퀀스의 이벤트 트랙에서 원하는 시점에 호출한다.
+	// 시퀀스를 재생할 수 없을 때만 코드가 직접 호출한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Progress")
+	void ShowGameCompletedWidget();
+
+	// 게임 완료가 확정된 뒤 스포너와 상호작용하면 재생할 레벨 시퀀스. 셔터 활성화 이벤트는 넣지 않고,
+	// 게임 완료 위젯은 이벤트 트랙에서 ShowGameCompletedWidget으로 표시한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Sequence")
 	TObjectPtr<ALevelSequenceActor> GameSuccessSequenceActor;
 
@@ -251,16 +282,23 @@ private:
 	UFUNCTION()
 	void ShowResultWidget();
 
-	// 결과창의 영업 종료 버튼 클릭 시 호출된다. 종료 연출 시퀀스를 재생하고 없으면 바로 마무리한다.
+	// 결과창의 영업 종료 버튼 클릭 시 호출된다. 게임 완료면 셔터를 활성화하지 않고 완료 대기 상태로 두며,
+	// 아니면 종료 연출 시퀀스를 재생하고 없으면 바로 마무리한다.
 	UFUNCTION()
 	void HandleResultExit(bool bGameCompleted, int32 TotalMoney);
 
-	// 종료 연출 시퀀스의 종료/중단 시 호출된다. 중복 호출은 무시한다.
+	// 종료/완료 연출 시퀀스의 종료/중단 시 호출된다. 중복 호출은 무시한다.
 	UFUNCTION()
 	void HandleExitSequenceFinished();
 
-	// 종료 연출 없이 셔터를 활성화하고 필요하면 게임 완료 위젯을 표시한다.
+	// 지정한 시퀀스를 처음부터 재생한다. 재생할 수 없는 시퀀스(미지정, 이미 재생 중 등)면 false를 반환한다.
+	bool PlayExitSequence(ALevelSequenceActor* SequenceActor);
+
+	// 연출이 끝났을 때 마무리한다. 완료 대기 중이었다면 진행 정보를 초기화하고 완료 대기를 해제한다.
 	void FinishBusinessExit();
+
+	// 결과 위젯을 반환한다. 아직 없으면 화면에 올리지 않고 만든다. 로컬 플레이어나 위젯 클래스가 없으면 nullptr.
+	UMetropiaCookingResultWidget* GetOrCreateResultWidget();
 	void StopExitSequence();
 
 	// 플레이어를 ShutterTeleportPoint 위치로 옮긴다. 회전은 유지하고 이동 속도는 지운다.
@@ -314,7 +352,10 @@ private:
 	// 영업을 시작하면 켜지고, 영업 후 첫 셔터 활성화에서 플레이어를 순간이동시키며 꺼진다.
 	// 레벨 시작 시의 초기 활성화나 같은 영업의 중복 활성화(안전망)에서는 이동하지 않게 한다.
 	bool bShutterTeleportPending = false;
-	bool bPendingGameCompletedWidget = false;
+
+	// 게임 완료가 확정(UMetropiaGameProgressSubsystem::IsGameCompleted)되고 완료 연출을 아직 보지 않았으면 true.
+	// 레벨 시작 시에도 진행 정보에서 복원한다.
+	bool bGameClearPending = false;
 
 	// 재생 중인 종료 시퀀스 플레이어. 참조 프로퍼티가 바뀌어도 같은 플레이어를 정리하도록 보관한다.
 	UPROPERTY(Transient)
@@ -335,7 +376,12 @@ private:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Cooking|UI", meta=(AllowPrivateAccess=true))
 	FText GuideText;
 
+	// 게임 완료 대기 중(bGameClearPending) 안내 위젯에 표시할 문장. 이때의 상호작용은 완료 연출(간판달기)이다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Cooking|UI", meta=(AllowPrivateAccess=true))
+	FText GameClearGuideText;
+
 	// 안내 위젯에 키와 문장을 전달한다. WidgetClass가 BP_InteractionActionWidget 계열이 아니면 아무것도 하지 않는다.
+	// 문장은 게임 완료 대기 여부에 따라 달라지므로 그 상태가 바뀔 때마다 다시 호출한다.
 	void ApplyGuideContent();
 
 	UPROPERTY()

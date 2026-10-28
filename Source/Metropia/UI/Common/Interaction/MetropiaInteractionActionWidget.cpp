@@ -1,4 +1,8 @@
 /*
+* [261027] 숨김 전에 애니메이션을 정지하고 복원 큐를 즉시 반영
+* @date 2026-10-27
+*/
+/*
 * [261019] 키 이미지와 문장을 입력받아 표시하는 공용 상호작용 안내 위젯 구현
 * [261019] 외부 호출로 WBP의 위젯 애니메이션(Anim_Flash)을 재생해 점멸시키는 PlayFlash 구현
 * [261020] StopFlash 구현, 점멸이 끝나면 평소 모습으로 복원
@@ -11,7 +15,37 @@
 #include "CommonActionWidget.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/Texture2D.h"
+
+void UMetropiaInteractionActionWidget::SetVisibility(ESlateVisibility InVisibility)
+{
+	if (InVisibility == ESlateVisibility::Hidden || InVisibility == ESlateVisibility::Collapsed)
+	{
+		StopAllAnimations();
+		StopFlash();
+	}
+	Super::SetVisibility(InVisibility);
+}
+
+void UMetropiaInteractionActionWidget::SetComponentVisibility(UWidgetComponent* Component, bool bVisible)
+{
+	if (!IsValid(Component))
+	{
+		return;
+	}
+
+	// 컴포넌트 숨김은 UserWidget::SetVisibility를 호출하지 않으므로 별도로 처리한다.
+	if (!bVisible)
+	{
+		if (UMetropiaInteractionActionWidget* ActionWidget = Cast<UMetropiaInteractionActionWidget>(Component->GetUserWidgetObject()))
+		{
+			ActionWidget->StopAllAnimations();
+			ActionWidget->StopFlash();
+		}
+	}
+	Component->SetVisibility(bVisible);
+}
 
 void UMetropiaInteractionActionWidget::NativeConstruct()
 {
@@ -37,6 +71,8 @@ void UMetropiaInteractionActionWidget::StopFlash()
 	{
 		StopAnimation(Anim_Flash);
 	}
+	// 정지에 따른 RestoreState 평가가 숨김 이후 틱까지 밀리지 않도록 즉시 반영한다.
+	FlushAnimations();
 }
 
 float UMetropiaInteractionActionWidget::GetFlashDuration() const

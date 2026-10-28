@@ -1,4 +1,6 @@
 /*
+* [261026] 시간 없이 안내 문구만 띄우는 StartMessage, 도착 문구를 받는 ShowArrivalMessage 추가(KAN-1057)
+* @date 2026-10-26
 * [261014] 디자이너 위젯을 BindWidget으로 연결하고 C++ 생성·배치 제거
 * @date 2026-10-14
 * [261013] 엘리베이터 호출 대기시간과 도착 상태를 표시하는 탈출 타이머 추가
@@ -26,8 +28,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Escape Timer")
 	void StartCountdown(AMetropiaExitCallButtonActor* CallActor);
 
+	// 타이머 줄을 숨기고 아래 안내 박스에 문구만 띄운다. (지하철 호출 대기 등)
+	UFUNCTION(BlueprintCallable, Category="Escape Timer")
+	void StartMessage(const FText& Message);
+
 	UFUNCTION(BlueprintCallable, Category="Escape Timer")
 	void ShowArrival();
+
+	// 도착 문구를 지정해 초록색으로 띄우고 잠시 뒤 사라진다.
+	UFUNCTION(BlueprintCallable, Category="Escape Timer")
+	void ShowArrivalMessage(const FText& Message);
 
 	UFUNCTION(BlueprintCallable, Category="Escape Timer")
 	void CancelCountdown();
@@ -60,6 +70,7 @@ private:
 	void UpdateCountdown(double RemainingSeconds, bool bTimed);
 	void UpdateDigits(const FString& Value, const FLinearColor& Color);
 	void UpdateDangerBlend(float DeltaSeconds);
+	void SetTimerRowVisible(bool bVisible);
 
 	TWeakObjectPtr<AMetropiaExitCallButtonActor> SourceCallActor;
 	bool bCounting = false;

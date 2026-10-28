@@ -1,4 +1,10 @@
 /*
+* [261026] 지하철 호출 안내를 엘리베이터와 같은 탈출 타이머 박스에 표시(KAN-1057)
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 컴포넌트 참조 카테고리를 Components로 정리
+*/
+// @date 2026-10-23
+/*
 * [261006] 열차 호출 경고와 웨이브 완료 안내 문구 및 효과 행 설정 추가
 * [261006] 안내 문구 직접 보유를 문구 DT RowName 지정으로 변경
 * @date 2026-10-06
@@ -18,10 +24,13 @@
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MetropiaTrainCallButtonActor.generated.h"
 
+class UQuestInteractionComponent;
+
 class ALevelSequenceActor;
 class ULevelSequencePlayer;
 class AMetropiaEnemySpawnerActor;
 class AMetropiaTrainArea;
+class UMetropiaEscapeTimerWidget;
 /**
  * @brief TrainArea 엑터를 부르는 함수로 일정 시간 후 TrainArea가 온다.
  * @author 이성호
@@ -31,7 +40,10 @@ class METROPIA_API AMetropiaTrainCallButtonActor : public AActor, public IMetrop
 {
 	GENERATED_BODY()
 	
-public:	
+public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UQuestInteractionComponent> QuestInteractionComponent;
+	
 	AMetropiaTrainCallButtonActor();
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -69,6 +81,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Train|Notice")
 	FName TrainReadyEffectRow = TEXT("Ready");
 
+	// 호출 대기·도착 안내를 띄울 위젯. 엘리베이터와 같은 WBP_EscapeTimer를 기본으로 쓴다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Train|Notice")
+	TSubclassOf<UMetropiaEscapeTimerWidget> EscapeTimerWidgetClass;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Train|Wave", meta = (ClampMin = "0.0", Units = "s"))
 	float TrainArriveDelay = 2.f;
 	
@@ -84,6 +100,16 @@ public:
 	void PlayTrainOpen(bool isReverse);	
 	
 private:
+	// 화면 위쪽 안내 박스에 대기 문구를 띄운다. 이미 떠 있으면 새로 만든다.
+	void ShowTrainWaitingMessage(AActor* Interactor);
+	// 안내 박스에 열차 진입 문구를 띄운다. 박스가 없으면 만들어서 띄운다.
+	void ShowTrainReadyMessage(AActor* Interactor = nullptr);
+	UMetropiaEscapeTimerWidget* CreateEscapeTimer(AActor* Interactor);
+	void RemoveEscapeTimer();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMetropiaEscapeTimerWidget> EscapeTimerWidget;
+
 	void StartWaitingSequence();
 	void StopWaitingSequence();
 

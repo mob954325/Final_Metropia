@@ -18,6 +18,7 @@
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Net/UnrealNetwork.h"
 #include "NiagaraFunctionLibrary.h"
+#include "Metropia/Enemy/MetropiaEnemyPoolSubsystem.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -348,6 +349,27 @@ void AMetropiaEnemyPumpkin::CancelSelfDestruct()
 	}
 }
 
+void AMetropiaEnemyPumpkin::OnEnterPool()
+{
+	// 자폭으로 제거되는 경우 Explode가 bExplosionCommitted를 켠 채 온다. 다음 생에서 Die가 막히지 않게 모두 처음으로 돌린다.
+	CancelSelfDestruct();
+	GetWorldTimerManager().ClearTimer(ExplosionTimerHandle);
+	StopWarningEffects();
+	bExplosionCommitted = false;
+	bExplosionAttackPending = false;
+}
+
+void AMetropiaEnemyPumpkin::OnResetForReuse()
+{
+	bExplosionCommitted = false;
+	bExplosionAttackPending = false;
+	if (FuseStartServerTime >= 0.f)
+	{
+		FuseStartServerTime = -1.f;
+		ForceNetUpdate();
+	}
+}
+
 void AMetropiaEnemyPumpkin::Die_Implementation(AActor* SourceActor)
 {
 	if (bExplosionCommitted)
@@ -456,7 +478,8 @@ void AMetropiaEnemyPumpkin::Explode()
 	const FVector Origin = GetActorLocation();
 	MulticastPlayExplosionEffects(Origin);
 	ApplyExplosionDamage(Origin);
-	Destroy();
+	// 풀 적은 파괴하지 않고 풀로 돌려보낸다. 풀 적이 아니면 예전처럼 Destroy된다. ( 261022 )
+	UMetropiaEnemyPoolSubsystem::ReleaseOrDestroy(this);
 }
 
 void AMetropiaEnemyPumpkin::MulticastPlayExplosionEffects_Implementation(const FVector& Origin)
@@ -469,7 +492,9 @@ void AMetropiaEnemyPumpkin::MulticastPlayExplosionEffects_Implementation(const F
 
 	if (IsValid(ExplosionNiagaraSystem))
 	{
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ExplosionNiagaraSystem, Origin);
+		// 폭발은 반환값을 쓰지 않는 일회성 이펙트라 엔진 나이아가라 풀을 쓴다. ( 261022 )
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ExplosionNiagaraSystem, Origin, FRotator::ZeroRotator,
+			FVector(1.f), /*bAutoDestroy=*/true, /*bAutoActivate=*/true, ENCPoolMethod::AutoRelease);
 	}
 	if (!ExplosionSoundId.IsNone())
 	{

@@ -1,4 +1,6 @@
 /*
+* [261023] 지정 스택에 공통 시스템 대화상자를 표시하는 기능 추가
+* @date 2026-10-23
 * [260729] PlayConversation이 사용할 ConversationWidget 클래스 프로퍼티 추가
 * [260729] HandleConversationFinished와 ActiveConversationWidget 추가. 대사 종료 시 위젯을 내린다
 * [260921] 시스템 메뉴와 대화 제어 책임을 UMetropiaSystemWidgetController로 이동하고 UMG 스택 접근자만 유지
@@ -24,6 +26,7 @@
 #include "BaseWidget.generated.h"
 
 class UCommonActivatableWidgetStack;
+class UMetropiaSystemDialogWidget;
 
 UCLASS()
 class METROPIA_API UBaseWidget : public UCommonUserWidget
@@ -31,10 +34,17 @@ class METROPIA_API UBaseWidget : public UCommonUserWidget
 	GENERATED_BODY()
 
 public:
+	UBaseWidget(const FObjectInitializer& ObjectInitializer);
+	UMetropiaSystemDialogWidget* ShowSystemDialog(UCommonActivatableWidgetStack* InStack,
+		const FText& InMessage, FSimpleDelegate InConfirmed, FSimpleDelegate InCancelled = FSimpleDelegate());
+
 	UCommonActivatableWidgetStack* GetMenuWidgetStack() const;
 	UCommonActivatableWidgetStack* GetGameHUDWidgetStack() const;
 	
 protected:
+	UPROPERTY(EditDefaultsOnly, Category="Widget")
+	TSoftClassPtr<UMetropiaSystemDialogWidget> SystemDialogClass;
+
 	// 시스템 창 스택, 20
 	UPROPERTY(BlueprintReadOnly, meta = (BindWidget))
 	TObjectPtr<UCommonActivatableWidgetStack> WidgetStack_MenuStack;

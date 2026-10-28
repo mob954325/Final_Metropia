@@ -8,6 +8,7 @@
 class ACharacter;
 class UCableComponent;
 class UMaterialInstanceDynamic;
+enum class ENetworkSmoothingMode : uint8;
 
 UENUM(BlueprintType)
 enum class EMetropiaSpiderDescentPhase : uint8
@@ -124,6 +125,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spider|Ceiling", meta=(ClampMin="100.0", ToolTip="착지할 바닥을 찾기 위해 시작 위치에서 아래로 검사하는 최대 거리(cm)입니다."))
 	float FloorTraceDistance = 5000.f;
 
+	// 천장 대기 자세를 적용한 뒤 거미줄 시뮬레이션이 안정되도록 틱을 유지하는 시간(초)이며, 지나면 트리거 전까지 틱을 끕니다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spider|Ceiling", meta=(ClampMin="0.0", Units="s", ToolTip="천장 대기 자세를 적용한 뒤 거미줄 시뮬레이션이 안정되도록 틱을 유지하는 시간(초)이며, 지나면 트리거 전까지 틱을 끕니다."))
+	float HangingCableSettleTime = 1.f;
+
 	// 하강 중 몸통 머터리얼의 Opacity 페이드를 사용하며, 눈 발광은 변경하지 않습니다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Spider|Ceiling|Fade", meta=(ToolTip="하강 중 몸통 머터리얼의 Opacity 페이드를 사용하며, 눈 발광은 변경하지 않습니다."))
 	bool bUseDescentFade = true;
@@ -150,10 +155,14 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	UFUNCTION()
 	void OnRep_DescentState();
+	void EnterHangingIdle();
+	void LeaveHangingIdle();
+	void OnHangingCableSettled();
 	bool CacheOwnerComponents();
 	void SuspendMovement();
 	void RestorePresentation();
@@ -184,4 +193,7 @@ private:
 	ECollisionEnabled::Type OriginalCollision = ECollisionEnabled::QueryAndPhysics;
 	bool bOriginalPauseAnims = false;
 	bool bCached = false;
+	// 천장 대기 중에는 틱이 자세를 다시 덮어쓰지 않으므로 클라이언트 네트워크 스무딩이 메시를 건드리지 못하게 끈다.
+	TOptional<ENetworkSmoothingMode> OriginalSmoothingMode;
+	FTimerHandle HangingCableSettleTimer;
 };

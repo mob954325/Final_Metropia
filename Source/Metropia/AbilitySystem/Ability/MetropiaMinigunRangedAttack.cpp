@@ -5,6 +5,15 @@
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "TimerManager.h"
 
+UMetropiaMinigunRangedAttack::UMetropiaMinigunRangedAttack()
+{
+	// 맞히면 데미지 숫자를 2개로 나눠 보여 준다. 20이면 6~14 두 개(합 20). ( 261021 : KAN-1025 )
+	DamageNumberSplit.Count = 2;
+	DamageNumberSplit.MaxCount = 2;
+	DamageNumberSplit.MinRatio = 0.30f;
+	DamageNumberSplit.MaxRatio = 0.70f;
+}
+
 void UMetropiaMinigunRangedAttack::ActivateAbility(
 	const FGameplayAbilitySpecHandle Handle,
 	const FGameplayAbilityActorInfo* ActorInfo,

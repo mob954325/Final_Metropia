@@ -1,6 +1,7 @@
 #include "MetropiaEnemyGhost.h"
 
 #include "GameplayAbilitySpec.h"
+#include "TimerManager.h"
 #include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
 #include "Metropia/AbilitySystem/Ability/MetropiaDamageGameplayAbility.h"
 #include "Metropia/AbilitySystem/Ability/MetropiaGameplayAbility.h"
@@ -53,6 +54,23 @@ void AMetropiaEnemyGhost::Die_Implementation(AActor* SourceActor)
 	Super::Die_Implementation(SourceActor);
 	DeActiveInvisible();
 	ClearTimers();
+}
+
+void AMetropiaEnemyGhost::OnEnterPool()
+{
+	// 숨겨진 채 쉬므로 페이드 없이 어빌리티를 끝낸다. 투명 상태 태그는 EndAbility가 균형을 맞춰 뺀다.
+	if (AbilitySystemComponent && CachedInvisibleAbilityHandle.IsValid())
+	{
+		AbilitySystemComponent->CancelAbilityHandle(CachedInvisibleAbilityHandle);
+	}
+	ClearTimers();
+}
+
+void AMetropiaEnemyGhost::OnResetForReuse()
+{
+	// 어빌리티는 다시 부여하지 않으므로 BeginPlay에서 캐시한 핸들이 그대로 유효하다.
+	bCanInvisible = true;
+	TryCreateInvisibleTimer();
 }
 
 void AMetropiaEnemyGhost::CachingInvisibleAbility()

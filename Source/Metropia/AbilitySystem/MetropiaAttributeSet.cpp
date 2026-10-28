@@ -187,7 +187,7 @@ void UMetropiaAttributeSet::PostGameplayEffectExecute(const struct FGameplayEffe
 	if (Data.EvaluatedData.Attribute == GetIncomingDamageAttribute())
 	{
 		UE_VLOG_UELOG(Props.TargetAvatarActor, LogMetropiaCombat, Log, TEXT("IncomingDamage received: %f"), GetIncomingDamage());
-		HandleIncomingDamage(Props);
+		HandleIncomingDamage(Props, Data.EffectSpec);
 	}
 }
 
@@ -198,7 +198,7 @@ void UMetropiaAttributeSet::PostGameplayEffectExecute(const struct FGameplayEffe
  *				2. Health가 0 이하가 되면 CombatInterface를 통해 대상 캐릭터의 Die()를 호출합니다
  *				3. AttributeSet은 캐릭터 구현을 직접 몰라도 인터페이스만 보고 죽음 처리를 요청할 수 있습니다
  */
-void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props)
+void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props, const FGameplayEffectSpec& Spec)
 {
 	const float Damage = GetIncomingDamage();
 	SetIncomingDamage(0.f);
@@ -215,7 +215,16 @@ void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props)
 	const float NewHealth = GetHealth() - Damage;
 
 	SetHealth(FMath::Clamp(NewHealth, 0.f, GetMaxHealth()));
-	UBattleDamageWidget::ShowDamageOnActor(Props.TargetAvatarActor, Damage);
+	// 데미지 숫자 연출 ( 261021 : KAN-1025 )
+	// 헤드샷(치명타 존 적중)이면 빨간색·큰 글씨, 샷건/미니건처럼 분산 설정이 있는 무기면 숫자를 여러 개로 나눠 보여 준다.
+	// 체력 감소, 경직, 피격 이펙트는 이 데미지 한 번으로 그대로 처리한다.
+	const bool bCriticalHit = Spec.GetSetByCallerMagnitude(FMetropiaGameplayTags::Get().Damage_CriticalMultiplier, false, 1.f) > 1.f + KINDA_SMALL_NUMBER;
+	FMetropiaDamageNumberSplit DamageNumberSplit;
+	if (const AMetropiaProjectile* SourceProjectile = Cast<AMetropiaProjectile>(Props.EffectContextHandle.GetSourceObject()))
+	{
+		DamageNumberSplit = SourceProjectile->DamageNumberSplit;
+	}
+	UBattleDamageWidget::ShowDamageOnActor(Props.TargetAvatarActor, Damage, bCriticalHit, DamageNumberSplit);
 
 	// 넉백은 맞은 공격(무기/발사체/스킬)마다 다르다. OnHit/Die가 쓰도록 먼저 넘겨둔다. ( 260929 : KAN-799 )
 	if (AMetropiaEnemyCharacterBase* Enemy = Cast<AMetropiaEnemyCharacterBase>(Props.TargetCharacter))
@@ -223,7 +232,7 @@ void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props)
 		float KnockBackPower = 0.f;
 		FMetropiaAirKnockBack AirKnockBack;
 		ResolveKnockBackForEffect(Props.EffectContextHandle, KnockBackPower, AirKnockBack);
-		Enemy->SetIncomingKnockBack(KnockBackPower, AirKnockBack);
+		Enemy->SetIncomingKnockBack(KnockBackPower, AirKnockBack, Damage);
 	}
 
 	// 피격했지만 살아있으면 OnHit을 호출한다. 죽는 타격은 아래 Die() 분기로 처리된다. - OnHit 배선

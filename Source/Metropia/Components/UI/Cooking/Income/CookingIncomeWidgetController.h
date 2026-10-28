@@ -2,11 +2,8 @@
 * [260922] GameMode Money 구독 후 IncomeWidget에 반영하는 로직 구현
 * [260922] 캐싱 오브젝트를 TWeakObjectPtr로 변경
 * [260922] 별도 위젯 생성 대신 CookingMainWidget BindWidget 제어로 변경
-* @date 2026-09-22
 * [260929] 미니게임 시작 전엔 총 소지금, 시작 후엔 시작 시점 대비 현재 매출을 표시하도록 분기
-* @date 2026-09-29
 * [261006] 영업 종료 시 총 소지금 표시로 복귀, 소지금 조회를 GameProgressSubsystem으로 변경
-* @date 2026-10-06
 */
 
 // Fill out your copyright notice in the Description page of Project Settings.

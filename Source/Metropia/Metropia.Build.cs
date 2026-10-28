@@ -2,6 +2,7 @@
 * [260915] 발소리 Anim Modifier용 에디터 모듈 추가
 * [260915] 런타임 모듈의 Animation Modifier 의존성 분리
 * [261002] 결과창 영상 재생용 MediaAssets 의존성 추가
+* [261027] 배경 손님 Detour Crowd용 AIModule 의존성 명시
 * @date 2026-10-02
 */
 
@@ -43,6 +44,7 @@ public class Metropia : ModuleRules
 			"MovieScene",
 			"LevelSequence",
 			"NavigationSystem",
+			"AIModule", // 배경 손님 Detour Crowd 에이전트 ( 261027 )
 			"CableComponent"
 		});
 
@@ -58,7 +60,8 @@ public class Metropia : ModuleRules
 			"JsonUtilities",
 			"PlasticCheats",
 			"MovieSceneTracks",
-			"MediaAssets" // 결과창 경로 영상 재생 ( 261002 )
+			"MediaAssets", // 결과창 경로 영상 재생 ( 261002 )
+			"ProceduralMeshComponent" // 열차 창문 파괴 연출 ( 261026 )
 		});
 
 		// 에디터에서만 추가 될 플러그인 - 이창진
@@ -76,7 +79,10 @@ public class Metropia : ModuleRules
 				"PropertyEditor",
 				"SourceControl",
 				"ToolMenus",
-				"UnrealEd"
+				"UnrealEd",
+				// 애님 블루프린트 그래프 노드 편집(로컬 도구 MetropiaAnimGraphSetupLibrary) ( 261022 : KAN-1031 )
+				"AnimGraph",
+				"BlueprintGraph"
 			});
 		}
 

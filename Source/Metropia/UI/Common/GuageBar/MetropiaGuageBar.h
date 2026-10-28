@@ -43,6 +43,10 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void SetValue(float Value);
 
+	// 보간 없이 곧바로 값을 맞춘다. 풀에서 되살아난 적의 체력바처럼 "채워지는 모습"을 보이면 안 될 때 쓴다. ( 261022 )
+	UFUNCTION(BlueprintCallable)
+	void SetValueImmediate(float Value);
+
 	UFUNCTION(BlueprintPure)
 	float GetValue() const;
 

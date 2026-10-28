@@ -1,6 +1,7 @@
 /*
 * [261006] 보유 재고 개수 복제 및 아이콘 위젯 개수 표시 추가
 * [261020] 영업 라운드 중에만 상호작용 가능하도록 제한(IsInteractionAllowed, 영업 시작/종료 시 포커스 표시 갱신)
+* [261023] 재고 유무에 따라 레벨 배치 액터 배열(IngredientActors/RidActors)의 가시성 전환, 오버레이를 배열 액터에도 적용
 */
 #pragma once
 
@@ -10,6 +11,7 @@
 #include "MetropiaIngredientSpawner.generated.h"
 
 class AMetropiaCookingCustomerSpawner;
+class UMaterialInterface;
 
 /**
  * @brief 장사 레벨에서 사용하는 재료 스포너 입니다.
@@ -32,6 +34,14 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	EMeropiaCookingIngredientType IngredientType = EMeropiaCookingIngredientType::None;
+
+	// 재고가 있을 때만 보이는 레벨 배치 액터들. 레벨의 인스턴스에서 지정한다(스포너와 같은 레벨).
+	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category="Cooking|Spawner")
+	TArray<TObjectPtr<AActor>> IngredientActors;
+
+	// 재고가 없을 때만 보이는 레벨 배치 액터들(뚜껑 등). 레벨의 인스턴스에서 지정한다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category="Cooking|Spawner")
+	TArray<TObjectPtr<AActor>> RidActors;
 
 	// 원래 메시 위에 얇게 덮어 재고 소진 상태를 표시한다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|Spawner")
@@ -61,6 +71,11 @@ private:
 
 	void RefreshStockState();
 	void ApplyStockVisualState();
+
+	// 배열 액터의 렌더링 여부를 바꾼다. 콜리전은 건드리지 않는다.
+	static void SetActorsHidden(const TArray<TObjectPtr<AActor>>& Actors, bool bHidden);
+	// 배열 액터가 가진 모든 메시 컴포넌트에 오버레이 머터리얼을 적용한다.
+	static void SetActorsOverlay(const TArray<TObjectPtr<AActor>>& Actors, UMaterialInterface* OverlayMaterial);
 
 	// 아이콘 위젯(UMetropiaCookingStockIconWidget)에 현재 StockCount를 반영한다.
 	void RefreshStockCountWidget();

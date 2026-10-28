@@ -1,4 +1,10 @@
+/*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 중복 include 정리
+*/
+// @date 2026-10-23
 #include "MeropiaCookingStoveActor.h"
+#include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
@@ -18,6 +24,8 @@
 
 AMeropiaCookingStoveActor::AMeropiaCookingStoveActor()
 {
+	QuestInteractionComponent = CreateDefaultSubobject<UQuestInteractionComponent>(TEXT("QuestInteractionComponent"));
+
 	PrimaryActorTick.bCanEverTick = false;
 
 	SceneRoot = CreateDefaultSubobject<USceneComponent>("SceneRoot");
@@ -385,7 +393,11 @@ void AMeropiaCookingStoveActor::StartSteam()
 		SteamNiagaraTag,
 		SceneRoot,
 		NAME_None,
-		EffectPositionOffset);
+		EffectPositionOffset,
+		FRotator::ZeroRotator,
+		FVector(1.f),
+		EAttachLocation::KeepRelativeOffset,
+		/*bAllowPooling=*/false); // StopSteam이 DestroyComponent까지 하는 루프 이펙트다.
 }
 
 void AMeropiaCookingStoveActor::StopSteam()

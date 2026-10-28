@@ -1,22 +1,19 @@
 /*
+* [261027] 탄을 채우지 못하고 끊긴 장전은 장전 쿨다운도 지워 바로 다시 장전할 수 있게 함(KAN-1076)
+* [261026] HUD 위 장전 진행 표시(장전 중... N초) 제거, 조준선 게이지용 진행 정보만 기록(KAN-1057)
 * [260812] 장전 위젯 컨트롤러가 읽어갈 진행 정보 getter 추가
 */
 
 #include "MetropiaReloadAbility.h"
 
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
+#include "AbilitySystemComponent.h"
 #include "Animation/AnimMontage.h"
 #include "GameFramework/PlayerController.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Metropia/Character/MetropiaCharacter.h"
-#include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
-
-namespace MetropiaReloadProcess
-{
-	constexpr float TickInterval = 0.05f;
-}
 
 UMetropiaReloadAbility::UMetropiaReloadAbility()
 {
@@ -102,7 +99,21 @@ void UMetropiaReloadAbility::EndAbility(
 	bool bReplicateEndAbility,
 	bool bWasCancelled)
 {
-	StopReloadProcessHUD(true);
+	StopReloadProcessHUD();
+
+	// 탄을 채우지 못하고 끊긴 장전(구르기·수류탄 몽타주가 끊음 등)은 장전 쿨다운도 지운다. ( 261027 : KAN-1076 )
+	// 쿨다운(GA BP의 GE_ReloadAbilityCoolDown, 3초)은 시작할 때 걸리므로, 지우지 않으면 끊긴 뒤에도
+	// 시작부터 3초가 지날 때까지 R이 막혔다. 다 채운 장전의 쿨다운은 그대로 둔다.
+	if (bWasCancelled && !bReloadAppliedForCurrentActivation)
+	{
+		const FGameplayTagContainer* CooldownTags = GetCooldownTags();
+		UAbilitySystemComponent* AbilitySystemComponent = ActorInfo ? ActorInfo->AbilitySystemComponent.Get() : nullptr;
+		if (CooldownTags && !CooldownTags->IsEmpty() && AbilitySystemComponent)
+		{
+			AbilitySystemComponent->RemoveActiveEffectsWithGrantedTags(*CooldownTags);
+		}
+	}
+
 	bReloadAppliedForCurrentActivation = false;
 	if (AMetropiaCharacter* MetropiaCharacter = Cast<AMetropiaCharacter>(GetAvatarActorFromActorInfo()))
 	{
@@ -180,22 +191,6 @@ float UMetropiaReloadAbility::CalculateReloadDuration(float MontagePlayLength, f
 	return MontagePlayLength / PlayRate;
 }
 
-float UMetropiaReloadAbility::CalculateReloadProcessPercent(float Duration, float ElapsedTime)
-{
-	if (Duration <= 0.0f)
-	{
-		return 1.0f;
-	}
-
-	return FMath::Clamp(ElapsedTime / Duration, 0.0f, 1.0f);
-}
-
-int32 UMetropiaReloadAbility::CalculateReloadRemainingSeconds(float Duration, float ElapsedTime)
-{
-	const float RemainingTime = FMath::Max(0.0f, Duration - ElapsedTime);
-	return FMath::Max(0, FMath::CeilToInt(RemainingTime));
-}
-
 float UMetropiaReloadAbility::GetReloadProcessDuration() const
 {
 	return ReloadProcessDuration;
@@ -206,98 +201,17 @@ float UMetropiaReloadAbility::GetReloadProcessStartTime() const
 	return ReloadProcessStartTime;
 }
 
-UObject* UMetropiaReloadAbility::GetReloadProcessHUDContextObject() const
-{
-	const FGameplayAbilityActorInfo* ActorInfo = GetCurrentActorInfo();
-	APlayerController* PlayerController = ActorInfo ? ActorInfo->PlayerController.Get() : nullptr;
-	if (!IsValid(PlayerController) || !PlayerController->IsLocalController())
-	{
-		return nullptr;
-	}
-
-	return PlayerController;
-}
-
 void UMetropiaReloadAbility::StartReloadProcessHUD(float Duration)
 {
-	UObject* HUDContextObject = GetReloadProcessHUDContextObject();
-	if (!IsValid(HUDContextObject))
-	{
-		return;
-	}
-
-	UWorld* World = HUDContextObject->GetWorld();
-	if (!IsValid(World))
-	{
-		return;
-	}
-
-	StopReloadProcessHUD(false);
-
+	// [261026] HUD 위 "장전 중... N초" 진행 표시는 띄우지 않는다(KAN-1057).
+	// 조준선 장전 게이지(UMetropiaReloadWidgetController)가 읽을 진행 정보만 기록한다.
+	const UWorld* World = GetWorld();
 	ReloadProcessDuration = FMath::Max(0.0f, Duration);
-	ReloadProcessStartTime = World->GetTimeSeconds();
-
-	UMetropiaWidgetFunctionLibrary::UBattleMainWidget_ShowProcessWaiting(HUDContextObject, FText::FromString(TEXT("장전")));
-	UMetropiaWidgetFunctionLibrary::UBattleMainWidget_UpdateProcessWaiting(
-		HUDContextObject,
-		CalculateReloadProcessPercent(ReloadProcessDuration, 0.0f),
-		CalculateReloadRemainingSeconds(ReloadProcessDuration, 0.0f));
-
-	if (ReloadProcessDuration <= 0.0f)
-	{
-		return;
-	}
-
-	World->GetTimerManager().SetTimer(
-		ReloadProcessTimerHandle,
-		this,
-		&ThisClass::UpdateReloadProcessHUD,
-		MetropiaReloadProcess::TickInterval,
-		true);
+	ReloadProcessStartTime = IsValid(World) ? World->GetTimeSeconds() : 0.0f;
 }
 
-void UMetropiaReloadAbility::UpdateReloadProcessHUD()
+void UMetropiaReloadAbility::StopReloadProcessHUD()
 {
-	UObject* HUDContextObject = GetReloadProcessHUDContextObject();
-	UWorld* World = IsValid(HUDContextObject) ? HUDContextObject->GetWorld() : GetWorld();
-	if (!IsValid(World))
-	{
-		return;
-	}
-
-	if (!IsValid(HUDContextObject))
-	{
-		World->GetTimerManager().ClearTimer(ReloadProcessTimerHandle);
-		return;
-	}
-
-	const float ElapsedTime = FMath::Max(0.0f, World->GetTimeSeconds() - ReloadProcessStartTime);
-	UMetropiaWidgetFunctionLibrary::UBattleMainWidget_UpdateProcessWaiting(
-		HUDContextObject,
-		CalculateReloadProcessPercent(ReloadProcessDuration, ElapsedTime),
-		CalculateReloadRemainingSeconds(ReloadProcessDuration, ElapsedTime));
-
-	if (ElapsedTime >= ReloadProcessDuration)
-	{
-		World->GetTimerManager().ClearTimer(ReloadProcessTimerHandle);
-	}
-}
-
-void UMetropiaReloadAbility::StopReloadProcessHUD(bool bHideWidget)
-{
-	if (UWorld* World = GetWorld())
-	{
-		World->GetTimerManager().ClearTimer(ReloadProcessTimerHandle);
-	}
-
-	if (bHideWidget)
-	{
-		if (UObject* HUDContextObject = GetReloadProcessHUDContextObject())
-		{
-			UMetropiaWidgetFunctionLibrary::UBattleMainWidget_HideProcessWaiting(HUDContextObject);
-		}
-	}
-
 	ReloadProcessDuration = 0.0f;
 	ReloadProcessStartTime = 0.0f;
 }

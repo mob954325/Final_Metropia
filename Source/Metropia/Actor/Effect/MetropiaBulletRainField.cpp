@@ -95,8 +95,10 @@ void AMetropiaBulletRainField::Activate(
 	if (RainNiagaraTag.IsValid())
 	{
 		// 연출은 피해와 독립이다. 태그가 데이터애셋에 등록돼 있지 않아도 피해는 그대로 들어간다.
+		// 지속시간 뒤에 Deactivate로 직접 끄므로 컴포넌트를 들고 있다. 풀링하면 먼저 끝났을 때 남의 이펙트를 끌 수 있어 끈다.
 		RainComponent = UMetropiaNiagaraFunctionLibrary::SpawnNiagaraAttached(
-			this, RainNiagaraTag, GetRootComponent());
+			this, RainNiagaraTag, GetRootComponent(), NAME_None, FVector::ZeroVector, FRotator::ZeroRotator,
+			FVector(1.f), EAttachLocation::KeepRelativeOffset, /*bAllowPooling=*/false);
 
 		METROPIA_BULLETRAIN_LOG(TEXT("rain niagara tag=%s component=%s"),
 			*RainNiagaraTag.ToString(), *GetNameSafe(RainComponent));
@@ -186,7 +188,7 @@ void AMetropiaBulletRainField::SpawnImpactTick()
 
 	UNiagaraComponent* Spawned = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
 		this, ImpactEffect, Location, FRotator::ZeroRotator,
-		FVector(ImpactScale), /*bAutoDestroy=*/true);
+		FVector(ImpactScale), /*bAutoDestroy=*/true, /*bAutoActivate=*/true, ENCPoolMethod::AutoRelease);
 
 	++SpawnedImpactCount;
 

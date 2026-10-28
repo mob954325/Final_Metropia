@@ -659,6 +659,63 @@ bool FMetropiaCookingCustomerSpawnerLaterVisitShutterTest::RunTest(const FString
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerGameClearPendingTest,
+	"Metropia.Cooking.CustomerSpawner.CompletedGameKeepsShuttersInactiveAndInteractionPlaysClearSequence",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerGameClearPendingTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerTimingTests::FScopedTimingSession Fixture;
+	if (!TestNotNull(TEXT("Progress subsystem exists"), Fixture.Progress))
+	{
+		return false;
+	}
+	AMetropiaCookingShutterActor* Shutter = Fixture.World->SpawnActor<AMetropiaCookingShutterActor>();
+	Fixture.Spawner->ShutterActors.Add(Shutter);
+	// 첫 방문이면 셔터가 켜진 채 시작하지만, 게임 완료가 확정된 채 들어오면 켜지지 않아야 한다.
+	Fixture.Progress->RegisterCookingLevelVisit();
+	TestTrue(TEXT("Setup commits the game completion"), Fixture.Progress->TryCompleteGame(0));
+	Fixture.Spawner->GuideText = FText::FromString(TEXT("Start business"));
+	Fixture.Spawner->GameClearGuideText = FText::FromString(TEXT("Hang the signboard"));
+	TestEqual(TEXT("Guide shows the regular text before completion is pending"),
+		Fixture.Spawner->GetActiveGuideText().ToString(), TEXT("Start business"));
+
+	Fixture.Spawner->DispatchBeginPlay();
+	TestTrue(TEXT("A committed completion is restored as pending"), Fixture.Spawner->IsGameClearPending());
+	TestEqual(TEXT("Pending completion shows the signboard guide text"),
+		Fixture.Spawner->GetActiveGuideText().ToString(), TEXT("Hang the signboard"));
+	TestFalse(TEXT("Pending completion starts with the shutter inactive"), Shutter->IsShutterActive());
+
+	// 완료 대기 중에는 영업을 시작하지 못하고, 상호작용은 완료 연출로 연결된다.
+	Fixture.Spawner->StartSpawning();
+	TestFalse(TEXT("Pending completion blocks the business round"), Fixture.Spawner->bRoundActive);
+	AActor* Interactor = Fixture.World->SpawnActor<AActor>();
+	TestTrue(TEXT("Interaction is accepted while the completion is pending"),
+		Fixture.Spawner->TryWorldInteract_Implementation(Interactor));
+	TestFalse(TEXT("Interaction does not start a business round"), Fixture.Spawner->bRoundActive);
+	// 시퀀스가 지정되지 않았으므로 바로 마무리되어 완료 대기가 해제된다.
+	TestFalse(TEXT("Missing sequence finishes the completion immediately"), Fixture.Spawner->IsGameClearPending());
+	TestEqual(TEXT("Finished completion restores the regular guide text"),
+		Fixture.Spawner->GetActiveGuideText().ToString(), TEXT("Start business"));
+	TestFalse(TEXT("Completion sequence never activates the shutter by itself"), Shutter->IsShutterActive());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerShowGameCompletedWidgetTest,
+	"Metropia.Cooking.CustomerSpawner.ShowGameCompletedWidgetIsCallableWithoutResultWidgetOnScreen",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerShowGameCompletedWidgetTest::RunTest(const FString& Parameters)
+{
+	// 시퀀스 이벤트에서 호출하는 함수라 결과창이 화면에 없어도(레벨 재진입 등) 결과 위젯을 만들어 안전하게 동작해야 한다.
+	MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+	TestNull(TEXT("Result widget does not exist before the call"), Fixture.Spawner->ResultWidget.Get());
+	Fixture.Spawner->ShowGameCompletedWidget();
+	TestNotNull(TEXT("The call creates the result widget"), Fixture.Spawner->ResultWidget.Get());
+	TestFalse(TEXT("The result widget is not added to the viewport"), Fixture.Spawner->ResultWidget->IsInViewport());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerShutterBeginPlayOrderTest,
 	"Metropia.Cooking.CustomerSpawner.ShutterBeginPlayAfterSpawnerKeepsSpawnerDecision",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

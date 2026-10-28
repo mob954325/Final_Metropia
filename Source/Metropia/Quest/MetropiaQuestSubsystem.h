@@ -1,4 +1,5 @@
 /*
+* [261023] 수동 완료 타입으로 외부 완료 API 적용 대상 변경
 * [261001] 퀘스트 발급·달성 카운트 관리 서브시스템 추가
 * [261006] 퀘스트 목록·카운트 변경 알림 델리게이트(OnQuestUpdated) 추가
 * [261006] 퀘스트 발급 실패 시 PrintStringWithClass로 사유 출력
@@ -11,6 +12,7 @@
 // @date 2026-10-01
 // @date 2026-10-06
 // @date 2026-10-15
+// @date 2026-10-23
 #pragma once
 
 #include "CoreMinimal.h"
@@ -93,7 +95,7 @@ public:
 	// ITEM_COUNT 보유 수량을 셀 플레이어 인벤토리를 지정한다. 변경 이벤트를 구독하고 즉시 다시 계산한다.
 	void SetItemCountInventory(UInv_InventoryComponent* Inventory);
 
-	// 활성 INTERACT 퀘스트를 완료(true)/미완료(false)로 설정한다. 반환값은 요청 처리 성공 여부다.
+	// 활성 MANUAL(수동) 퀘스트를 완료(true)/미완료(false)로 설정한다. 반환값은 요청 처리 성공 여부다.
 	// 같은 값을 다시 설정해도 참을 반환하며, 실제 상태가 바뀔 때만 갱신 알림을 보낸다.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest")
 	bool SetQuestFinished(FName QuestId, bool bFinished);
@@ -117,6 +119,7 @@ public:
 	// 진행 중인 퀘스트의 현재/목표 카운트를 반환한다. 진행 중이 아니면 거짓.
 	// 목표 출력은 COUNT의 Count 또는 도달·전환의 1이다. 기존 BP 출력 핀 이름은 유지한다.
 	// [261015] INTERACT의 목표 출력도 1이다.
+	// [261023] MANUAL의 목표 출력도 1이다.
 	UFUNCTION(BlueprintPure, Category="Metropia|Quest")
 	bool GetQuestProgress(FName QuestId, int32& OutCurrentCount, int32& OutTargetCount) const;
 
@@ -139,6 +142,7 @@ private:
 
 	// 조건별 유효 목표값. COUNT는 Count, 도달·전환은 1이다.
 	// [261015] 외부에서 완료 여부를 설정하는 INTERACT도 1을 사용한다.
+	// [261023] 외부 완료 설정은 MANUAL로 분리했으며 목표값은 1이다.
 	// [261015] ITEM_COUNT·KILL_COUNT는 Count를 사용한다.
 	int32 GetRequiredCount(const FMetropiaQuestTableRow& Row) const;
 

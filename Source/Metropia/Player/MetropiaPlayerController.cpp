@@ -423,8 +423,7 @@ void AMetropiaPlayerController::RefreshEquippedWeaponVisual()
 
 		MetropiaCharacter->SetEquippedWeaponMesh(
 			WeaponMeshFragment->GetWeaponMesh(),
-			WeaponMeshFragment->GetAttachSocketName(),
-			WeaponMeshFragment->GetRelativeTransform());
+			WeaponMeshFragment->GetAttachSocketName());
 		return;
 	}
 

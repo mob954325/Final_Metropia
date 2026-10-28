@@ -1,4 +1,8 @@
 /*
+* [261023] 감마 버튼 이벤트 연결·해제 및 감마 설정 팝업 추가 처리
+* [261023] 옵션 종료 시 시스템 확인창 표시, 취소 시 옵션창과 미적용 선택 유지
+* [261023] Dirty 상태에서 Back을 누르면 적용 또는 버리기 확인창을 옵션 팝업 스택에 표시
+* @date 2026-10-23
 * [260922] UMetropiaSystemWidgetController에 있던 옵션 위젯 작동 로직을 전용 컨트롤러로 분리
 * [260922] 마스터 볼륨 조절과 뮤트 체크박스 처리 추가
 * [260922] 옵션 위젯이 닫히면 전투 조준 추적을 다시 켜도록 추가
@@ -6,11 +10,13 @@
 * [260930] 로비 버튼 클릭 시 LobbyLevel로 이동, 미지정이면 PrintStringWithClass로 오류 출력
 * [261002] 해상도·전체화면 변경 즉시 적용 제거, 변경 시 적용 버튼(Visible)을 눌러야 적용·저장
 * [261008] 전체화면 체크 시 적용 모드를 Fullscreen에서 WindowedFullscreen으로 변경
+* [261021] 인게임에서 옵션 위젯이 열려 있는 동안 게임 일시정지, 닫히면 재개 (KAN-1020)
 * @date 2026-09-22
 * @date 2026-09-23
 * @date 2026-09-30
 * @date 2026-10-02
 * @date 2026-10-08
+* @date 2026-10-21
 */
 
 #include "MetropiaOptionWidgetController.h"
@@ -21,6 +27,7 @@
 #include "Components/ComboBoxString.h"
 #include "Components/TextBlock.h"
 #include "DynamicRHI.h"
+#include "Engine/Engine.h"
 #include "GameFramework/GameUserSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
@@ -29,6 +36,8 @@
 #include "Metropia/Player/MetropiaPlayerController.h"
 #include "Metropia/Player/Intro/MetropiaIntroPlayerController.h"
 #include "Metropia/UI/Common/Option/MetropiaOptionWidget.h"
+#include "Metropia/UI/Common/Option/MetropiaGammaSettingsWidget.h"
+#include "Metropia/UI/Common/SystemDialog/MetropiaSystemDialogWidget.h"
 #include "Metropia/UI/Overlay/BaseWidget.h"
 #include "Metropia/UI/Overlay/OptionMenu/MetropiaOptionButton.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
@@ -79,7 +88,8 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 	UButton* InBackButton,
 	UButton* InLobbyButton,
 	UButton* InExitButton,
-	UMetropiaOptionButton* InApplyResolutionButton)
+	UMetropiaOptionButton* InApplyResolutionButton,
+	UButton* InGammaButton)
 {
 	UnbindOptionWidgetEvents();
 
@@ -93,6 +103,7 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 	OptionLobbyButton = InLobbyButton;
 	OptionExitButton = InExitButton;
 	OptionApplyResolutionButton = InApplyResolutionButton;
+	OptionGammaButton = InGammaButton;
 
 	bIsInitializingOption = true;
 	InitResolutionComboBox();
@@ -126,6 +137,11 @@ void UMetropiaOptionWidgetController::SetMasterVolume(const float InVolume)
 
 void UMetropiaOptionWidgetController::BindOptionWidgetEvents()
 {
+	if (UButton* GammaButton = OptionGammaButton.Get())
+	{
+		GammaButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleOptionGammaButtonClicked);
+	}
+
 	if (UMetropiaOptionWidget* Widget = OptionWidget.Get())
 	{
 		Widget->OnDeactivated().RemoveAll(this);
@@ -179,6 +195,11 @@ void UMetropiaOptionWidgetController::BindOptionWidgetEvents()
 
 void UMetropiaOptionWidgetController::UnbindOptionWidgetEvents()
 {
+	if (UButton* GammaButton = OptionGammaButton.Get())
+	{
+		GammaButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleOptionGammaButtonClicked);
+	}
+
 	if (UMetropiaOptionWidget* Widget = OptionWidget.Get())
 	{
 		Widget->OnDeactivated().RemoveAll(this);
@@ -586,9 +607,94 @@ void UMetropiaOptionWidgetController::HandleOptionMuteCheckStateChanged(const bo
 
 void UMetropiaOptionWidgetController::HandleOptionBackButtonClicked()
 {
+	RequestCloseOptionWidget();
+}
+
+void UMetropiaOptionWidgetController::HandleOptionGammaButtonClicked()
+{
+	UMetropiaOptionWidget* Widget = OptionWidget.Get();
+	if (!Widget || !Widget->IsActivated())
+	{
+		return;
+	}
+
+	UCommonActivatableWidgetStack* PopupStack = Widget->GetPopupWidgetStack();
+	if (!PopupStack || !Widget->GetGammaSettingsWidgetClass())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("GammaButtonClicked: Popup stack or gamma widget class is not set."));
+		return;
+	}
+
+	// 이미 열린 팝업 위에 중복으로 감마 설정을 추가하지 않는다.
+	if (PopupStack->GetActiveWidget())
+	{
+		return;
+	}
+
+	PopupStack->AddWidget<UMetropiaGammaSettingsWidget>(Widget->GetGammaSettingsWidgetClass());
+}
+
+void UMetropiaOptionWidgetController::RequestCloseOptionWidget()
+{
+	UMetropiaOptionWidget* Widget = OptionWidget.Get();
+	if (!Widget || !Widget->IsActivated()
+		|| (ActiveOptionDialog.IsValid() && ActiveOptionDialog->IsActivated()))
+	{
+		return;
+	}
+
+	if (!HasPendingDisplayChange())
+	{
+		CloseOptionWidget();
+		return;
+	}
+
+	UBaseWidget* BaseWidget = UMetropiaWidgetFunctionLibrary::GetBaseWidget(this);
+	if (!BaseWidget)
+	{
+		return;
+	}
+
+	const TWeakObjectPtr<UMetropiaOptionWidget> RequestedOption = Widget;
+	ActiveOptionDialog = BaseWidget->ShowSystemDialog(Widget->GetPopupWidgetStack(),
+		NSLOCTEXT("SystemDialog", "ApplyDisplayChanges", "변경사항을 적용시키겠습니까?"),
+		FSimpleDelegate::CreateWeakLambda(this, [this, RequestedOption]()
+		{
+			if (RequestedOption.IsValid() && OptionWidget == RequestedOption && RequestedOption->IsActivated())
+			{
+				HandleOptionApplyResolutionButtonClicked();
+				CloseOptionWidget();
+			}
+		}),
+		FSimpleDelegate::CreateWeakLambda(this, [this, RequestedOption]()
+		{
+			if (RequestedOption.IsValid() && OptionWidget == RequestedOption && RequestedOption->IsActivated())
+			{
+				DiscardPendingDisplayChange();
+				CloseOptionWidget();
+			}
+		}));
+}
+
+void UMetropiaOptionWidgetController::DiscardPendingDisplayChange()
+{
+	// 풀에 보관된 옵션창을 다시 열어도 버린 선택값이 남지 않게 한다.
+	TGuardValue<bool> InitializingGuard(bIsInitializingOption, true);
+	InitResolutionComboBox();
+	InitFullScreenCheckBox();
+	RefreshApplyResolutionButton();
+}
+
+void UMetropiaOptionWidgetController::CloseOptionWidget()
+{
+	if (UMetropiaSystemDialogWidget* Dialog = ActiveOptionDialog.Get())
+	{
+		Dialog->DeactivateWidget();
+	}
+	ActiveOptionDialog.Reset();
 	if (UMetropiaOptionWidget* Widget = OptionWidget.Get())
 	{
-		Widget->ResumeWidget_Implementation();
+		Widget->DeactivateWidget();
 	}
 }
 
@@ -605,21 +711,71 @@ void UMetropiaOptionWidgetController::HandleOptionLobbyButtonClicked()
 
 void UMetropiaOptionWidgetController::HandleOptionExitButtonClicked()
 {
-	if (UMetropiaOptionWidget* Widget = OptionWidget.Get())
+	UMetropiaOptionWidget* Widget = OptionWidget.Get();
+	if (!Widget || !Widget->IsActivated()
+		|| (ActiveOptionDialog.IsValid() && ActiveOptionDialog->IsActivated()))
 	{
-		Widget->QuitGame_Implementation();
+		return;
 	}
+
+	UBaseWidget* BaseWidget = UMetropiaWidgetFunctionLibrary::GetBaseWidget(this);
+	if (!BaseWidget)
+	{
+		return;
+	}
+
+	const TWeakObjectPtr<UMetropiaOptionWidget> RequestedOption = Widget;
+	ActiveOptionDialog = BaseWidget->ShowSystemDialog(Widget->GetPopupWidgetStack(),
+		NSLOCTEXT("SystemDialog", "ConfirmExit", "게임을 종료하시겠습니까?"),
+		FSimpleDelegate::CreateWeakLambda(this, [this, RequestedOption]()
+		{
+			if (RequestedOption.IsValid() && OptionWidget == RequestedOption && RequestedOption->IsActivated())
+			{
+				RequestedOption->QuitGame_Implementation();
+			}
+		}));
+	// 취소 콜백은 지정하지 않는다. 대화상자만 닫고 옵션 상태는 그대로 둔다.
+}
+
+void UMetropiaOptionWidgetController::HandleOptionWidgetActivated()
+{
+	// 장사·전투 레벨에서 ESC로 연 설정창은 게임을 멈춘다. 이미 다른 이유로 멈춰 있으면 건드리지 않는다.
+	if (!IsInGamePlayerController() || UGameplayStatics::IsGamePaused(this))
+	{
+		return;
+	}
+
+	bPausedByOptionWidget = UGameplayStatics::SetGamePaused(this, true);
+}
+
+bool UMetropiaOptionWidgetController::IsInGamePlayerController() const
+{
+	return !Cast<AMetropiaIntroPlayerController>(GetOwner());
 }
 
 void UMetropiaOptionWidgetController::HandleOptionWidgetDeactivated()
 {
+	// 외부에서 옵션창을 내린 경우에도 그 옵션창의 확인창을 함께 정리한다.
+	if (UMetropiaSystemDialogWidget* Dialog = ActiveOptionDialog.Get())
+	{
+		Dialog->DeactivateWidget();
+	}
+	ActiveOptionDialog.Reset();
+
+	// 옵션창을 열 때 건 일시정지를 푼다.
+	if (bPausedByOptionWidget)
+	{
+		bPausedByOptionWidget = false;
+		UGameplayStatics::SetGamePaused(this, false);
+	}
+
 	// 옵션창을 열 때 꺼둔 전투 조준 추적을 되돌린다.
 	// 전투 캐릭터가 없는 인트로 화면에서는 내부에서 무시된다.
 	UMetropiaWidgetFunctionLibrary::SetCombatChaseComponent(this, true);
 
 	// 타이틀 화면(AMetropiaIntroPlayerController)은 UI 전용 입력을 유지해야 하므로
 	// 인게임 PC일 때만 GameAndUI로 되돌려 마우스 클릭이 게임으로 다시 전달되게 한다.
-	if (Cast<AMetropiaIntroPlayerController>(GetOwner()))
+	if (!IsInGamePlayerController())
 	{
 		return;
 	}

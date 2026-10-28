@@ -1,4 +1,14 @@
 /*
+* [261021] HUD 공통 객체로 호버·사운드·서빙을 연결하고 기존 BP 호버 애니메이션 바인딩
+* @date 2026-10-21
+*/
+
+/*
+* [261021] 주문 엔트리·독립 서빙 버튼 바인딩과 전용 모델·연출 상태 제거
+* @date 2026-10-21
+*/
+
+/*
 * [261020] 손님 번호 TextBlock_CustomerNumber의 BindWidget 및 갱신 함수 추가
 * @date 2026-10-20
 */
@@ -43,19 +53,19 @@
 
 class AMeropiaCookingPlayerController;
 class AMetropiaCookingCustomerCharacter;
-class UMetropiaOrderEntryWidget;
-class UOrderEntryObject;
 class UImage;
 class UWidgetAnimation;
 class UTextBlock;
 class UMetropiaThrottleBarWidget;
-class UMetropiaServeButtonWidget;
+class UOrderInteractionController;
+class URetainerBox;
 
 DECLARE_MULTICAST_DELEGATE(FOnCustomerOrderHidden);
 
 /**
  * @brief 주문 아이콘 클릭을 해당 손님의 음식 서빙 요청으로 연결한다.
  * @details 손님의 주문 내용은 하위 UMetropiaOrderEntryWidget(OrderEntryWidget)으로 표시한다.
+ * @details [261021] 엔트리 연결을 제거하고 음식 아이콘·인내심 게이지·손님 번호를 직접 갱신한다.
  * @author 이성호, 강성근
  */
 UCLASS()
@@ -71,6 +81,7 @@ public:
 	AMetropiaCookingCustomerCharacter* GetCustomer() const;
 
 	/* @Briefs 손님의 현재 주문(음식·재료)으로 엔트리 위젯을 다시 채운다. 손님의 SetOrder 이후에 호출한다. */
+	// [261021] 현재 주문의 음식 아이콘·인내심 게이지·손님 번호를 갱신한다.
 	UFUNCTION(BlueprintCallable, Category="Cooking|Customer|Order")
 	void RefreshOrder();
 
@@ -80,9 +91,12 @@ public:
 	void ShowOrder();
 	void HideOrder();
 	FOnCustomerOrderHidden OnOrderHidden;
+	void ApplyOrderHovered(bool bHovered);
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
@@ -100,8 +114,7 @@ protected:
 
 	// 주문 목록(HUD)과 같은 엔트리 위젯을 손님 머리 위에서도 쓴다.
 	// [261016] 원형 아이콘에서는 제거하며 기존 엔트리를 쓰는 BP만 선택적으로 연결한다.
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
-	TObjectPtr<UMetropiaOrderEntryWidget> OrderEntryWidget;
+	// [261021] 기존 엔트리 선택 바인딩도 제거했다.
 
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
 	TObjectPtr<UTextBlock> TextBlock_CustomerNumber;
@@ -112,31 +125,36 @@ protected:
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
 	TObjectPtr<UMetropiaThrottleBarWidget> ThrottleBar_Patience;
 
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
-	TObjectPtr<UMetropiaServeButtonWidget> WBP_ServeButton;
-
 	// 주문이 표시될 때(ShowOrder) 재생한다. BP에 같은 이름의 애니메이션이 없으면 건너뛴다.
 	UPROPERTY(BlueprintReadOnly, Transient, meta=(BindWidgetAnimOptional))
 	TObjectPtr<UWidgetAnimation> Anim_Popup;
 
+	UPROPERTY(BlueprintReadOnly, Transient, meta=(BindWidgetAnimOptional))
+	TObjectPtr<UWidgetAnimation> Anim_Hover;
+
+	UPROPERTY(BlueprintReadOnly, Transient, meta=(BindWidgetAnimOptional))
+	TObjectPtr<UWidgetAnimation> Anim_Unhover;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
+	TObjectPtr<URetainerBox> RetainerBox_Outline;
+
 private:
+	void RegisterInteraction();
+	void UnregisterInteraction();
+	TWeakObjectPtr<UOrderInteractionController> InteractionController;
+	bool bOrderHovered = false;
+
 	AMeropiaCookingPlayerController* GetCookingPlayerController() const;
 	bool HasHeldFood() const;
 	void RefreshInteractionState();
-	int32 RefreshCustomerNumber();
-	void HandlePresentationFinished(bool bExitAnimation);
-
-	UFUNCTION()
-	void HandleServeButtonClicked();
+	void RefreshCustomerNumber();
 
 	bool bOrderShown = false;
-	bool bPresentationTransitioning = false;
 	bool bOrderPressed = false;
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<AMetropiaCookingCustomerCharacter> Customer;
 
 	// 엔트리 위젯에 넘긴 주문 모델. 재료 모델까지 GC되지 않게 여기서 붙들고 있는다.
-	UPROPERTY(Transient)
-	TObjectPtr<UOrderEntryObject> OrderEntry;
+	// [261021] 엔트리 연결과 함께 해당 모델 보관을 제거했다.
 };

@@ -1,4 +1,9 @@
 /*
+* [261027] 영업 종료 후 소지품·점멸 상태와 무관하게 버리기 안내 숨김
+* [261027] 모든 안내 숨김 경로에서 애니메이션 정지·복원을 먼저 완료
+* @date 2026-10-27
+*/
+/*
 * [261019] 아이템을 들고 있을 때 쓰레기통 위에 "G 버리기" 안내 위젯(WidgetComponent) 표시
 * [261019] 아이템을 버릴 때 안내 위젯 점멸 트리거 추가
 * @date 2026-10-19
@@ -13,6 +18,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
@@ -198,6 +205,8 @@ void AMetropiaTrashCanActor::RefreshPromptHeldComponent()
 	// 같은 컴포넌트를 계속 가리키면 아무것도 하지 않는다. 타이머가 자주 호출하기 때문이다.
 	if (HeldComponent == PromptHeldComponent.Get())
 	{
+		// 소지품이 그대로여도 영업 상태 전환은 안내에 반영한다.
+		RefreshPromptVisibility();
 		return;
 	}
 
@@ -228,7 +237,16 @@ void AMetropiaTrashCanActor::RefreshPromptVisibility()
 
 	const UWorld* World = GetWorld();
 	const bool bFlashing = IsValid(World) && World->GetTimeSeconds() < PromptFlashEndTime;
-	PromptWidget->SetVisibility(bFlashing || (PromptHeldComponent.IsValid() && PromptHeldComponent->IsHolding()));
+	const AMetropiaCookingCustomerSpawner* CustomerSpawner = Cast<AMetropiaCookingCustomerSpawner>(
+		UGameplayStatics::GetActorOfClass(this, AMetropiaCookingCustomerSpawner::StaticClass()));
+	const bool bRoundAllowed = !IsValid(CustomerSpawner) || CustomerSpawner->IsRoundActive();
+	if (!bRoundAllowed)
+	{
+		PromptFlashEndTime = 0.f;
+		GetWorldTimerManager().ClearTimer(PromptFlashEndTimer);
+	}
+	UMetropiaInteractionActionWidget::SetComponentVisibility(PromptWidget, bRoundAllowed
+		&& (bFlashing || (PromptHeldComponent.IsValid() && PromptHeldComponent->IsHolding())));
 }
 
 void AMetropiaTrashCanActor::PlayPromptFlash()
@@ -246,8 +264,8 @@ void AMetropiaTrashCanActor::PlayPromptFlash()
 	// 마지막 아이템을 버리면 곧바로 숨겨지므로 점멸이 끝난 뒤에 숨기도록 시간을 건다.
 	const float FlashDuration = ActionWidget->GetFlashDuration();
 	PromptFlashEndTime = World->GetTimeSeconds() + FlashDuration;
-	PromptWidget->SetVisibility(true);
 	World->GetTimerManager().SetTimer(PromptFlashEndTimer, this, &ThisClass::RefreshPromptVisibility, FlashDuration, false);
+	RefreshPromptVisibility();
 }
 
 void AMetropiaTrashCanActor::RefreshFocusHighlight()

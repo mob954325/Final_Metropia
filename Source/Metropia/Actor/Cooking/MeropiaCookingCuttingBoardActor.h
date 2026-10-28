@@ -1,4 +1,10 @@
 /*
+* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
+* [261023] 컴포넌트 참조 카테고리를 Components로 정리
+* [261023] 도마 위에 놓이는 아이템 크기(PlacedItemScale) 설정 추가
+*/
+// @date 2026-10-23
+/*
 * [261013] 도마 연타 가이드 표시 및 상호작용 점등 연결 추가
 * @date 2026-10-13
 * [261016] 재료를 놓은 순간부터 썰기가 끝날 때까지 플레이어 이동 잠금(bLockPlayerMovementWhileChopping) 추가
@@ -20,6 +26,8 @@
 #include "Metropia/Interface/MeropiaCookingItemReceiverInterface.h"
 #include "Metropia/Interface/MeropiaCookingProgressProviderInterface.h"
 #include "MeropiaCookingCuttingBoardActor.generated.h"
+
+class UQuestInteractionComponent;
 
 class UMeropiaCookingHeldItemComponent;
 class USphereComponent;
@@ -51,6 +59,9 @@ class METROPIA_API AMeropiaCookingCuttingBoardActor : public AActor, public IMet
 	GENERATED_BODY()
 
 public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UQuestInteractionComponent> QuestInteractionComponent;
+
 	AMeropiaCookingCuttingBoardActor();
 
 	UFUNCTION(BlueprintPure, Category="Cooking|CuttingBoard")
@@ -173,6 +184,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CuttingBoard")
 	FVector ItemPositionOffset; // CuttingBoardMesh에 올라올 아이템 오프셋 값
 
+	// 도마 위에 놓인 아이템의 크기. 서버에서만 적용되며, 스폰되는 김밥과 교체 완성품은 스폰 transform으로
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|CuttingBoard")
+	FVector PlacedItemScale = FVector(0.5f, 0.5f, 0.5f);
+
 	UPROPERTY(VisibleAnywhere, Category="Cooking|CuttingBoard")
 	TObjectPtr<UMeropiaCookingProgressWidgetComponent> ProgressWidget;
 
@@ -225,6 +240,9 @@ private:
 	bool bIsFocused = false;
 
 	void PutActorOnItemPositionOffset(AMeropiaCookingItemActor* ItemACtor);
+	// PlacedItemScale로 스폰한다. 스폰 스케일이 아이템 원본 스케일로 저장되므로 OriginalScale로 되돌려 둔다.
+	AMeropiaCookingItemActor* SpawnPlacedItem(TSubclassOf<AMeropiaCookingItemActor> ItemClass,
+		const FTransform& BaseTransform, const FVector& OriginalScale) const;
 	bool TryAcceptRawIngredient(AActor* ItemActor);
 	void AdvanceChopProgress(AActor* Interactor);
 	void CompleteChop(AActor* Interactor); // 마지막 타격 뒤 완성품 전달. 지연이 없으면 즉시, 있으면 타이머가 호출한다.

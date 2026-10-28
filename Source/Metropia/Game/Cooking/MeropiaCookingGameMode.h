@@ -1,4 +1,5 @@
 /*
+* [261022] 게임 완료 확정과 진행 초기화를 분리(TryCompleteGameAfterBusiness / FinishGameCompletion)
 * [261020] 플레이 테스트용 재료 재고 999 채우기 옵션(bUnlimitedIngredientStock) 추가
 * [261020] 요리 레벨의 상호작용 DT 초기화 컴포넌트(InteractionDataInitializerComponent) 제거
 * [261016] 주문 UI에서 카탈로그의 요리 이름을 조회하는 함수 추가
@@ -69,8 +70,13 @@ public:
 	UFUNCTION(BlueprintPure, Category="Cooking|Progress")
 	int32 GetCompletionTargetMoney() const { return CompletionTargetMoney; }
 
-	// 결과창의 영업 종료 버튼에서 호출해 게임 완료를 확정한다.
+	// 결과창의 영업 종료 버튼에서 호출해 게임 완료를 확정한다. 소지금과 진행 정보는 유지하며,
+	// 완료 연출이 끝난 뒤 FinishGameCompletion으로 초기화한다.
 	bool TryCompleteGameAfterBusiness();
+
+	// 완료 연출이 끝났을 때 호출해 소지금과 진행 정보를 새 게임 상태로 초기화한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Progress")
+	void FinishGameCompletion();
 
 	UFUNCTION(BlueprintPure, Category="Cooking|Money")
 	int32 FindItemPrice(FName ItemId) const;

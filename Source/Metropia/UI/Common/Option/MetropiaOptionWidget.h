@@ -1,9 +1,14 @@
 /*
+* [261023] 감마 버튼 바인딩과 팝업에 표시할 감마 위젯 클래스 설정 추가
+* [261023] 옵션 내부 팝업 스택 바인딩 및 뒤로가기를 변경사항 확인 경로로 통합
+* @date 2026-10-23
 * [260922] 해상도·전체화면·버튼 작동 로직을 UMetropiaSystemWidgetController로 이동. View는 BindWidget과 SetVisibility만 유지
 * [260922] 옵션 작동 로직을 UMetropiaOptionWidgetController로 재이동(전용 컨트롤러로 분리)
 * [261002] 해상도·전체화면 적용 버튼(Widget_ApplyResolution) BindWidgetOptional 추가
+* [261021] 활성화 시 컨트롤러에 알려 인게임 일시정지, ESC(CommonUI 뒤로가기)로 닫히게 함 (KAN-1020)
 * @date 2026-09-22
 * @date 2026-10-02
+* @date 2026-10-21
 */
 
 #pragma once
@@ -21,6 +26,8 @@ class UBaseWidget;
 class UCheckBox;
 class UComboBoxString;
 class UAnalogSlider;
+class UCommonActivatableWidgetStack;
+class UMetropiaGammaSettingsWidget;
 
 /**
  * @class : 해상도·전체화면을 설정하는 옵션 위젯
@@ -35,6 +42,8 @@ class METROPIA_API UMetropiaOptionWidget : public UCommonActivatableWidget,
 	GENERATED_BODY()
 
 public:
+	UMetropiaOptionWidget(const FObjectInitializer& ObjectInitializer);
+
 	virtual void NativeConstruct() override;
 
 	virtual void ResumeWidget_Implementation() override;
@@ -42,8 +51,19 @@ public:
 
 	void SetLobbyButtonVisibility(const ESlateVisibility& InVisibility);
 	void SetExitButtonVisibility(const ESlateVisibility& InVisibility);
+	UCommonActivatableWidgetStack* GetPopupWidgetStack() const { return WidgetStack_Popup; }
+	TSubclassOf<UMetropiaGammaSettingsWidget> GetGammaSettingsWidgetClass() const { return GammaSettingsWidgetClass; }
 
 protected:
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Widget")
+	TSubclassOf<UMetropiaGammaSettingsWidget> GammaSettingsWidgetClass;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
+	TObjectPtr<UMetropiaOptionButton> Widget_Gamma;
+
+	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
+	TObjectPtr<UCommonActivatableWidgetStack> WidgetStack_Popup;
+
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
 	TObjectPtr<UComboBoxString> ComboBoxString_Resolution;
 
@@ -74,5 +94,7 @@ protected:
 	TObjectPtr<UCheckBox> CheckBox_Mute;
 
 private:
+	virtual bool NativeOnHandleBackAction() override;
+	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
 };

@@ -99,6 +99,14 @@ void UMetropiaMouseBeam::UpdateBeam()
 		return;
 	}
 
+	// 구르는 동안(구르기 자세가 블렌드 아웃되는 동안 포함)은 레이저를 끈다. 구르기 모션의 총이 엉뚱한 쪽을 가리켜
+	// 레이저가 이상하게 꺾였다. 구르기가 끝나고 조준 중이면 다음 프레임에 다시 켜진다. ( 261024 : KAN-1049 )
+	if (const AMetropiaCharacter* RollingCharacter = Cast<AMetropiaCharacter>(GetOwner()); RollingCharacter && RollingCharacter->IsRollingVisually())
+	{
+		DeactivateBeam();
+		return;
+	}
+
 	CreateBeamComponent();
 	if (!BeamComponent)
 	{
@@ -138,7 +146,8 @@ void UMetropiaMouseBeam::UpdateBeam()
 		{
 			bInsideNoAimZone = ComputeInsideNoAimZone(bInsideNoAimZone, CursorDistance, CurvedAimCharacter->GetMinAimDistance(), NoAimZoneHysteresis);
 		}
-		if (bInsideNoAimZone)
+		// 조준 Control Rig가 총구를 레이저 목표에 직접 맞추는 동안은 숨기지 않는다. 조준 중에는 레이저가 항상 보여야 한다. ( KAN-1031 )
+		if (bInsideNoAimZone && !CurvedAimCharacter->IsWeaponAimRigDriving())
 		{
 			DeactivateBeam();
 			return;
@@ -204,7 +213,8 @@ void UMetropiaMouseBeam::UpdateBeam()
 	//
 	// 커서가 멀면 위아래 꺾임만 본다. 멀리 겨눈 채 마우스를 빨리 돌리면 몸이 따라오는 동안 총열이 좌우로 잠깐 늦어
 	// 그 어긋남만으로 레이저가 꺼졌다. 땅으로 꽂히는 꺾임은 위아래 차이라 이렇게 해도 그대로 막힌다.
-	if (CurvedAimCharacter && CurvedAimCharacter->ShouldUseAimPose() && FMath::IsNearlyZero(CurvedAimCharacter->GetAimPitchOffset()))
+	if (CurvedAimCharacter && CurvedAimCharacter->ShouldUseAimPose() && FMath::IsNearlyZero(CurvedAimCharacter->GetAimPitchOffset())
+		&& !CurvedAimCharacter->IsWeaponAimRigDriving())
 	{
 		FVector BarrelForward;
 		if (CurvedAimCharacter->GetWeaponBarrelWorldForward(BarrelForward))
@@ -242,13 +252,46 @@ void UMetropiaMouseBeam::UpdateBeam()
 		OffBarrelSeconds = 0.f;
 	}
 
+	// 조준 Control Rig가 총을 들고 있으면 레이저는 실제 총열 방향으로 쏜다. 몸이 커서를 따라 도는 중(빠르게 돌릴 때)에도
+	// 레이저가 총에서 떨어지거나 사라지지 않고 항상 총구에서 나간다. 길이는 커서까지 거리. ( KAN-1031 )
+	if (CurvedAimCharacter && CurvedAimCharacter->IsWeaponAimRigDriving())
+	{
+		// 총열 = 무기 원점 -> 총구(무기 공간 수평 성분). 조준 리그가 맞추는 축과 같다(총구 소켓 회전은 무기마다 제각각이라 쓰지 않는다).
+		const FVector MuzzleLocal = WeaponComponent->GetSocketTransform(MuzzleSocketName, RTS_Component).GetLocation();
+		const FVector BarrelLocal = FVector(MuzzleLocal.X, MuzzleLocal.Y, 0.f).GetSafeNormal();
+		if (!BarrelLocal.IsNearlyZero())
+		{
+			// 총 포즈가 조준 방향을 아직 못 따라온 프레임(몸이 한 번에 크게 돌 때)에는 총열 대신 조준 방향 쪽으로 섞는다. ( 261027 : KAN-1086 )
+			// 벗어난 각도에 따라 서서히 섞는다(1/3 각도 이하면 총열 그대로, 기준 각도 이상이면 조준 방향). 한 번에 갈아 끼우면 경계에서 레이저가 틱 튀었다.
+			const FVector BarrelDirection = WeaponComponent->GetComponentTransform().TransformVectorNoScale(BarrelLocal).GetSafeNormal();
+			const FVector BarrelFlat = BarrelDirection.GetSafeNormal2D();
+			const FVector AimFlat = BeamDirection.GetSafeNormal2D();
+			float AimBlend = 0.f;
+			if (!BarrelFlat.IsNearlyZero() && !AimFlat.IsNearlyZero() && MaxRigBarrelBeamDeviationDegrees > 0.f)
+			{
+				const float DeviationDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(BarrelFlat, AimFlat), -1.f, 1.f)));
+				AimBlend = FMath::SmoothStep(MaxRigBarrelBeamDeviationDegrees / 3.f, MaxRigBarrelBeamDeviationDegrees, DeviationDegrees);
+			}
+			const FVector BlendedDirection = FMath::Lerp(BarrelDirection, BeamDirection, AimBlend).GetSafeNormal();
+			if (!BlendedDirection.IsNearlyZero())
+			{
+				BeamDirection = BlendedDirection;
+			}
+		}
+	}
+
 	// 레이저는 커서에서 끝난다. 바닥이 아래 탄 채널을 막지 않아, 자르지 않으면 커서를 지나 땅을 뚫고 나갔다. ( KAN-944 )
 	// 캐릭터면 그 목표점까지만 뻗는다. 목표점은 카메라→커서 광선 위라 화면상 커서에서 끝난다.
 	// 캐릭터가 아니면 커서 광선과 가장 가까운 곳에서 자른다. 커서 광선은 셰이크를 뺀 시점의 것이다.
 	float BeamLength = BeamRange;
 	if (bHasCurvedTarget)
 	{
-		BeamLength = FMath::Min(BeamLength, static_cast<float>(FVector::Dist(BeamStart, CurvedTarget)));
+		// 조준 리그를 쓰는 무기는 커서에서 끊지 않고 일직선으로 쭉(벽까지) 뻗는다(기획). ( 261023 : KAN-1031 )
+		if (!(CurvedAimCharacter && CurvedAimCharacter->IsWeaponAimRigDriving()))
+		{
+			BeamLength = FMath::Min(BeamLength, static_cast<float>(FVector::Dist(BeamStart, CurvedTarget)));
+			BeamLength = FMath::Max(BeamLength, 80.f);
+		}
 	}
 	else
 	{
@@ -279,6 +322,12 @@ void UMetropiaMouseBeam::UpdateBeam()
 		if (World->LineTraceSingleByChannel(BeamHit, BeamStart, BeamEnd, ECC_Projectile, QueryParams))
 		{
 			BeamEnd = BeamHit.ImpactPoint;
+		}
+		// 일부 벽·방벽은 탄 채널을 막지 않아 레이저가 뚫고 나갔다. 눈에 보이는 물체(Visibility)로도 재서 더 가까운 곳에서 멈춘다. ( 261023 : KAN-1031 )
+		FHitResult VisibleHit;
+		if (World->LineTraceSingleByChannel(VisibleHit, BeamStart, BeamEnd, ECC_Visibility, QueryParams))
+		{
+			BeamEnd = VisibleHit.ImpactPoint;
 		}
 	}
 
@@ -582,4 +631,9 @@ bool UMetropiaMouseBeam::IsOwnerLocallyControlled() const
 {
 	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
 	return OwnerPawn && OwnerPawn->IsLocallyControlled();
+}
+
+bool UMetropiaMouseBeam::IsBeamVisible() const
+{
+	return BeamComponent && BeamComponent->IsActive() && BeamComponent->IsVisible();
 }

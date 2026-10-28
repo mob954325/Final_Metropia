@@ -43,7 +43,11 @@ public:
 protected:
 	virtual void Die_Implementation(AActor* SourceActor) override;
 	virtual void OnTryAttack() override;
-	
+
+	// 풀로 돌아갈 때 투명 타이머와 투명 상태를 끄고, 다시 나올 때 BeginPlay처럼 투명 주기를 시작한다. ( 261022 )
+	virtual void OnEnterPool() override;
+	virtual void OnResetForReuse() override;
+
 	void ClearTimers();
 	void CachingInvisibleAbility();
 	

@@ -18,6 +18,9 @@ class METROPIA_API UMetropiaMouseBeam : public UActorComponent
 public:
 	UMetropiaMouseBeam();
 
+	// 레이저가 지금 켜져 있는가(확인용).
+	bool IsBeamVisible() const;
+
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType,
 	                           FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -114,6 +117,12 @@ private:
 	// 꺼진 레이저는 총열과 이 각도(도) 이하로 맞아야 다시 켠다. 위 값보다 작게 두어 경계에서 깜빡이지 않게 한다. ( KAN-944 )
 	UPROPERTY(EditDefaultsOnly, Category="Mouse Beam", meta=(ClampMin="0.0", ClampMax="90.0", UIMin="0.0", UIMax="90.0"))
 	float BeamBarrelReshowDegrees = 3.f;
+
+	// 조준 리그가 총을 잡은 무기는 레이저가 실제 총열 방향으로 나간다. 그 총열이 조준 방향에서 이 각도(도, 수평)보다
+	// 벗어난 프레임에는 총열 대신 조준 방향으로 쏜다. 몸이 한 번에 크게 돌 때 총 포즈가 1~2프레임 따라오지 못해
+	// 레이저가 엉뚱한 쪽으로 튀었다. ( 261027 : KAN-1086 )
+	UPROPERTY(EditDefaultsOnly, Category="Mouse Beam", meta=(ClampMin="0.0", ClampMax="180.0", UIMin="0.0", UIMax="90.0"))
+	float MaxRigBarrelBeamDeviationDegrees = 30.f;
 
 	// 사격 직후 이 시간(초) 동안만 아래 지연을 쓴다. 그 밖에서는 꺾인 그 프레임에 바로 끈다. ( KAN-944 )
 	UPROPERTY(EditDefaultsOnly, Category="Mouse Beam", meta=(ClampMin="0.0", UIMin="0.0", UIMax="1.0", ForceUnits="s"))

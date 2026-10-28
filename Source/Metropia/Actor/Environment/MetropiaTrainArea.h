@@ -56,6 +56,9 @@ enum class EMetropiaSoundCategory : uint8;
 class AActor;
 class USplineComponent;
 class UCameraShakeBase;
+class UMetropiaVisionVignetteComponent;
+class UMetropiaTrainWindowBreakComponent;
+class UMetropiaTrainWindowEntryComponent;
 
 UENUM(BlueprintType)
 enum class ETrainAreaMeshToHide : uint8
@@ -179,7 +182,25 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Direction")
 	bool bReverseDirection = false;
 
+	// 탑승해서 승차 문이 닫히기 시작하면 플레이어 시야각 반각을 이 값으로 덮어쓴다. 180이면 부채꼴이 없어진다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Vision", meta = (ClampMin = "0.0", ClampMax = "180.0", Units = "deg"))
+	float TrainVisionHalfAngle = 180.f;
+
+	// 시야각이 없어지는 데 걸리는 시간 (초). 0이면 즉시.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Vision", meta = (ClampMin = "0.0", Units = "s"))
+	float TrainVisionRemoveBlendTime = 0.5f;
+
+	// 종점에서 열차 밖으로 나가면 시야각이 원래대로 돌아오는 데 걸리는 시간 (초). 0이면 즉시.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Vision", meta = (ClampMin = "0.0", Units = "s"))
+	float TrainVisionRestoreBlendTime = 1.5f;
+
 private:
+	// 로컬 플레이어의 시야각 덮어쓰기를 켜거나 푼다. (비네트는 로컬 화면 효과이므로 로컬 조종 폰에만 적용한다.)
+	// 끌 때는 켰던 컴포넌트를 기억해 그 컴포넌트에서 푼다. bImmediate가 true면 블렌드 없이 즉시 푼다.
+	void SetTrainVisionRemoved(bool bRemoved, bool bImmediate = false);
+
+	TWeakObjectPtr<UMetropiaVisionVignetteComponent> TrainVisionComponent;
+
 	void PlayAMBSound();
 	void StopAMBSound();
 	
@@ -234,7 +255,15 @@ private:
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<USplineComponent> moveSpline;
-	
+
+	// 적 스폰 시 열차 창문(AMetropiaTrainWindow)을 깨뜨린다. 창문 액터는 BP_Train에 자식 액터로 배치한다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Window", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMetropiaTrainWindowBreakComponent> TrainWindowBreakComponent;
+
+	// 몬스터가 창문으로 뛰어들어 진입하는 연출. 켜져 있으면 창문은 몬스터가 부딪힌 순간에 깨진다.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Window", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMetropiaTrainWindowEntryComponent> TrainWindowEntryComponent;
+
 	// 레벨에 배치된 별도의 라이트 액터를 TrainArea 인스턴스에서 지정한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "TrainArea|Light", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<AActor> lightActorA;

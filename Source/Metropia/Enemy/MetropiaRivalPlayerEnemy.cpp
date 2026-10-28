@@ -112,8 +112,7 @@ void AMetropiaRivalPlayerEnemy::RefreshEquippedWeaponVisual()
 		{
 			SetEquippedWeaponMesh(
 				WeaponMeshFragment->GetWeaponMesh(),
-				WeaponMeshFragment->GetAttachSocketName(),
-				WeaponMeshFragment->GetRelativeTransform());
+				WeaponMeshFragment->GetAttachSocketName());
 			return;
 		}
 	}
@@ -121,7 +120,7 @@ void AMetropiaRivalPlayerEnemy::RefreshEquippedWeaponVisual()
 	ClearEquippedWeaponMesh();
 }
 
-void AMetropiaRivalPlayerEnemy::SetEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName, FTransform RelativeTransform)
+void AMetropiaRivalPlayerEnemy::SetEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName)
 {
 	if (!HasAuthority())
 	{
@@ -132,13 +131,11 @@ void AMetropiaRivalPlayerEnemy::SetEquippedWeaponMesh(USkeletalMesh* InWeaponMes
 	EquippedWeaponVisualState.AttachSocketName = AttachSocketName.IsNone()
 		? MetropiaRivalPlayerEnemyWeapon::DefaultWeaponSocketName
 		: AttachSocketName;
-	EquippedWeaponVisualState.RelativeTransform = RelativeTransform;
 	EquippedWeaponVisualState.bHasWeaponMesh = IsValid(InWeaponMesh);
 
 	ApplyEquippedWeaponMesh(
 		EquippedWeaponVisualState.WeaponMesh,
-		EquippedWeaponVisualState.AttachSocketName,
-		EquippedWeaponVisualState.RelativeTransform);
+		EquippedWeaponVisualState.AttachSocketName);
 	ForceNetUpdate();
 }
 
@@ -151,14 +148,13 @@ void AMetropiaRivalPlayerEnemy::ClearEquippedWeaponMesh()
 
 	EquippedWeaponVisualState.WeaponMesh = nullptr;
 	EquippedWeaponVisualState.AttachSocketName = MetropiaRivalPlayerEnemyWeapon::DefaultWeaponSocketName;
-	EquippedWeaponVisualState.RelativeTransform = FTransform::Identity;
 	EquippedWeaponVisualState.bHasWeaponMesh = false;
 
-	ApplyEquippedWeaponMesh(nullptr, EquippedWeaponVisualState.AttachSocketName, EquippedWeaponVisualState.RelativeTransform);
+	ApplyEquippedWeaponMesh(nullptr, EquippedWeaponVisualState.AttachSocketName);
 	ForceNetUpdate();
 }
 
-void AMetropiaRivalPlayerEnemy::ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName, const FTransform& RelativeTransform)
+void AMetropiaRivalPlayerEnemy::ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponMesh, FName AttachSocketName)
 {
 	if (!IsValid(weaponMesh))
 	{
@@ -166,11 +162,16 @@ void AMetropiaRivalPlayerEnemy::ApplyEquippedWeaponMesh(USkeletalMesh* InWeaponM
 	}
 
 	const bool bHasWeaponMesh = IsValid(InWeaponMesh);
-	const FName SocketName = AttachSocketName.IsNone() ? MetropiaRivalPlayerEnemyWeapon::DefaultWeaponSocketName : AttachSocketName;
+	// 무기 소켓은 플레이어(Byori) 스켈레톤에 무기별로 있다. 이 캐릭터 메시에 없으면 기본 소켓에 붙인다. ( 261022 : KAN-1031 )
+	FName SocketName = AttachSocketName.IsNone() ? MetropiaRivalPlayerEnemyWeapon::DefaultWeaponSocketName : AttachSocketName;
+	if (GetMesh() && !GetMesh()->DoesSocketExist(SocketName))
+	{
+		SocketName = MetropiaRivalPlayerEnemyWeapon::DefaultWeaponSocketName;
+	}
 
 	weaponMesh->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, SocketName);
 	weaponMesh->SetSkeletalMesh(InWeaponMesh);
-	weaponMesh->SetRelativeTransform(RelativeTransform);
+	weaponMesh->SetRelativeTransform(FTransform::Identity);
 	weaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	weaponMesh->SetVisibility(bHasWeaponMesh, true);
 	weaponMesh->SetHiddenInGame(!bHasWeaponMesh, true);
@@ -180,8 +181,7 @@ void AMetropiaRivalPlayerEnemy::OnRep_EquippedWeaponVisualState()
 {
 	ApplyEquippedWeaponMesh(
 		EquippedWeaponVisualState.bHasWeaponMesh ? EquippedWeaponVisualState.WeaponMesh : nullptr,
-		EquippedWeaponVisualState.AttachSocketName,
-		EquippedWeaponVisualState.RelativeTransform);
+		EquippedWeaponVisualState.AttachSocketName);
 }
 
 /**

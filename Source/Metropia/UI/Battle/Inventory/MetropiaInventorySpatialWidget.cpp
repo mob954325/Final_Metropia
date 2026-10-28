@@ -2,6 +2,7 @@
 * [260727] 업그레이드 가능 아이템 선택/해제 시 업그레이드 위젯 Visibility 토글 처리 추가
 * [260927] 장비비교기능 제거
 * [261001] 인벤토리 닫힘/열림 시 남아 있는 아이템 설명창을 숨기는 방어 처리 추가
+* [261026] 아이템을 얻을 때마다 item_id 내림차순으로 정렬(KAN-1054)
 */
 
 /**
@@ -47,6 +48,11 @@ void UMetropiaInventorySpatialWidget::NativeOnInitialized()
 	Grid_Equippables->OnRequestUpgradePreview.AddUniqueDynamic(this, &UMetropiaInventorySpatialWidget::HandleUpgradePreviewRequested);
 	Grid_Consumables->OnRequestUpgradePreview.AddUniqueDynamic(this, &UMetropiaInventorySpatialWidget::HandleUpgradePreviewRequested);
 	Grid_Craftables->OnRequestUpgradePreview.AddUniqueDynamic(this, &UMetropiaInventorySpatialWidget::HandleUpgradePreviewRequested);
+
+	// [261026] 같은 아이템끼리 모이도록 얻을 때마다 item_id 내림차순으로 다시 놓는다(KAN-1054)
+	Grid_Equippables->SetSortByItemId(true);
+	Grid_Consumables->SetSortByItemId(true);
+	Grid_Craftables->SetSortByItemId(true);
 
 	// [261001] 인벤토리는 Collapsed/Visible로 여닫아 NativeDestruct가 불리지 않는다. Visibility 변경마다 설명창을 정리한다
 	OnNativeVisibilityChanged.AddUObject(this, &UMetropiaInventorySpatialWidget::HandleInventoryVisibilityChanged);

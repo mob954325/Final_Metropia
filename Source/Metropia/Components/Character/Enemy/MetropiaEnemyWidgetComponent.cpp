@@ -36,6 +36,16 @@ void UMetropiaEnemyWidgetComponent::ShowWidget()
 	}
 }
 
+void UMetropiaEnemyWidgetComponent::ResetForReuse()
+{
+	UMetropiaCharacterHealthBar* HealthBar = FindCharacterHealthBarWidget();
+	HiddenWidget();
+	if (IsValid(HealthBar))
+	{
+		HealthBar->ResetForReuse();
+	}
+}
+
 UMetropiaCharacterHealthBar* UMetropiaEnemyWidgetComponent::FindCharacterHealthBarWidget()
 {
 	if (IsValid(CachedCharacterHealthBar))

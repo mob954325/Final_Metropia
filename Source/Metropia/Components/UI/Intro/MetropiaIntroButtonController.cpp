@@ -1,4 +1,6 @@
 /*
+* [261023] 종료 버튼은 메뉴 스택의 확인창을 거친 뒤 확인 시에만 게임 종료
+* @date 2026-10-23
 * [260922] 시퀀스 종료·크레딧·게임 종료 핸들러 구현
 * [260922] 타이틀 설정 버튼이 옵션 위젯을 메뉴 스택에 표시하도록 구현
 * [260922] 옵션 위젯 표시를 UMetropiaOptionWidgetController::ShowOptionWidget으로 위임
@@ -20,6 +22,7 @@
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/Player/Intro/MetropiaIntroPlayerController.h"
 #include "Metropia/UI/Common/Option/MetropiaOptionWidget.h"
+#include "Metropia/UI/Common/SystemDialog/MetropiaSystemDialogWidget.h"
 #include "Metropia/UI/IntroMenu/MetropiaDescriptorBaseWidget.h"
 #include "Metropia/UI/IntroMenu/MetropiaTitleButtonsWidget.h"
 #include "Metropia/UI/Overlay/BaseWidget.h"
@@ -267,9 +270,18 @@ void UMetropiaIntroButtonController::HandleCreditButtonClicked()
 
 void UMetropiaIntroButtonController::HandleExitButtonClicked()
 {
-	UKismetSystemLibrary::QuitGame(
-		GetWorld(),
-		GetIntroPlayerController(),
-		EQuitPreference::Type::Quit,
-		false);
+	if (ExitDialog.IsValid() && ExitDialog->IsActivated())
+	{
+		return;
+	}
+
+	if (UBaseWidget* BaseWidget = UMetropiaWidgetFunctionLibrary::GetBaseWidget(this))
+	{
+		ExitDialog = BaseWidget->ShowSystemDialog(BaseWidget->GetMenuWidgetStack(),
+			NSLOCTEXT("SystemDialog", "ConfirmExit", "게임을 종료하시겠습니까?"),
+			FSimpleDelegate::CreateWeakLambda(this, [this]()
+			{
+				UKismetSystemLibrary::QuitGame(GetWorld(), GetIntroPlayerController(), EQuitPreference::Type::Quit, false);
+			}));
+	}
 }

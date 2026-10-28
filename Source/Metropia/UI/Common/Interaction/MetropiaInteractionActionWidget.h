@@ -1,4 +1,8 @@
 /*
+* [261027] 위젯·컴포넌트 숨김 전에 애니메이션 정지와 상태 복원 처리
+* @date 2026-10-27
+*/
+/*
 * [261019] 키 이미지(CommonActionWidget)와 문장을 입력받아 표시하는 공용 상호작용 안내 위젯 추가
 * [261019] 외부 호출로 WBP의 위젯 애니메이션(Anim_Flash)을 재생해 점멸시키는 PlayFlash 추가
 * [261020] 점멸을 멈추고 평소 모습으로 되돌리는 StopFlash 추가, 점멸이 끝나면 평소 모습으로 복원
@@ -17,6 +21,7 @@ class UImage;
 class UTextBlock;
 class UTexture2D;
 class UWidgetAnimation;
+class UWidgetComponent;
 
 /**
  * @brief 사용할 키와 문장을 입력받아 "[키 이미지] 문장" 형태로 보여주는 공용 안내 위젯 베이스 클래스
@@ -29,6 +34,11 @@ class METROPIA_API UMetropiaInteractionActionWidget : public UCommonUserWidget
 	GENERATED_BODY()
 
 public:
+	virtual void SetVisibility(ESlateVisibility InVisibility) override;
+
+	// 컴포넌트를 숨기기 전에 애니메이션 정지와 디자인 복원을 완료한다.
+	static void SetComponentVisibility(UWidgetComponent* Component, bool bVisible);
+
 	// 키 행, 문장, 아이콘을 한 번에 설정한다. InIcon이 없으면 아이콘 위젯은 숨긴다.
 	UFUNCTION(BlueprintCallable, Category="Interaction")
 	void SetInteractionAction(const FDataTableRowHandle& InInputActionRow, const FText& InActionText, UTexture2D* InIcon = nullptr);

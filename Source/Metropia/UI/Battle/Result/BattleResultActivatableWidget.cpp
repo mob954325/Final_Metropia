@@ -6,6 +6,7 @@
 * [261002] BP_Exit의 CreateWidget 경로에서도 재생되도록 InitializeResult를 PlayPathHistoryVideo로 바꾸고 NativeConstruct에서 호출
 * [261015] 결과창(탈출 성공·실패)이 뜨면 설정된 탈출 INTERACT 퀘스트 완료 통지
 * [261019] 총 소요시간(MM:SS)과 처치 수를 GameState에서 읽어 표시(ShowBattleStats)
+* [261026] 전리품 그리드를 item_id 내림차순으로 정렬해 같은 아이템끼리 모음(KAN-1053)
 * @date 2026-09-30
 * @date 2026-10-01
 * @date 2026-10-02
@@ -52,6 +53,7 @@ void UBattleResultActivatableWidget::NativeOnInitialized()
 
 	// 그리드는 스스로 플레이어 인벤토리에 연결된다. 카테고리 필터만 풀고, 결과창은 보기 전용이라 입력을 막는다.
 	WBP_Grid_Loot->SetAcceptsAllItemCategories(true);
+	WBP_Grid_Loot->SetSortByItemId(true);
 	WBP_Grid_Loot->SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 

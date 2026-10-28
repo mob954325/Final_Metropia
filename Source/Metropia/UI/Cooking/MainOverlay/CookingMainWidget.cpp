@@ -1,4 +1,9 @@
 /*
+* [261020] 손님 번호에 해당하는 디자이너 고정 주문 위젯 조회
+* @date 2026-10-20
+*/
+
+/*
 * [261001] 수익 위젯의 라벨 전환을 위해 미니게임 시작 상태 전달
 * @date 2026-10-01
 * [261001] 남은 시간 바의 게이지 비활성화에 맞춰 게이지 갱신 호출 주석 처리
@@ -20,8 +25,8 @@
 #include "CookingMainWidget.h"
 
 #include "Animation/WidgetAnimation.h"
-#include "CommonListView.h"
 #include "Components/Overlay.h"
+#include "Metropia/UI/Cooking/MainOverlay/Order/MetropiaOrderEntryWidget.h"
 #include "Metropia/UI/Cooking/InCome/IncomeWidget.h"
 #include "Metropia/UI/Cooking/Timer/RemainTimeBar.h"
 
@@ -92,7 +97,13 @@ void UCookingMainWidget::SetRemainTimeProgress(float Progress)
 	// }
 }
 
-UCommonListView* UCookingMainWidget::GetOrdersListView() const
+UMetropiaOrderEntryWidget* UCookingMainWidget::GetOrderWidget(int32 CustomerNumber) const
 {
-	return CommonListView_Orders.Get();
+	switch (CustomerNumber)
+	{
+	case 1: return WBP_OrderEntryWidget_1.Get();
+	case 2: return WBP_OrderEntryWidget_2.Get();
+	case 3: return WBP_OrderEntryWidget_3.Get();
+	default: return nullptr;
+	}
 }

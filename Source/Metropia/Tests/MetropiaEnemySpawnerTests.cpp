@@ -109,6 +109,39 @@ struct FMetropiaEnemySpawnerTestWorld
 		return Spawner;
 	}
 
+	AMetropiaEnemySpawnerActor* CreateExitSpawner(int32 Count = 2, int32 Threshold = 0,
+		AMetropiaEnemySpawnerActor* Next = nullptr)
+	{
+		AMetropiaEnemySpawnerActor* Spawner = CreateSpawner();
+		Spawner->EnemyClass = AMetropiaEnemyCharacterBase::StaticClass();
+		Spawner->TotalSpawnCount = Count;
+		Spawner->ClearThreshold = Threshold;
+		Spawner->NextSpawner = Next;
+		Spawner->NextWaveDelay = 0.25f;
+		return Spawner;
+	}
+
+	void SpawnWave(AMetropiaEnemySpawnerActor* Spawner) { Spawner->SpawnBurst(); }
+
+	void AdvanceTime(float Seconds)
+	{
+		World->GetTimerManager().Tick(0.f);
+		++GFrameCounter;
+		World->GetTimerManager().Tick(Seconds);
+	}
+
+	AMetropiaEnemySpawnerActor* CreateTriggerSpawner(AMetropiaEnemySpawnerActor* Next)
+	{
+		AMetropiaEnemySpawnerActor* Spawner = CreateExitSpawner(2, 0, Next);
+		Spawner->bIsOnlyTrigger = true;
+		return Spawner;
+	}
+
+	void LinkSpawner(AMetropiaEnemySpawnerActor* From, AMetropiaEnemySpawnerActor* To)
+	{
+		From->NextSpawner = To;
+	}
+
 	void DestroyEnemies(AMetropiaEnemySpawnerActor* Spawner)
 	{
 		const TSet<TWeakObjectPtr<AMetropiaEnemyCharacterBase>> Enemies = Spawner->LiveEnemies;
@@ -505,7 +538,16 @@ bool FMetropiaExitCallButtonTest::RunTest(const FString& Parameters)
 	{
 		FMetropiaEnemySpawnerTestWorld Fixture;
 		AMetropiaExitCallButtonActor* Button = Fixture.World->SpawnActor<AMetropiaExitCallButtonActor>();
-		TestFalse(TEXT("Missing spawner rejected"), Button->TryWorldInteract_Implementation(Fixture.Player));
+		AddExpectedError(TEXT("has no wave spawner"), EAutomationExpectedErrorFlags::Contains, 1);
+		TestTrue(TEXT("Missing spawner opens immediately"), Button->TryWorldInteract_Implementation(Fixture.Player));
+		TestTrue(TEXT("Missing spawner marks exit ready"), Button->bExitReady);
+		TestTrue(TEXT("Missing spawner records call"), Button->bCallStarted);
+		TestFalse(TEXT("Repeated call without spawner rejected"), Button->TryWorldInteract_Implementation(Fixture.Player));
+	}
+
+	{
+		FMetropiaEnemySpawnerTestWorld Fixture;
+		AMetropiaExitCallButtonActor* Button = Fixture.World->SpawnActor<AMetropiaExitCallButtonActor>();
 		Button->WaveSpawner = Fixture.CreateSpawner();
 		Button->ExitOpenDelay = 0.f;
 		AddExpectedError(TEXT("MissingEnemyClass"), EAutomationExpectedErrorFlags::Contains, 2);
@@ -554,6 +596,177 @@ bool FMetropiaExitCallButtonTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaExitCallPendingSpawnTest,
+	"Metropia.ExitCallButton.ThresholdAndPendingSpawns",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaExitCallPendingSpawnTest::RunTest(const FString& Parameters)
+{
+	for (EMetropiaExitCompletionCondition Condition : { EMetropiaExitCompletionCondition::AllEnemiesDead,
+		EMetropiaExitCompletionCondition::TimeElapsedOrAllEnemiesDead, EMetropiaExitCompletionCondition::TimeElapsed })
+	{
+		FMetropiaEnemySpawnerTestWorld Fixture;
+		AMetropiaEnemySpawnerActor* Spawner = Fixture.CreateExitSpawner(3, 3);
+		AMetropiaExitCallButtonActor* Button = Fixture.World->SpawnActor<AMetropiaExitCallButtonActor>();
+		Button->WaveSpawner = Spawner;
+		Button->CompletionCondition = Condition;
+		Button->ExitOpenDelay = 10.f;
+		TestFalse(TEXT("Inactive spawner is not complete"), Spawner->AreAllPlannedEnemiesDead());
+		TestTrue(TEXT("Call starts"), Button->TryWorldInteract_Implementation(Fixture.Player));
+		Fixture.SpawnWave(Spawner);
+		TestEqual(TEXT("First burst spawns two of three"), Spawner->GetSpawnedCount(), 2);
+		Fixture.DestroyEnemies(Spawner);
+		TestFalse(TEXT("Zero alive with pending quota stays closed"), Button->bExitReady);
+		TestFalse(TEXT("Pending quota is not complete"), Spawner->AreAllPlannedEnemiesDead());
+		Fixture.SpawnWave(Spawner);
+		TestEqual(TEXT("Threshold clears wave with survivor"), Spawner->GetSpawnerState(), EMetropiaSpawnerState::Cleared);
+		TestEqual(TEXT("One enemy remains"), Spawner->GetAliveCount(), 1);
+		TestFalse(TEXT("Threshold does not open exit"), Button->bExitReady);
+		Spawner->OnAllSpawnedEnemyDead.Broadcast();
+		TestFalse(TEXT("Notification alone cannot bypass survivor check"), Button->bExitReady);
+		Fixture.DestroyEnemies(Spawner);
+		TestTrue(TEXT("All planned enemies are now dead"), Spawner->AreAllPlannedEnemiesDead());
+		TestEqual(TEXT("Kill conditions complete on last enemy"), Button->bExitReady,
+			Condition != EMetropiaExitCompletionCondition::TimeElapsed);
+		Fixture.AdvanceTime(11.f);
+		TestTrue(TEXT("Time-only still completes at deadline"), Button->bExitReady);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaExitCallChainedWaveTest,
+	"Metropia.ExitCallButton.ChainedWaveDeaths",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaExitCallChainedWaveTest::RunTest(const FString& Parameters)
+{
+	for (EMetropiaExitCompletionCondition Condition : { EMetropiaExitCompletionCondition::AllEnemiesDead,
+		EMetropiaExitCompletionCondition::TimeElapsedOrAllEnemiesDead, EMetropiaExitCompletionCondition::TimeElapsed })
+	{
+		for (bool bFirstWaveDiesFirst : { false, true })
+		{
+			FMetropiaEnemySpawnerTestWorld Fixture;
+			AMetropiaEnemySpawnerActor* Last = Fixture.CreateExitSpawner(2, 2);
+			AMetropiaEnemySpawnerActor* First = Fixture.CreateExitSpawner(2, 2, Last);
+			AMetropiaExitCallButtonActor* Button = Fixture.World->SpawnActor<AMetropiaExitCallButtonActor>();
+			Button->WaveSpawner = First;
+			Button->CompletionCondition = Condition;
+			Button->ExitOpenDelay = 10.f;
+			Button->PostInitializeComponents();
+			Button->DispatchBeginPlay();
+			TestTrue(TEXT("Chained call starts"), Button->TryWorldInteract_Implementation(Fixture.Player));
+			Fixture.SpawnWave(First);
+			TestEqual(TEXT("First wave advances while enemies live"), First->GetAliveCount(), 2);
+			TestEqual(TEXT("Next wave waits for its delay"), Last->GetSpawnerState(), EMetropiaSpawnerState::Inactive);
+			if (bFirstWaveDiesFirst) Fixture.DestroyEnemies(First);
+			TestFalse(TEXT("Inactive next wave prevents early exit"), Button->bExitReady);
+			Fixture.AdvanceTime(0.3f);
+			TestEqual(TEXT("Next wave activates on schedule"), Last->GetSpawnerState(), EMetropiaSpawnerState::Active);
+			Fixture.SpawnWave(Last);
+			TestEqual(TEXT("Last wave spawns its full quota"), Last->GetSpawnedCount(), 2);
+			TestFalse(TEXT("Last wave threshold is not full encounter death"), Button->bExitReady);
+			Fixture.DestroyEnemies(Last);
+			if (!bFirstWaveDiesFirst)
+			{
+				TestFalse(TEXT("Earlier wave survivors keep exit closed"), Button->bExitReady);
+				// 호출 후 설정 변경은 이미 추적 중인 웨이브와 완료 조건에 영향을 주지 않는다.
+				Button->WaveSpawner = nullptr;
+				Button->CompletionCondition = EMetropiaExitCompletionCondition::TimeElapsed;
+				Fixture.DestroyEnemies(First);
+			}
+			TestEqual(TEXT("All waves dead completes kill conditions"), Button->bExitReady,
+				Condition != EMetropiaExitCompletionCondition::TimeElapsed);
+			TestFalse(TEXT("Repeated call rejected"), Button->TryWorldInteract_Implementation(Fixture.Player));
+			Fixture.AdvanceTime(11.f);
+			TestTrue(TEXT("Deadline still completes time-only call"), Button->bExitReady);
+			Button->Destroy();
+			TestFalse(TEXT("First wave death listener removed"), First->OnAllSpawnedEnemyDead.IsBound());
+			TestFalse(TEXT("Last wave death listener removed"), Last->OnAllSpawnedEnemyDead.IsBound());
+			TestFalse(TEXT("Last wave failure listener removed"), Last->OnSpawnFailed.IsBound());
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaExitCallChainFailureTest,
+	"Metropia.ExitCallButton.ChainedWaveFailure",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaExitCallChainFailureTest::RunTest(const FString& Parameters)
+{
+	for (EMetropiaExitCompletionCondition Condition : { EMetropiaExitCompletionCondition::AllEnemiesDead,
+		EMetropiaExitCompletionCondition::TimeElapsedOrAllEnemiesDead, EMetropiaExitCompletionCondition::TimeElapsed })
+	{
+		FMetropiaEnemySpawnerTestWorld Fixture;
+		AMetropiaEnemySpawnerActor* Invalid = Fixture.CreateSpawner();
+		AMetropiaEnemySpawnerActor* First = Fixture.CreateExitSpawner(2, 2, Invalid);
+		AMetropiaExitCallButtonActor* Button = Fixture.World->SpawnActor<AMetropiaExitCallButtonActor>();
+		Button->WaveSpawner = First;
+		Button->CompletionCondition = Condition;
+		Button->ExitOpenDelay = 1.f;
+		TestTrue(TEXT("Call starts before downstream failure"), Button->TryWorldInteract_Implementation(Fixture.Player));
+		Fixture.SpawnWave(First);
+		AddExpectedError(TEXT("MissingEnemyClass"), EAutomationExpectedErrorFlags::Contains, 2);
+		Fixture.AdvanceTime(0.3f);
+		TestEqual(TEXT("Next spawner fails during activation"), Invalid->GetSpawnerState(), EMetropiaSpawnerState::Failed);
+		Fixture.DestroyEnemies(First);
+		Fixture.AdvanceTime(2.f);
+		TestFalse(TEXT("Downstream failure blocks deaths and cancels timer"), Button->bExitReady);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaExitCallChainValidationTest,
+	"Metropia.ExitCallButton.ChainValidationAndTrigger",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaExitCallChainValidationTest::RunTest(const FString& Parameters)
+{
+	{
+		FMetropiaEnemySpawnerTestWorld Fixture;
+		AMetropiaEnemySpawnerActor* First = Fixture.CreateExitSpawner();
+		AMetropiaEnemySpawnerActor* Last = Fixture.CreateExitSpawner(2, 0, First);
+		Fixture.LinkSpawner(First, Last);
+		AMetropiaExitCallButtonActor* Button = Fixture.World->SpawnActor<AMetropiaExitCallButtonActor>();
+		Button->WaveSpawner = First;
+		AddExpectedError(TEXT("cyclic wave spawner chain"), EAutomationExpectedErrorFlags::Contains, 1);
+		TestFalse(TEXT("Cycle rejected without activating encounter"), Button->TryWorldInteract_Implementation(Fixture.Player));
+		TestFalse(TEXT("Cycle does not record successful call"), Button->bCallStarted);
+		TestFalse(TEXT("Cycle leaves no partial listener"), First->OnAllSpawnedEnemyDead.IsBound());
+		Fixture.LinkSpawner(Last, nullptr);
+		TestTrue(TEXT("Corrected chain can start"), Button->TryWorldInteract_Implementation(Fixture.Player));
+	}
+	{
+		FMetropiaEnemySpawnerTestWorld Fixture;
+		AMetropiaEnemySpawnerActor* Last = Fixture.CreateExitSpawner(1);
+		AMetropiaEnemySpawnerActor* Trigger = Fixture.CreateTriggerSpawner(Last);
+		AMetropiaExitCallButtonActor* Button = Fixture.World->SpawnActor<AMetropiaExitCallButtonActor>();
+		Button->WaveSpawner = Trigger;
+		Button->CompletionCondition = EMetropiaExitCompletionCondition::AllEnemiesDead;
+		TestTrue(TEXT("Trigger-only first wave starts"), Button->TryWorldInteract_Implementation(Fixture.Player));
+		TestTrue(TEXT("Empty trigger completes its own quota"), Trigger->AreAllPlannedEnemiesDead());
+		TestFalse(TEXT("Empty trigger does not skip next wave"), Button->bExitReady);
+		Fixture.AdvanceTime(0.3f);
+		Fixture.SpawnWave(Last);
+		Fixture.DestroyEnemies(Last);
+		TestTrue(TEXT("Trigger chain completes after actual last enemy"), Button->bExitReady);
+	}
+	{
+		FMetropiaEnemySpawnerTestWorld Fixture;
+		AMetropiaEnemySpawnerActor* Spawner = Fixture.CreateExitSpawner();
+		AMetropiaExitCallButtonActor* Button = Fixture.World->SpawnActor<AMetropiaExitCallButtonActor>();
+		Button->WaveSpawner = Spawner;
+		Button->CompletionCondition = EMetropiaExitCompletionCondition::AllEnemiesDead;
+		TestTrue(TEXT("Forced cleanup scenario starts"), Button->TryWorldInteract_Implementation(Fixture.Player));
+		Fixture.SpawnWave(Spawner);
+		Spawner->KillAll();
+		TestFalse(TEXT("Forced cleanup is not natural completion"), Spawner->AreAllPlannedEnemiesDead());
+		Spawner->OnAllSpawnedEnemyDead.Broadcast();
+		TestFalse(TEXT("Forced cleanup cannot open kill-only exit"), Button->bExitReady);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCallButtonWaitingSequenceTest,
 	"Metropia.CallButtonSequence.PlayStopRestore",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -566,7 +779,7 @@ bool FMetropiaCallButtonWaitingSequenceTest::RunTest(const FString& Parameters)
 		for (int32 Scenario = 0; Scenario < 6; ++Scenario)
 		{
 			FMetropiaEnemySpawnerTestWorld Fixture;
-			AMetropiaEnemySpawnerActor* Spawner = Fixture.CreateSpawner();
+			AMetropiaEnemySpawnerActor* Spawner = Fixture.CreateExitSpawner();
 			FindFProperty<FClassProperty>(Spawner->GetClass(), TEXT("EnemyClass"))->SetObjectPropertyValue_InContainer(
 				Spawner, AMetropiaEnemyCharacterBase::StaticClass());
 			FindFProperty<FFloatProperty>(Spawner->GetClass(), TEXT("FirstBurstDelay"))->SetPropertyValue_InContainer(Spawner, 10.f);
@@ -630,9 +843,14 @@ bool FMetropiaCallButtonWaitingSequenceTest::RunTest(const FString& Parameters)
 			{
 				Button->Destroy();
 			}
-			else
+			else if (bTrain)
 			{
 				Spawner->OnAllSpawnedEnemyDead.Broadcast();
+			}
+			else
+			{
+				Fixture.SpawnWave(Spawner);
+				Fixture.DestroyEnemies(Spawner);
 			}
 			TestEqual(TEXT("Only externally started sequence remains playing"), Player->IsPlaying(), Scenario == 5);
 			if (Scenario == 5) Player->Stop();

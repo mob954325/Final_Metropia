@@ -37,6 +37,7 @@ void UMetropiaCharacterHealthBar::NativeConstruct()
 {
 	Super::NativeConstruct();
 
+	EnsureAttributeDelegatesBound();
 	RefreshHealthBar();
 }
 
@@ -70,6 +71,7 @@ void UMetropiaCharacterHealthBar::SetOwnerCharacter(ACharacter* InCharacter)
 
 	if (OwnerCharacter == InCharacter)
 	{
+		EnsureAttributeDelegatesBound();
 		RefreshHealthBar();
 		return;
 	}
@@ -205,11 +207,46 @@ void UMetropiaCharacterHealthBar::UnbindAttributeDelegates()
 	CachedAbilitySystemComponent = nullptr;
 }
 
-void UMetropiaCharacterHealthBar::RefreshHealthBar()
+void UMetropiaCharacterHealthBar::EnsureAttributeDelegatesBound()
+{
+	if (!IsValid(OwnerCharacter) || HealthChangedDelegateHandle.IsValid())
+	{
+		return;
+	}
+
+	CachedAbilitySystemComponent = GetOwnerAbilitySystemComponent();
+	BindAttributeDelegates();
+}
+
+void UMetropiaCharacterHealthBar::ResetForReuse()
+{
+	// 이전 생에서 재생 중이던 피격 연출(바운스/기울기/화이트박스)이 되살아난 뒤에 이어 재생되지 않게 멈춘다.
+	StopAllAnimations();
+	for (UBattleProgressBarEffect* Effect : { WhiteBox_0.Get(), WhiteBox_1.Get(), WhiteBox_2.Get(), WhiteBox_3.Get() })
+	{
+		if (IsValid(Effect))
+		{
+			Effect->StopAllAnimations();
+			Effect->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+
+	EnsureAttributeDelegatesBound();
+	RefreshHealthBar(/*bImmediate=*/true);
+}
+
+void UMetropiaCharacterHealthBar::RefreshHealthBar(bool bImmediate)
 {
 	if (IsValid(Health_ProgressBar))
 	{
-		Health_ProgressBar->SetValue(GetHealthPercent());
+		if (bImmediate)
+		{
+			Health_ProgressBar->SetValueImmediate(GetHealthPercent());
+		}
+		else
+		{
+			Health_ProgressBar->SetValue(GetHealthPercent());
+		}
 	}
 
 	if (TextBlock_Health)

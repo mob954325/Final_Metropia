@@ -1,4 +1,5 @@
 /*
+* [261023] 외부 완료 설정을 MANUAL로 분리하고 INTERACT 대상 ID를 검증
 * [261001] 퀘스트 발급·달성 카운트 관리 서브시스템 추가
 * [261006] 발급·제거·카운트 변경 시 OnQuestUpdated 브로드캐스트
 * [261006] 퀘스트 발급 실패 시 PrintStringWithClass로 사유 출력
@@ -11,6 +12,7 @@
 // @date 2026-10-01
 // @date 2026-10-06
 // @date 2026-10-15
+// @date 2026-10-23
 #include "MetropiaQuestSubsystem.h"
 
 #include "Engine/DataTable.h"
@@ -87,7 +89,8 @@ bool UMetropiaQuestSubsystem::IssueQuest(FName QuestId)
 		((Row->CompleteType == EMetropiaQuestCompleteType::ITEM_COUNT || Row->CompleteType == EMetropiaQuestCompleteType::KILL_COUNT) && Row->Count >= 1) ||
 		(Row->CompleteType == EMetropiaQuestCompleteType::REACH_POSITION && !Row->TargetTriggerId.IsNone()) ||
 		(Row->CompleteType == EMetropiaQuestCompleteType::SCENE_CHANGE && !Row->TargetLevelName.IsNone()) ||
-		Row->CompleteType == EMetropiaQuestCompleteType::INTERACT;
+		(Row->CompleteType == EMetropiaQuestCompleteType::INTERACT && !Row->InteractionId.IsNone()) ||
+		Row->CompleteType == EMetropiaQuestCompleteType::MANUAL;
 	if (!bValidCondition)
 	{
 		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, FString::Printf(TEXT("IssueQuest Failed: '%s' has an invalid completion condition!!"), *QuestId.ToString()));
@@ -137,7 +140,7 @@ bool UMetropiaQuestSubsystem::SetQuestFinished(FName QuestId, bool bFinished)
 {
 	FMetropiaActiveQuest* Quest = FindActiveQuest(QuestId);
 	const FMetropiaQuestTableRow* Row = FindQuestRow(QuestId);
-	if (Quest == nullptr || Row == nullptr || Row->CompleteType != EMetropiaQuestCompleteType::INTERACT)
+	if (Quest == nullptr || Row == nullptr || Row->CompleteType != EMetropiaQuestCompleteType::MANUAL)
 	{
 		return false;
 	}
@@ -414,6 +417,7 @@ int32 UMetropiaQuestSubsystem::GetRequiredCount(const FMetropiaQuestTableRow& Ro
 	case EMetropiaQuestCompleteType::REACH_POSITION:
 	case EMetropiaQuestCompleteType::SCENE_CHANGE:
 	case EMetropiaQuestCompleteType::INTERACT:
+	case EMetropiaQuestCompleteType::MANUAL:
 		return 1;
 	default:
 		return 0;

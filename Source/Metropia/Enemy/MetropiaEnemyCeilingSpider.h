@@ -34,6 +34,9 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+
+	// 천장 매달림/하강 컴포넌트 상태가 복잡해 풀에서 제외한다. ( 261022 )
+	virtual bool CanBePooled() const override { return false; }
 	virtual void OnHit_Implementation(AActor* SourceActor, AActor* TargetActor) override;
 	virtual void Die_Implementation(AActor* SourceActor) override;
 

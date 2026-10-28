@@ -1,3 +1,28 @@
+﻿/*
+* [261027] 재료 타입별 주문 재료 아이콘 배경 Brush 색상 적용
+* @date 2026-10-27
+*/
+
+/*
+* [261021] 손님 퇴장 시 서빙 성공 여부를 주문 모델에 기록해 카드 퇴장 애니메이션 선택에 사용
+* @date 2026-10-21
+*/
+
+/*
+* [261021] 주문 모델에 손님 연결 및 서빙 요청을 HUD 공통 객체로 전달
+* @date 2026-10-21
+*/
+
+/*
+* [261021] 클릭 사운드를 주문 카드에서 재생하도록 옮겨 중복 재생 방지
+* @date 2026-10-21
+*/
+
+/*
+* [261020] ListView 증분 갱신 대신 고정 카드의 모델·Visibility·클릭을 동기화
+* @date 2026-10-20
+*/
+
 /*
 * [261020] 테이블 번호를 주문 모델에 전달하고 목록 항목 클릭을 기존 서빙 요청에 연결
 * @date 2026-10-20
@@ -22,8 +47,8 @@
 */
 
 #include "CookingOrderWidgetController.h"
+#include "Metropia/UI/Cooking/OrderInteractionController.h"
 
-#include "CommonListView.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Items/Components/Inv_ItemComponent.h"
@@ -33,8 +58,6 @@
 #include "Items/Manifest/Inv_ItemManifest.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingCustomerTableActor.h"
-#include "Metropia/Audio/MetropiaCookingSoundIds.h"
-#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/Player/Cooking/MeropiaCookingPlayerController.h"
 #include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
@@ -70,9 +93,15 @@ void UCookingOrderWidgetController::EndPlay(const EEndPlayReason::Type EndPlayRe
 		World->GetTimerManager().ClearTimer(StressUpdateTimer);
 	}
 
-	if (UCommonListView* OrdersListView = GetOrdersListView())
+	if (UCookingMainWidget* MainWidget = GetMainWidget())
 	{
-		OrdersListView->OnItemClicked().RemoveAll(this);
+		for (int32 CustomerNumber = 1; CustomerNumber <= 3; ++CustomerNumber)
+		{
+			if (UMetropiaOrderEntryWidget* EntryWidget = MainWidget->GetOrderWidget(CustomerNumber))
+			{
+				EntryWidget->OnFixedOrderClicked.RemoveAll(this);
+			}
+		}
 	}
 
 	OrderItems.Reset();
@@ -113,33 +142,9 @@ void UCookingOrderWidgetController::RemoveOrder(UOrderEntryObject* Order)
 		return;
 	}
 
-	// 표시 중인 엔트리가 있으면 퇴장 애니메이션이 끝난 뒤 목록에서 뺀다.
-	const UCommonListView* OrdersListView = GetOrdersListView();
-	UMetropiaOrderEntryWidget* EntryWidget = IsValid(OrdersListView)
-		? OrdersListView->GetEntryWidgetFromItem<UMetropiaOrderEntryWidget>(Order)
-		: nullptr;
-	const float ExitDuration = IsValid(EntryWidget) ? EntryWidget->PlayExitAnimation() : 0.0f;
-
-	UWorld* World = GetWorld();
-	if (ExitDuration <= 0.0f || !IsValid(World))
-	{
-		OrderItems.Remove(Order);
-		RefreshOrders();
-		return;
-	}
-
-	FTimerHandle ExitTimerHandle;
-	World->GetTimerManager().SetTimer(
-		ExitTimerHandle,
-		FTimerDelegate::CreateWeakLambda(this, [this, WeakOrder = TWeakObjectPtr<UOrderEntryObject>(Order)]()
-		{
-			if (OrderItems.Remove(WeakOrder.Get()) > 0)
-			{
-				RefreshOrders();
-			}
-		}),
-		ExitDuration,
-		false);
+	// 카드는 자기 자리에서 퇴장한 뒤 Hidden이 되며 다른 주문은 이동하지 않는다.
+	OrderItems.Remove(Order);
+	RefreshOrders();
 }
 
 void UCookingOrderWidgetController::ClearOrders()
@@ -184,17 +189,35 @@ void UCookingOrderWidgetController::HandleCustomerReachedTable(
 	}
 
 	const AMeropiaCookingCustomerTableActor* Table = Customer->GetAssignedTable();
+	OrderEntry->Customer = Customer;
 	OrderEntry->CustomerNumber = IsValid(Table) ? Table->GetCustomerNumber() : 0;
 	OrderEntry->StressValue = 1.0f;
 	OrderEntry->Image_Food = GetItemIcon(Order.ItemActor);
 	OrderEntry->FoodName = GetItemName(this, Order.ItemActor);
 	OrderEntry->Model_Ingredients.Reset();
 
-	// AddOrder 전에 채워야 엔트리 위젯의 NativeOnListItemObjectSet에서 재료 목록이 보인다.
+	// 고정 카드에 전달하기 전에 재료 모델을 채운다.
 	for (const TSubclassOf<AMetropiaItemActor>& IngredientClass : Order.Ingredients)
 	{
 		UIngredientEntryObject* IngredientEntry = NewObject<UIngredientEntryObject>(OrderEntry);
 		IngredientEntry->Image_Ingredient = GetItemIcon(IngredientClass);
+		const AMetropiaItemActor* IngredientDefaultObject = IngredientClass.GetDefaultObject();
+		if (IsValid(IngredientDefaultObject) && IsValid(IngredientDefaultObject->GetItemComponent()))
+		{
+			const FGameplayTag ItemType = IngredientDefaultObject->GetItemComponent()->GetItemManifest().GetItemType();
+			if (ItemType.MatchesTag(FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients.Vegetable"), false)))
+			{
+				IngredientEntry->IngredientType = EMeropiaCookingIngredientType::Vegetable;
+			}
+			else if (ItemType.MatchesTag(FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients.Meat"), false)))
+			{
+				IngredientEntry->IngredientType = EMeropiaCookingIngredientType::Meat;
+			}
+			else if (ItemType.MatchesTag(FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients.Ectoplasm"), false)))
+			{
+				IngredientEntry->IngredientType = EMeropiaCookingIngredientType::Ectoplasm;
+			}
+		}
 		OrderEntry->Model_Ingredients.Add(IngredientEntry);
 	}
 
@@ -210,13 +233,17 @@ void UCookingOrderWidgetController::HandleCustomerLeavedTable(
 	{
 		UOrderEntryObject* Entry = OrderEntry->Get();
 		CustomerOrders.Remove(CustomerKey);
+		if (IsValid(Entry))
+		{
+			// 고정 카드가 퇴장할 때 이 값으로 Exit_Success·Exit_Fail을 고른다.
+			Entry->bServeSucceeded = IsValid(Customer) && Customer->IsServeSucceeded();
+		}
 		RemoveOrder(Entry);
 	}
 }
 
-void UCookingOrderWidgetController::HandleOrderClicked(UObject* Item)
+void UCookingOrderWidgetController::HandleOrderClicked(UOrderEntryObject* OrderEntry)
 {
-	UOrderEntryObject* OrderEntry = Cast<UOrderEntryObject>(Item);
 	if (!IsValid(OrderEntry))
 	{
 		return;
@@ -226,20 +253,17 @@ void UCookingOrderWidgetController::HandleOrderClicked(UObject* Item)
 	const TWeakObjectPtr<AMetropiaCookingCustomerCharacter>* Customer =
 		CustomerOrders.FindKey(TWeakObjectPtr<UOrderEntryObject>(OrderEntry));
 	AMeropiaCookingPlayerController* PlayerController = Cast<AMeropiaCookingPlayerController>(GetOwner());
-	if (Customer && Customer->IsValid() && IsValid(PlayerController)
-		&& PlayerController->RequestServeCustomer(Customer->Get()))
+	if (Customer && Customer->IsValid() && IsValid(PlayerController))
 	{
-		UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::UI_Select, FVector::ZeroVector);
+		if (UOrderInteractionController* Interaction = UOrderInteractionController::GetForPlayer(PlayerController))
+		{
+			Interaction->RequestServe(Customer->Get());
+		}
 	}
 }
 
 void UCookingOrderWidgetController::UpdateOrderStressValues()
 {
-	if (CustomerOrders.IsEmpty())
-	{
-		return;
-	}
-
 	for (const auto& CustomerOrder : CustomerOrders)
 	{
 		AMetropiaCookingCustomerCharacter* Customer = CustomerOrder.Key.Get();
@@ -282,41 +306,35 @@ void UCookingOrderWidgetController::RefreshOrders()
 		return;
 	}
 
-	if (UCommonListView* OrdersListView = GetOrdersListView())
+	UCookingMainWidget* MainWidget = GetMainWidget();
+	if (IsValid(MainWidget)
+		&& IsValid(MainWidget->GetOrderWidget(1))
+		&& IsValid(MainWidget->GetOrderWidget(2))
+		&& IsValid(MainWidget->GetOrderWidget(3)))
 	{
-		OrdersListView->SetVisibility(ESlateVisibility::Visible);
-		if (!OrdersListView->OnItemClicked().IsBoundToObject(this))
+		for (int32 CustomerNumber = 1; CustomerNumber <= 3; ++CustomerNumber)
 		{
-			OrdersListView->OnItemClicked().AddUObject(this, &ThisClass::HandleOrderClicked);
-		}
-
-		const TArray<UObject*> ExistingItems = OrdersListView->GetListItems();
-		for (UObject* ExistingItem : ExistingItems)
-		{
-			if (!OrderItems.Contains(Cast<UOrderEntryObject>(ExistingItem)))
+			UMetropiaOrderEntryWidget* EntryWidget = MainWidget->GetOrderWidget(CustomerNumber);
+			if (!EntryWidget->OnFixedOrderClicked.IsBoundToObject(this))
 			{
-				OrdersListView->RemoveItem(ExistingItem);
-			}
-		}
-
-		for (const TObjectPtr<UOrderEntryObject>& Order : OrderItems)
-		{
-			if (!ExistingItems.Contains(Order.Get()))
-			{
-				OrdersListView->AddItem(Order.Get());
+				EntryWidget->OnFixedOrderClicked.AddUObject(this, &ThisClass::HandleOrderClicked);
 			}
 
-			if (UMetropiaOrderEntryWidget* EntryWidget =
-				OrdersListView->GetEntryWidgetFromItem<UMetropiaOrderEntryWidget>(Order.Get()))
+			UOrderEntryObject* SlotOrder = nullptr;
+			for (const TObjectPtr<UOrderEntryObject>& Order : OrderItems)
 			{
-				EntryWidget->UpdateStressValue(Order->StressValue);
+				if (Order->CustomerNumber == CustomerNumber)
+				{
+					SlotOrder = Order.Get();
+					break;
+				}
 			}
+			EntryWidget->SetFixedOrder(SlotOrder);
 		}
 
 		World->GetTimerManager().ClearTimer(MainWidgetResolveTimer);
 		return;
 	}
-
 	// HUD와 BindWidget 준비가 늦어지면 보관 중인 목록을 준비 직후 반영한다.
 	if (!World->GetTimerManager().IsTimerActive(MainWidgetResolveTimer))
 	{
@@ -325,12 +343,12 @@ void UCookingOrderWidgetController::RefreshOrders()
 	}
 }
 
-UCommonListView* UCookingOrderWidgetController::GetOrdersListView() const
+UCookingMainWidget* UCookingOrderWidgetController::GetMainWidget() const
 {
 	const APlayerController* OwningPlayer = Cast<APlayerController>(GetOwner());
 	const AMetropiaHUD* HUD = IsValid(OwningPlayer) ? Cast<AMetropiaHUD>(OwningPlayer->GetHUD()) : nullptr;
-	const UCookingMainWidget* MainWidget = IsValid(HUD) ? Cast<UCookingMainWidget>(HUD->WidgetOverlay) : nullptr;
-	return IsValid(MainWidget) ? MainWidget->GetOrdersListView() : nullptr;
+	UCookingMainWidget* MainWidget = IsValid(HUD) ? Cast<UCookingMainWidget>(HUD->WidgetOverlay) : nullptr;
+	return MainWidget;
 }
 
 UTexture2D* UCookingOrderWidgetController::GetItemIcon(TSubclassOf<AMetropiaItemActor> ItemClass)

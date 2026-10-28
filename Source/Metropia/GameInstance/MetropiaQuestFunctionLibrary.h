@@ -1,4 +1,5 @@
 /*
+* [261023] SetQuestFinished의 적용 대상을 수동 완료 타입으로 안내
 * [261001] 퀘스트 발급·달성 카운트 조작용 정적 함수 라이브러리 추가
 * [261015] COUNT 전용 조작 안내 및 트리거 도달 알림 추가
 * [261015] 상호작용 퀘스트 완료 여부를 설정하는 SetQuestFinished 추가
@@ -8,6 +9,7 @@
 */
 // @date 2026-10-01
 // @date 2026-10-15
+// @date 2026-10-23
 #pragma once
 
 #include "CoreMinimal.h"
@@ -62,7 +64,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
 	static int32 NotifyMonsterKilled(const UObject* WorldContextObject, FGameplayTag MonsterTag);
 
-	// 활성 INTERACT 퀘스트를 완료(true)/미완료(false)로 설정한다. 반환값은 요청 처리 성공 여부다.
+	// 활성 MANUAL(수동) 퀘스트를 완료(true)/미완료(false)로 설정한다. 반환값은 요청 처리 성공 여부다.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
 	static bool SetQuestFinished(const UObject* WorldContextObject, FName QuestId, bool bFinished);
 

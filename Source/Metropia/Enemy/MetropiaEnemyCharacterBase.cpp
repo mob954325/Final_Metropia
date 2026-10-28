@@ -31,6 +31,13 @@
 #include "Metropia/Game/Dungeon/MetropiaDungeonGameMode.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "AbilitySystemComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Metropia/Enemy/MetropiaEnemyPoolSubsystem.h"
+#include "Animation/AnimInstance.h"
 
 struct FInv_ItemDropRateFragment;
 
@@ -73,6 +80,356 @@ AMetropiaEnemyCharacterBase::AMetropiaEnemyCharacterBase()
 	RightEyeSphereComponent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
+void AMetropiaEnemyCharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ResetHitKnockBackDamage();
+	Super::EndPlay(EndPlayReason);
+}
+
+void AMetropiaEnemyCharacterBase::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	CacheInitialPoolState();
+}
+
+// ===== 풀링 ( 261022 ) =====
+// 설계: Content/Developers/user/EnemyPooling/Design.md
+
+FMetropiaEnemyPoolEvent& AMetropiaEnemyCharacterBase::OnEnemyActivated()
+{
+	static FMetropiaEnemyPoolEvent Event;
+	return Event;
+}
+
+void AMetropiaEnemyCharacterBase::CacheInitialPoolState()
+{
+	if (bInitialStateCached)
+	{
+		return;
+	}
+	bInitialStateCached = true;
+
+	bInitialBlockChase = bBlockChase;
+	bInitialInvulnerable = bIsInvulnerable;
+
+	if (const UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		InitialMaxWalkSpeed = Movement->MaxWalkSpeed;
+	}
+	if (IsValid(VisibilityGatedComponent))
+	{
+		bInitialManageWidgetVisibility = VisibilityGatedComponent->bManageWidgetVisibility;
+	}
+	if (const UCapsuleComponent* Capsule = GetCapsuleComponent())
+	{
+		InitialCapsuleCollisionEnabled = Capsule->GetCollisionEnabled();
+	}
+	if (const USkeletalMeshComponent* MeshComp = GetMesh())
+	{
+		InitialMeshRelativeTransform = MeshComp->GetRelativeTransform();
+		InitialMeshCollisionProfile = MeshComp->GetCollisionProfileName();
+		InitialMeshCollisionEnabled = MeshComp->GetCollisionEnabled();
+	}
+}
+
+namespace
+{
+	// 되돌릴 속성과 순서. 최대치를 먼저 맞춰야 현재치가 PreAttributeChange의 Clamp에 잘리지 않는다.
+	TArray<FGameplayAttribute> GetPoolRestoredAttributes()
+	{
+		return {
+			UMetropiaAttributeSet::GetMaxHealthAttribute(),
+			UMetropiaAttributeSet::GetHealthAttribute(),
+			UMetropiaAttributeSet::GetMaxManaAttribute(),
+			UMetropiaAttributeSet::GetManaAttribute(),
+			UMetropiaAttributeSet::GetMaxStaminaAttribute(),
+			UMetropiaAttributeSet::GetStaminaAttribute(),
+			UMetropiaAttributeSet::GetMoveSpeedMultiplierAttribute()
+		};
+	}
+}
+
+void AMetropiaEnemyCharacterBase::CacheInitialAttributes()
+{
+	InitialAttributeValues.Reset();
+	if (!HasAuthority() || !IsValid(AbilitySystemComponent))
+	{
+		return;
+	}
+
+	for (const FGameplayAttribute& Attribute : GetPoolRestoredAttributes())
+	{
+		InitialAttributeValues.Add(AbilitySystemComponent->GetNumericAttributeBase(Attribute));
+	}
+}
+
+void AMetropiaEnemyCharacterBase::RestoreInitialAttributes()
+{
+	const TArray<FGameplayAttribute> Attributes = GetPoolRestoredAttributes();
+	if (!IsValid(AbilitySystemComponent) || InitialAttributeValues.Num() != Attributes.Num())
+	{
+		return;
+	}
+
+	for (int32 Index = 0; Index < Attributes.Num(); ++Index)
+	{
+		AbilitySystemComponent->SetNumericAttributeBase(Attributes[Index], InitialAttributeValues[Index]);
+	}
+}
+
+void AMetropiaEnemyCharacterBase::ClearPoolTimers()
+{
+	if (UWorld* World = GetWorld())
+	{
+		FTimerManager& TimerManager = World->GetTimerManager();
+		TimerManager.ClearTimer(DissolveTimerHandle);
+		TimerManager.ClearTimer(CapsuleLocationSyncTimerHandle);
+		TimerManager.ClearTimer(AirKnockBackTimeoutHandle);
+	}
+
+	ResetHitKnockBackDamage();
+	RestoreHitOverlay();
+	if (IsValid(HitStopComponent))
+	{
+		HitStopComponent->CancelHitStop();
+	}
+	CustomTimeDilation = 1.f;
+	bInAirKnockBack = false;
+}
+
+void AMetropiaEnemyCharacterBase::ApplyPooledIdleState(bool bIdle)
+{
+	SetActorHiddenInGame(bIdle);
+	SetActorEnableCollision(!bIdle);
+	SetActorTickEnabled(!bIdle && PrimaryActorTick.bCanEverTick);
+
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->SetComponentTickEnabled(!bIdle);
+	}
+	if (USkeletalMeshComponent* MeshComp = GetMesh())
+	{
+		// 쉬는 동안 애님 평가를 멈춘다. 숨겨도 애님은 계속 도는 컴포넌트다.
+		MeshComp->bPauseAnims = bIdle;
+	}
+	if (IsValid(VisibilityGatedComponent))
+	{
+		VisibilityGatedComponent->SetGatingActive(!bIdle);
+	}
+}
+
+void AMetropiaEnemyCharacterBase::RestoreVisualsForReuse()
+{
+	UCapsuleComponent* Capsule = GetCapsuleComponent();
+	if (Capsule)
+	{
+		Capsule->SetCollisionEnabled(InitialCapsuleCollisionEnabled);
+	}
+
+	if (USkeletalMeshComponent* MeshComp = GetMesh())
+	{
+		// 래그돌로 떨어져 나간 메시를 캡슐에 다시 붙이고 처음 자리로 돌린다.
+		MeshComp->SetSimulatePhysics(false);
+		MeshComp->SetAllBodiesSimulatePhysics(false);
+		MeshComp->SetPhysicsBlendWeight(0.f);
+		if (Capsule)
+		{
+			MeshComp->AttachToComponent(Capsule, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+		}
+		MeshComp->SetRelativeTransform(InitialMeshRelativeTransform);
+		if (!InitialMeshCollisionProfile.IsNone())
+		{
+			MeshComp->SetCollisionProfileName(InitialMeshCollisionProfile);
+		}
+		MeshComp->SetCollisionEnabled(InitialMeshCollisionEnabled);
+
+		// 죽는 순간의 애님 상태(사망 상태/몽타주)가 남아 있으면 되살아나서도 사망 애니메이션으로 움직인다.
+		// 몽타주를 끊고 애님 인스턴스를 다시 초기화해 상태 머신을 처음(Entry)부터 시작시킨다. ( 261022 )
+		if (UAnimInstance* AnimInstance = MeshComp->GetAnimInstance())
+		{
+			AnimInstance->Montage_Stop(0.f);
+		}
+		MeshComp->InitAnim(/*bForceReinit=*/true);
+	}
+
+	for (int32 Index = 0; Index < DeathMaterialInstances.Num(); ++Index)
+	{
+		if (UMaterialInstanceDynamic* MID = DeathMaterialInstances[Index])
+		{
+			MID->SetScalarParameterValue(TEXT("DissolveAmount"),
+				InitialDissolveAmounts.IsValidIndex(Index) ? InitialDissolveAmounts[Index] : 0.f);
+		}
+	}
+
+	RestoreHitOverlay();
+}
+
+void AMetropiaEnemyCharacterBase::EnterPool()
+{
+	if (!HasAuthority() || bPooledIdle)
+	{
+		return;
+	}
+
+	// 사망 후 제거 타이머가 남아 있으면 쉬는 적이 다시 반환 처리된다.
+	SetLifeSpan(0.f);
+	ClearPoolTimers();
+	OnEnterPool();
+
+	// 쉬는 동안 체력바가 남아 있지 않게 숨긴다. (죽은 적은 이미 숨겨져 있다.)
+	if (IsValid(EnemyWidgetComponent))
+	{
+		EnemyWidgetComponent->HiddenWidget();
+	}
+
+	if (AMetropiaEnemyAIControllerBase* AIController = Cast<AMetropiaEnemyAIControllerBase>(GetController()))
+	{
+		AIController->ResetForReuse();
+	}
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->StopMovementImmediately();
+		Movement->DisableMovement();
+	}
+
+	// 스포너가 집계를 줄일 수 있도록 한 번만 알리고 비운다.
+	OnReleasedToPool.Broadcast(this);
+	OnReleasedToPool.Clear();
+
+	bPooledIdle = true;
+	ApplyPooledIdleState(true);
+	ForceNetUpdate();
+}
+
+bool AMetropiaEnemyCharacterBase::ResetForReuse(const FTransform& SpawnTransform)
+{
+	UWorld* World = GetWorld();
+	if (!HasAuthority() || !World || !bPooledIdle)
+	{
+		return false;
+	}
+
+	bPooledIdle = false;
+	ClearPoolTimers();
+
+	// 생사와 상태. SetState는 Dead에서 막히고 컨트롤러를 요구하므로 직접 되돌린다.
+	if (IsValid(LifeStateComponent))
+	{
+		LifeStateComponent->ResetForReuse();
+	}
+	currentState = EEnemyState::Idle;
+	bBlockChase = bInitialBlockChase;
+	bIsInvulnerable = bInitialInvulnerable;
+	lastAttackTime = -100000.f;
+	IncomingHitDamage = 0.f;
+	IncomingWeaponKnockBackPower = 0.f;
+	IncomingAirKnockBack = FMetropiaAirKnockBack();
+	StateBeforeAirKnockBack = EEnemyState::Idle;
+	bSkipDropOnDead = false;
+	bHasStartedDissolve = false;
+	DissolveStartTime = 0.f;
+
+	// GAS와 체력. 아직 쉬는 상태(숨김)에서 값을 맞춰, 체력이 차오르는 모습이 화면에 보이지 않게 한다.
+	// 시작 어빌리티는 다시 부여하지 않는다(중복 방지, Ghost가 캐시한 핸들 유지). 이펙트를 걷어내고 속성을 처음 값으로 되돌린다.
+	if (IsValid(AbilitySystemComponent))
+	{
+		AbilitySystemComponent->CancelAllAbilities();
+		AbilitySystemComponent->RemoveActiveEffects(FGameplayEffectQuery());
+	}
+	RestoreInitialAttributes();
+	if (IsValid(AttributeSet))
+	{
+		AttributeSet->SetIncomingDamage(0.f);
+	}
+
+	if (IsValid(InventoryComponent))
+	{
+		InventoryComponent->ResetToInitialItems();
+	}
+
+	// 체력바는 값이 다 맞춰진 뒤에 보간 없이 갱신한다. 이후 보이는 것은 시야 게이팅이 맡는다.
+	if (IsValid(VisibilityGatedComponent))
+	{
+		VisibilityGatedComponent->bManageWidgetVisibility = bInitialManageWidgetVisibility;
+	}
+	if (IsValid(EnemyWidgetComponent))
+	{
+		EnemyWidgetComponent->ResetForReuse();
+	}
+
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->StopMovementImmediately();
+		Movement->ClearAccumulatedForces();
+		Movement->SetDefaultMovementMode();
+		Movement->MaxWalkSpeed = InitialMaxWalkSpeed;
+	}
+
+	RestoreVisualsForReuse();
+	ApplyPooledIdleState(false);
+
+	// SpawnActor(AdjustIfPossibleButDontSpawnIfColliding)와 같은 규칙으로 자리를 찾는다.
+	FVector Location = SpawnTransform.GetLocation();
+	const FRotator Rotation = SpawnTransform.Rotator();
+	if (!World->FindTeleportSpot(this, Location, Rotation) || !TeleportTo(Location, Rotation, false, true))
+	{
+		EnterPool();
+		return false;
+	}
+
+	if (IsValid(VisibilityGatedComponent))
+	{
+		VisibilityGatedComponent->OnVisibilityChanged.AddUniqueDynamic(this, &AMetropiaEnemyCharacterBase::SetDeactiveEyeGlow);
+		SetDeactiveEyeGlow(VisibilityGatedComponent->IsCurrentlyVisible());
+	}
+
+	if (AMetropiaEnemyAIControllerBase* AIController = Cast<AMetropiaEnemyAIControllerBase>(GetController()))
+	{
+		AIController->ResetForReuse();
+	}
+
+	OnResetForReuse();
+	ForceNetUpdate();
+	OnEnemyActivated().Broadcast(this);
+	return true;
+}
+
+void AMetropiaEnemyCharacterBase::OnRep_PooledIdle()
+{
+	if (bPooledIdle)
+	{
+		ApplyPooledIdleState(true);
+		return;
+	}
+
+	// 사망 상태 복제가 이 값보다 늦게 도착해도 미니맵 등록과 연출이 막히지 않도록 로컬에서 먼저 되돌린다.
+	if (IsValid(LifeStateComponent))
+	{
+		LifeStateComponent->ResetForReuse();
+	}
+	currentState = EEnemyState::Idle;
+	if (IsValid(EnemyWidgetComponent))
+	{
+		// 속성 복제가 아직 안 왔을 수 있다. 연출을 멈추고 숨겨 두면 이후 체력 복제가 오는 대로 갱신된다.
+		EnemyWidgetComponent->ResetForReuse();
+	}
+	RestoreVisualsForReuse();
+	ApplyPooledIdleState(false);
+	OnEnemyActivated().Broadcast(this);
+}
+
+void AMetropiaEnemyCharacterBase::LifeSpanExpired()
+{
+	// 풀 적은 사망 5초 뒤 파괴하지 않고 풀로 돌려보낸다.
+	if (bPooledInstance && HasAuthority())
+	{
+		UMetropiaEnemyPoolSubsystem::ReleaseOrDestroy(this);
+		return;
+	}
+
+	Super::LifeSpanExpired();
+}
+
 void AMetropiaEnemyCharacterBase::BeginPlay()
 {
 	Super::BeginPlay();
@@ -93,6 +450,9 @@ void AMetropiaEnemyCharacterBase::BeginPlay()
 	{
 		AbilitySystemComponent->InitAbilityActorInfo(this, this);
 	}
+
+	// 풀에서 다시 꺼낼 때 되돌릴 속성 기준값. 시작 GE가 적용된 직후 값이다. ( 261022 )
+	CacheInitialAttributes();
 
 	if (EnemyWidgetComponent)
 	{
@@ -142,6 +502,11 @@ void AMetropiaEnemyCharacterBase::BeginPlay()
 		{
 			DeathMaterialInstances.Add(MID);
 
+			// 풀에서 다시 꺼낼 때 디졸브를 되돌릴 기준값. DeathMaterialInstances와 같은 순서다. ( 261022 )
+			float InitialDissolve = 0.f;
+			MID->GetScalarParameterValue(TEXT("DissolveAmount"), InitialDissolve);
+			InitialDissolveAmounts.Add(InitialDissolve);
+
 			MID->SetScalarParameterValue(
 				TEXT("Amount"),
 				0.0f
@@ -155,6 +520,7 @@ void AMetropiaEnemyCharacterBase::GetLifetimeReplicatedProps(TArray<class FLifet
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(AMetropiaEnemyCharacterBase, currentState);
+	DOREPLIFETIME(AMetropiaEnemyCharacterBase, bPooledIdle);
 }
 
 void AMetropiaEnemyCharacterBase::Tick(float DeltaSeconds)
@@ -605,6 +971,8 @@ void AMetropiaEnemyCharacterBase::UpdateDissolve()
 
 void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 {
+	ResetHitKnockBackDamage();
+	IncomingHitDamage = 0.f;
 	if (LifeStateComponent)
 	{
 		const bool bWasDead = LifeStateComponent->IsDead();
@@ -701,6 +1069,8 @@ void AMetropiaEnemyCharacterBase::DieWithoutDrop(AActor* SourceActor)
 
 void AMetropiaEnemyCharacterBase::OnHit_Implementation(AActor* SourceActor, AActor* TargetActor)
 {
+	const float Damage = IncomingHitDamage;
+	IncomingHitDamage = 0.f;
 	if (!HasAuthority() || !IsValid(SourceActor))
 	{
 		return;
@@ -729,8 +1099,8 @@ void AMetropiaEnemyCharacterBase::OnHit_Implementation(AActor* SourceActor, AAct
 		HitStopComponent->TriggerHitStop();
 	}
 
-	// bBlockHitKnockBack이 켜진 적은 일반/공중 넉백을 모두 건너뛴다. 사망 래그돌 임펄스는 Die에서 따로 준다.
-	if (!bBlockHitKnockBack)
+	// 피격 연출은 매번 유지하고 누적 대미지 기준을 충족한 공격에만 넉백을 적용한다.
+	if (AccumulateHitKnockBackDamage(Damage))
 	{
 		// RPG/수류탄은 제자리에서 밀리는 대신 공중으로 떠서 날아간다. 이미 떠 있는 중이면 처음 상태를 유지한다.
 		if (!bInAirKnockBack)
@@ -743,6 +1113,31 @@ void AMetropiaEnemyCharacterBase::OnHit_Implementation(AActor* SourceActor, AAct
 		}
 	}
 	MulticastPlayHitOverlay();
+}
+
+bool AMetropiaEnemyCharacterBase::AccumulateHitKnockBackDamage(float Damage)
+{
+	if (Damage <= 0.f || !FMath::IsFinite(Damage))
+	{
+		return false;
+	}
+
+	AccumulatedHitKnockBackDamage += Damage;
+	if (AccumulatedHitKnockBackDamage >= HitKnockBackDamageThreshold)
+	{
+		ResetHitKnockBackDamage();
+		return true;
+	}
+
+	GetWorldTimerManager().SetTimer(HitKnockBackDamageResetTimerHandle, this,
+		&ThisClass::ResetHitKnockBackDamage, FMath::Max(0.01f, HitKnockBackDamageResetDelay), false);
+	return false;
+}
+
+void AMetropiaEnemyCharacterBase::ResetHitKnockBackDamage()
+{
+	GetWorldTimerManager().ClearTimer(HitKnockBackDamageResetTimerHandle);
+	AccumulatedHitKnockBackDamage = 0.f;
 }
 
 void AMetropiaEnemyCharacterBase::MulticastPlayHitOverlay_Implementation()
@@ -949,8 +1344,9 @@ float AMetropiaEnemyCharacterBase::ResolveDeathKnockBackPower(float WeaponKnockB
 	return WeaponKnockBackPower > 0.f ? WeaponKnockBackPower : DefaultKnockBackPower;
 }
 
-void AMetropiaEnemyCharacterBase::SetIncomingKnockBack(float InWeaponKnockBackPower, const FMetropiaAirKnockBack& InAirKnockBack)
+void AMetropiaEnemyCharacterBase::SetIncomingKnockBack(float InWeaponKnockBackPower, const FMetropiaAirKnockBack& InAirKnockBack, float InDamage)
 {
+	IncomingHitDamage = InDamage;
 	IncomingWeaponKnockBackPower = InWeaponKnockBackPower;
 	IncomingAirKnockBack = InAirKnockBack;
 }

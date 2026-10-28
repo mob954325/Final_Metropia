@@ -1,4 +1,6 @@
 /*
+* [261023] 타이틀 종료 버튼의 확인 대화상자 참조 추가
+* @date 2026-10-23
 * [260922] 시퀀스 종료·크레딧·게임 종료 핸들러 구현
 * [260922] 타이틀 설정 버튼이 옵션 위젯을 메뉴 스택에 표시하도록 추가
 * [260922] 옵션 위젯 표시 책임을 UMetropiaOptionWidgetController로 위임
@@ -19,6 +21,7 @@ class UButton;
 class UCommonActivatableWidget;
 class ULevelSequencePlayer;
 class UMetropiaTitleButtonsWidget;
+class UMetropiaSystemDialogWidget;
 
 /**
  * @class : 타이틀 메뉴 버튼 상호작용을 처리하는 인트로 전용 컨트롤러
@@ -75,6 +78,7 @@ private:
 	void HandleExitButtonClicked();
 
 	TWeakObjectPtr<UMetropiaTitleButtonsWidget> TitleButtonsWidget;
+	TWeakObjectPtr<UMetropiaSystemDialogWidget> ExitDialog;
 	TWeakObjectPtr<UButton> StartButton;
 	TWeakObjectPtr<UButton> SettingButton;
 	TWeakObjectPtr<UButton> CreditButton;
