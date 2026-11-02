@@ -52,19 +52,40 @@ namespace
 
 	/**
 	 * 볼록 다각형(창문 평면 좌표)을 두께만큼 압출한 조각 메시를 만든다.
-	 * 메시는 Centroid를 원점으로 한 로컬 좌표이며 UV는 창문 전체 기준이다.
+	 * 메시는 Centroid를 원점으로 한 로컬 좌표이며 UV는 창문 전체 기준이다 (UVTile이 켜져 있으면 그 타일 기준).
+	 * bReverseWinding이면 삼각형을 법선과 반대 방향으로 감는다 (열차 유리 메시와 같은 방식).
 	 */
-	void BuildExtrudedPiece(const MetropiaGlass::FCell& Cell, const FVector2D& WindowSize, float Thickness, FGlassMeshData& Data)
+	void BuildExtrudedPiece(const MetropiaGlass::FCell& Cell, const FVector2D& WindowSize, float Thickness, const MetropiaGlass::FUVTile& UVTile, bool bTangents, bool bReverseWinding, FGlassMeshData& Data)
 	{
 		Data.Reset();
+
+		// bReverseWinding이면 법선과 반대 방향으로 감는다 (바깥에서 보면 뒷면으로 처리된다)
+		auto AddTri = [&](int32 A, int32 B, int32 C, const FVector& Normal)
+		{
+			AddTriangle(Data, A, B, C, bReverseWinding ? -Normal : Normal);
+		};
 
 		const int32 N = Cell.Poly.Num();
 		const float HalfT = Thickness * 0.5f;
 		const FVector2D HalfSize = WindowSize * 0.5;
 
+		// 노멀 맵을 쓰는 머티리얼을 위한 탄젠트. 탄젠트(U 방향)와 바이탄젠트(V가 커지는 방향)가 UV 매핑과 맞아야 한다.
+		// UE는 바이탄젠트 = (법선 x 탄젠트) * (flip ? -1 : 1) 로 계산한다.
+		auto AddTangent = [&](const FVector& Normal)
+		{
+			if (!bTangents)
+			{
+				return;
+			}
+			const FVector T(0.0, UVTile.bFlipU ? -1.0 : 1.0, 0.0);
+			const FVector BDir(0.0, 0.0, UVTile.bFlipV ? 1.0 : -1.0);
+			const bool bFlip = FVector::DotProduct(FVector::CrossProduct(Normal, T), BDir) < 0.0;
+			Data.Tangents.Add(FProcMeshTangent(T, bFlip));
+		};
+
 		auto MakeUV = [&](const FVector2D& P)
 		{
-			return FVector2D((P.X + HalfSize.X) / WindowSize.X, 1.0 - (P.Y + HalfSize.Y) / WindowSize.Y);
+			return UVTile.Map((P.X + HalfSize.X) / WindowSize.X, (HalfSize.Y - P.Y) / WindowSize.Y);
 		};
 
 		// 앞면(+X, 바깥) 링
@@ -73,6 +94,7 @@ namespace
 			const FVector2D L = Cell.Poly[i] - Cell.Centroid;
 			Data.Vertices.Add(FVector(HalfT, L.X, L.Y));
 			Data.Normals.Add(FVector::XAxisVector);
+			AddTangent(FVector::XAxisVector);
 			Data.UV0.Add(MakeUV(Cell.Poly[i]));
 		}
 		// 뒷면(-X, 안쪽) 링
@@ -81,14 +103,15 @@ namespace
 			const FVector2D L = Cell.Poly[i] - Cell.Centroid;
 			Data.Vertices.Add(FVector(-HalfT, L.X, L.Y));
 			Data.Normals.Add(-FVector::XAxisVector);
+			AddTangent(-FVector::XAxisVector);
 			Data.UV0.Add(MakeUV(Cell.Poly[i]));
 		}
 		Data.Hull = Data.Vertices;
 
 		for (int32 i = 1; i + 1 < N; ++i)
 		{
-			AddTriangle(Data, 0, i, i + 1, FVector::XAxisVector);
-			AddTriangle(Data, N, N + i, N + i + 1, -FVector::XAxisVector);
+			AddTri(0, i, i + 1, FVector::XAxisVector);
+			AddTri(N, N + i, N + i + 1, -FVector::XAxisVector);
 		}
 
 		// 옆면: 모서리마다 정점을 따로 둬서 면 법선을 유지한다
@@ -112,17 +135,36 @@ namespace
 			for (int32 k = 0; k < 4; ++k)
 			{
 				Data.Normals.Add(SideNormal);
+				if (bTangents)
+				{
+					Data.Tangents.Add(FProcMeshTangent(FVector(0.0, Edge.X, Edge.Y).GetSafeNormal(), false));
+				}
 			}
 			Data.UV0.Add(MakeUV(Cell.Poly[i]));
 			Data.UV0.Add(MakeUV(Cell.Poly[j]));
 			Data.UV0.Add(MakeUV(Cell.Poly[j]));
 			Data.UV0.Add(MakeUV(Cell.Poly[i]));
 
-			AddTriangle(Data, Base, Base + 1, Base + 2, SideNormal);
-			AddTriangle(Data, Base, Base + 2, Base + 3, SideNormal);
+			AddTri(Base, Base + 1, Base + 2, SideNormal);
+			AddTri(Base, Base + 2, Base + 3, SideNormal);
 		}
 
 		Data.Colors.Init(FColor::White, Data.Vertices.Num());
+	}
+
+	/** 창 액터의 GlassLook 속성에서 UV 타일 매핑을 만든다. */
+	MetropiaGlass::FUVTile MakeUVTile(const AMetropiaTrainWindow& Window)
+	{
+		MetropiaGlass::FUVTile Tile;
+		if (Window.bOverrideGlassUV && Window.GlassUVCmPerUnit > 1.0f)
+		{
+			Tile.bEnabled = true;
+			Tile.Min = Window.GlassUVMin;
+			Tile.Size = FVector2D(Window.WindowSize.X / Window.GlassUVCmPerUnit, Window.WindowSize.Y / Window.GlassUVCmPerUnit);
+			Tile.bFlipU = Window.bFlipGlassU;
+			Tile.bFlipV = Window.bFlipGlassV;
+		}
+		return Tile;
 	}
 }
 
@@ -191,7 +233,7 @@ void AMetropiaTrainWindow::BeginPlay()
 	Whole.Poly = { FVector2D(-Half.X, -Half.Y), FVector2D(Half.X, -Half.Y), FVector2D(Half.X, Half.Y), FVector2D(-Half.X, Half.Y) };
 
 	FGlassMeshData Data;
-	BuildExtrudedPiece(Whole, WindowSize, GlassThickness, Data);
+	BuildExtrudedPiece(Whole, WindowSize, GlassThickness, MakeUVTile(*this), bGlassTangents, bReverseWinding, Data);
 	Pane->CreateMeshSection(0, Data.Vertices, Data.Triangles, Data.Normals, Data.UV0, Data.Colors, Data.Tangents, false);
 	Pane->SetMaterial(0, LoadedGlassMaterial);
 
@@ -310,13 +352,14 @@ void AMetropiaTrainWindow::BreakGlass(const FVector& WorldImpactPoint, const FVe
 		return bTouchesEdge && Rand.FRand() < EdgeRemnantChance;
 	};
 
+	const MetropiaGlass::FUVTile UVTile = MakeUVTile(*this);
 	FGlassMeshData Data;
 	for (int32 i = 0; i < Cells.Num(); ++i)
 	{
 		const MetropiaGlass::FCell& Cell = Cells[i];
 		UProceduralMeshComponent* Piece = AcquirePiece(i);
 
-		BuildExtrudedPiece(Cell, WindowSize, GlassThickness, Data);
+		BuildExtrudedPiece(Cell, WindowSize, GlassThickness, UVTile, bGlassTangents, bReverseWinding, Data);
 
 		Piece->ClearAllMeshSections();
 		Piece->ClearCollisionConvexMeshes();

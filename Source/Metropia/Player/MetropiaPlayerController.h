@@ -1,4 +1,6 @@
 /*
+* [261102] Cinematic 입력 상태와 SetCinematicInputLocked 추가
+* @date 2026-11-02
 * [261008] Nakama 로그인·UID 등록 기능 제거
 * @date 2026-10-08
 * [260929] 사망 연출 컴포넌트 타입을 CombatDeathEffectController로 변경
@@ -47,7 +49,8 @@ enum class EMetropiaPlayerControllerState : uint8
 {
 	ECombat UMETA(DisplayName="Combat"),
 	EInventory UMETA(DisplayName="Inventory"),
-	EBoard UMETA(DisplayName="Board")
+	EBoard UMETA(DisplayName="Board"),
+	ECinematic UMETA(DisplayName="Cinematic")
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnLocalPlayerStateReadySignature, APlayerState*, PlayerState, AGameStateBase*, GameStateBase);
@@ -69,6 +72,13 @@ public:
 
 	UFUNCTION(BlueprintCallable)
 	void ChangePlayerControllerIMC(const EMetropiaPlayerControllerState& NewState);
+
+	// 시작 연출처럼 시퀀스가 폰을 움직이는 동안 전투 입력과 이동·시점 입력을 막고, 끝나면 되돌린다.
+	UFUNCTION(BlueprintCallable)
+	void SetCinematicInputLocked(bool bLocked);
+
+	UFUNCTION(BlueprintPure)
+	bool IsCinematicInputLocked() const { return bCinematicInputLocked; }
 
 	UFUNCTION(BlueprintCallable)
 	void SetInventoryToggleLocked(const bool& state);
@@ -137,6 +147,7 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category="Input")
 	TObjectPtr<UMetropiaInputConfig> BattleBoardInputConfig;
 
+	bool bCinematicInputLocked = false;
 	bool bInventoryToggleLocked = false;
 	bool bBattleBoardToggleLocked = false;
 	bool bHasSubmittedLocalPlayerInfo = false;

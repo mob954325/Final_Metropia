@@ -1,4 +1,9 @@
 /*
+* [261030] 장사 종료 시 남은 시간 UI를 숨기는 진입점 추가
+* @date 2026-10-30
+*/
+
+/*
 * [261020] 주문 ListView를 손님 번호별 고정 주문 위젯 3개로 교체
 * @date 2026-10-20
 */
@@ -44,6 +49,7 @@ public:
 	void FinishIncomeFeedback();
 	void SetRemainTimeText(const FText& InText);
 	void SetRemainTimeProgress(float Progress);
+	void HideRemainTime();
 	UMetropiaOrderEntryWidget* GetOrderWidget(int32 CustomerNumber) const;
 
 	/* @Briefs 숨겨둔 주문 목록(Overlay_0)과 남은 시간 바를 보이고 Animation_Intro를 재생한다. */

@@ -1,4 +1,6 @@
 /*
+* [261030] Details에서 지정한 아이템 태그로 전리품 그리드 필터링
+* @date 2026-10-30
 * [260930] 계속하기 버튼(WBP_Button_Return) 클릭 시 ContinueLevel로 이동
 * [261001] 전리품 그리드(WBP_Grid_Loot) 바인딩 추가
 * [261002] 탐험 경로 이미지를 영상 위젯(Image_PathHistory)으로 교체, 영상 에셋 참조 추가
@@ -15,6 +17,7 @@
 
 #include "CoreMinimal.h"
 #include "CommonActivatableWidget.h"
+#include "GameplayTagContainer.h"
 #include "BattleResultActivatableWidget.generated.h"
 
 class UInv_InventoryGrid;
@@ -51,6 +54,10 @@ protected:
 	// 플레이어 인벤토리를 보여주는 전리품 그리드
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))
 	TObjectPtr<UInv_InventoryGrid> WBP_Grid_Loot;
+
+	// 지정한 ItemType 태그와 하위 태그만 표시한다. 비어 있으면 모든 아이템을 표시한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Loot", meta=(Categories="GameItems"))
+	FGameplayTag LootItemFilterTag;
 
 	// 탐험 경로 영상을 재생하는 이미지
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidget))

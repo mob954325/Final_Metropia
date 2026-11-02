@@ -1,5 +1,51 @@
 #include "MeropiaCookingIngredientStockSubsystem.h"
 
+#include "Engine/GameInstance.h"
+#include "MetropiaGameProgressSubsystem.h"
+#include "Subsystems/SubsystemCollection.h"
+
+void UMeropiaCookingIngredientStockSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+
+	if (UMetropiaGameProgressSubsystem* Progress = Collection.InitializeDependency<UMetropiaGameProgressSubsystem>())
+	{
+		Progress->OnProgressReset.AddUObject(this, &ThisClass::HandleProgressReset);
+	}
+}
+
+void UMeropiaCookingIngredientStockSubsystem::Deinitialize()
+{
+	if (UGameInstance* OwningGameInstance = GetGameInstance())
+	{
+		if (UMetropiaGameProgressSubsystem* Progress = OwningGameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>())
+		{
+			Progress->OnProgressReset.RemoveAll(this);
+		}
+	}
+
+	Super::Deinitialize();
+}
+
+void UMeropiaCookingIngredientStockSubsystem::ResetStock()
+{
+	bLastBattleSucceeded = false;
+
+	const TPair<EMeropiaCookingIngredientType, int32*> Stocks[] = {
+		{EMeropiaCookingIngredientType::Vegetable, &VegetableCount},
+		{EMeropiaCookingIngredientType::Meat, &MeatCount},
+		{EMeropiaCookingIngredientType::Ectoplasm, &EctoplasmCount},
+	};
+	for (const TPair<EMeropiaCookingIngredientType, int32*>& Stock : Stocks)
+	{
+		if (*Stock.Value != 0)
+		{
+			*Stock.Value = 0;
+			OnStockChanged.Broadcast(Stock.Key, 0);
+		}
+	}
+}
+
 int32 UMeropiaCookingIngredientStockSubsystem::GetStockCount(
 	const EMeropiaCookingIngredientType IngredientType) const
 {

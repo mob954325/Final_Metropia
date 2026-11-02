@@ -1,4 +1,8 @@
 /*
+* [261030] 무기와 일반 및 특수 사격 전환에 맞춰 분산 참조 갱신
+* @date 2026-10-30
+*/
+/*
 * [261029] 같은 명중 위젯은 중단하지 않고 애니메이션을 처음부터 재생
 * [261029] 정조준 상태에서 명중 위젯을 추가 회전
 * [261029] 새 명중마다 풀 위젯 연출을 처음부터 재생
@@ -313,6 +317,7 @@ void UMetropiaCrosshairWidget::BindInventoryEquipEvents()
 
 void UMetropiaCrosshairWidget::HandleEquippedItemChanged(UInv_InventoryItem* Item)
 {
+	CachedRangedAttackAbility.Reset();
 	UpdateCrosshairArt();
 }
 
@@ -341,10 +346,7 @@ float UMetropiaCrosshairWidget::GetSpreadCompensationScale() const
 
 UMetropiaRangedAttack* UMetropiaCrosshairWidget::GetRangedAttackAbility()
 {
-	if (CachedRangedAttackAbility.IsValid())
-	{
-		return CachedRangedAttackAbility.Get();
-	}
+	// 일반/특수 사격 전환과 사격 종료 후 회복까지 반영하도록 다시 선택한다.
 
 	// 폰 리스폰 등으로 캐시가 무효화되면 다시 찾는다. 원거리 공격 어빌리티가 없으면 nullptr 유지.
 	CachedRangedAttackAbility = UMetropiaRangedAttack::FindOnActor(GetOwningPlayerPawn());

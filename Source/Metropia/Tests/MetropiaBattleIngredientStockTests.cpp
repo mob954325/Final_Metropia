@@ -173,6 +173,26 @@ bool FMetropiaBattleStockFailureTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaStockResetOnProgressResetTest,
+	"Metropia.Cooking.BattleReturn.ProgressResetClearsStockAndBattleResult",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaStockResetOnProgressResetTest::RunTest(const FString& Parameters)
+{
+	MetropiaBattleIngredientStockTests::FScopedSession Fixture(false);
+	Fixture.Stock->AddStock(EMeropiaCookingIngredientType::Vegetable, 7);
+	Fixture.Stock->AddStock(EMeropiaCookingIngredientType::Meat, 8);
+	Fixture.Stock->AddStock(EMeropiaCookingIngredientType::Ectoplasm, 9);
+	Fixture.Stock->SetLastBattleSucceeded(true);
+
+	Fixture.Progress->ResetProgress();
+	TestEqual(TEXT("New game clears vegetable stock"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Vegetable), 0);
+	TestEqual(TEXT("New game clears meat stock"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Meat), 0);
+	TestEqual(TEXT("New game clears ectoplasm stock"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Ectoplasm), 0);
+	TestFalse(TEXT("New game clears the last battle result"), Fixture.Stock->bLastBattleSucceeded);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaBattleCoinConversionTest,
 	"Metropia.Cooking.BattleReturn.CoinConversionRatesStacksAndMoneyLimit",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

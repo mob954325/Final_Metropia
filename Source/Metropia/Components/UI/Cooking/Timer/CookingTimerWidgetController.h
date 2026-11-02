@@ -1,4 +1,9 @@
 /*
+* [261030] 장사 종료 이벤트를 구독해 남은 시간 UI 숨김 및 갱신 중단
+* @date 2026-10-30
+*/
+
+/*
  * [260922] 손님 스폰 시작 델리게이트를 구독해 남은 시간을 UI에 표시
  * [260922] 남은 시간 비율을 게이지바에 반영
 * @date 2026-09-22
@@ -29,6 +34,9 @@ protected:
 private:
 	UFUNCTION()
 	void HandleCustomerSpawnStart(float SpawnDuration);
+
+	UFUNCTION()
+	void HandleCustomerSpawnEnd();
 
 	void TryBindCustomerSpawner();
 	void UpdateRemainTimeText();

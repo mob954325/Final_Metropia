@@ -1,3 +1,11 @@
+/*
+* [261102] 지연 발사음 C++ 처리 제거 (몽타주 노티파이로 이관, 발사음 ID는 베이스 FireSoundId 사용)
+* @date 2026-11-02
+*/
+/*
+* [261102] 샷건 고정 퍼짐 분리 이후에도 미니건의 기존 반동 분산 유지
+* @date 2026-11-02
+*/
 /**
  * @class : 미니건 전용 원거리 공격 Ability ( KAN-782 )
  * @authors : 이창진
@@ -44,6 +52,7 @@ public:
 	float GetSpinAlpha() const { return SpinAlpha; }
 
 protected:
+	virtual FRotator AdjustProjectileSpawnRotation(const FRotator& InRotation) override;
 	virtual float GetAttackMontagePlayRate() const override;
 	virtual FVector AdjustProjectileSpawnLocation(const FVector& InSocketLocation, const FRotator& InRotation) override;
 

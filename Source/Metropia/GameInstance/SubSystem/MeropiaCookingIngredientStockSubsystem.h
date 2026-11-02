@@ -26,6 +26,14 @@ class METROPIA_API UMeropiaCookingIngredientStockSubsystem : public UGameInstanc
 	GENERATED_BODY()
 
 public:
+	// 게임 진행 서브시스템의 새 게임 초기화(OnProgressReset)에 맞춰 재고를 비우도록 연결한다.
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+
+	// 재고 3종과 직전 전투 결과를 초기화한다. 값이 바뀐 재료 타입만 OnStockChanged를 방송한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Ingredients")
+	void ResetStock();
+
 	UFUNCTION(BlueprintPure, Category="Cooking|Ingredients")
 	int32 GetStockCount(EMeropiaCookingIngredientType IngredientType) const;
 
@@ -49,6 +57,8 @@ public:
 	bool bLastBattleSucceeded = false;
 
 private:
+	void HandleProgressReset() { ResetStock(); }
+
 	UPROPERTY(Transient)
 	int32 VegetableCount = 0;
 

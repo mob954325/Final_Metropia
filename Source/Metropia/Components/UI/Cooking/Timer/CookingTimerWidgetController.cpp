@@ -1,4 +1,9 @@
 /*
+* [261030] 장사 종료 시 남은 시간 갱신 타이머 해제 및 UI 숨김
+* @date 2026-10-30
+*/
+
+/*
  * [260922] 손님 스폰 시작 델리게이트를 구독해 남은 시간을 UI에 표시
  * [260922] 남은 시간 비율을 게이지바에 반영
 * @date 2026-09-22
@@ -47,6 +52,9 @@ void UCookingTimerWidgetController::EndPlay(const EEndPlayReason::Type EndPlayRe
 		CustomerSpawner->OnCustomerSpawnStartSignature.RemoveDynamic(
 			this,
 			&ThisClass::HandleCustomerSpawnStart);
+		CustomerSpawner->OnCustomerSpawnEndSignature.RemoveDynamic(
+			this,
+			&ThisClass::HandleCustomerSpawnEnd);
 	}
 
 	if (UWorld* World = GetWorld())
@@ -88,6 +96,19 @@ void UCookingTimerWidgetController::HandleCustomerSpawnStart(float SpawnDuration
 	}
 }
 
+void UCookingTimerWidgetController::HandleCustomerSpawnEnd()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(RemainTimeUpdateTimer);
+	}
+
+	if (UCookingMainWidget* MainWidget = GetCookingMainWidget())
+	{
+		MainWidget->HideRemainTime();
+	}
+}
+
 void UCookingTimerWidgetController::TryBindCustomerSpawner()
 {
 	if (CachedCustomerSpawner.IsValid())
@@ -106,6 +127,9 @@ void UCookingTimerWidgetController::TryBindCustomerSpawner()
 	CustomerSpawner->OnCustomerSpawnStartSignature.AddUniqueDynamic(
 		this,
 		&ThisClass::HandleCustomerSpawnStart);
+	CustomerSpawner->OnCustomerSpawnEndSignature.AddUniqueDynamic(
+		this,
+		&ThisClass::HandleCustomerSpawnEnd);
 
 	if (UWorld* World = GetWorld())
 	{

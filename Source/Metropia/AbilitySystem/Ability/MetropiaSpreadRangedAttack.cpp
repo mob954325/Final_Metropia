@@ -1,4 +1,8 @@
 /*
+* [261030] 반동 계산을 공통 베이스로 이동하고 중복 누적 방지
+* @date 2026-10-30
+*/
+/*
 * [260702] 반동 탄 분산 계산이 포함된 원거리 공격 Ability 신규 작성 (MetropiaWeaponSpreadAbility 대체)
 * @date 2026-07-02
 */
@@ -14,49 +18,14 @@
 
 UMetropiaSpreadRangedAttack::UMetropiaSpreadRangedAttack()
 {
-}
-
-float UMetropiaSpreadRangedAttack::GetCurrentSpreadAngle() const
-{
-	float SpreadAngle = GetDecayedSpreadAngle();
-
-	const UAbilitySystemComponent* AbilitySystemComponent = GetAbilitySystemComponentFromActorInfo();
-	if (AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Aiming))
-	{
-		SpreadAngle *= GetEffectiveRecoil().GetAimingSpreadMultiplier();
-	}
-
-	return SpreadAngle;
-}
-
-const FInv_WeaponRecoilFragment& UMetropiaSpreadRangedAttack::GetEffectiveRecoil() const
-{
-	// ponytail: 조회할 때마다 장착 무기를 훑는다. 장착 아이템은 소수라 비용 무시 가능, 캐싱 없이 항상 최신값.
-	const UInv_InventoryComponent* InventoryComponent = GetOwnerInventoryComponent();
-	if (IsValid(InventoryComponent))
-	{
-		for (const UInv_InventoryItem* EquippedItem : InventoryComponent->GetEquippedItems())
-		{
-			if (!IsValid(EquippedItem))
-			{
-				continue;
-			}
-
-			if (const FInv_WeaponRecoilFragment* RecoilFragment = EquippedItem->GetItemManifest().GetFragmentOfType<FInv_WeaponRecoilFragment>())
-			{
-				return *RecoilFragment;
-			}
-		}
-	}
-
-	return DefaultRecoil;
+	DefaultRecoil = FInv_WeaponRecoilFragment();
 }
 
 FRotator UMetropiaSpreadRangedAttack::AdjustProjectileSpawnRotation(const FRotator& InRotation)
 {
 	// 이번 발사는 누적 전 분산으로 나가고, 반동은 다음 발사부터 반영된다
 	const FRotator SpreadRotation = MakeSpreadShotDirection(InRotation.Vector()).Rotation();
-	AddRecoil(1.0f);
+	// [261030] 반동 누적은 성공한 격발 뒤 공통 경로에서 처리한다.
 	return SpreadRotation;
 }
 
@@ -96,26 +65,3 @@ FVector UMetropiaSpreadRangedAttack::MakeSpreadShotDirection(const FVector& Base
 	return FinalDirection.IsNearlyZero() ? BaseDirection : FinalDirection;
 }
 
-void UMetropiaSpreadRangedAttack::AddRecoil(float Magnitude)
-{
-	const FInv_WeaponRecoilFragment& Recoil = GetEffectiveRecoil();
-	SpreadAngleAtLastRecoil = FMath::Min(GetDecayedSpreadAngle() + Recoil.GetSpreadAnglePerShot() * Magnitude, Recoil.GetMaxSpreadAngle());
-
-	const UWorld* World = GetWorld();
-	LastRecoilTime = World ? World->GetTimeSeconds() : 0.0;
-}
-
-float UMetropiaSpreadRangedAttack::GetDecayedSpreadAngle() const
-{
-	const FInv_WeaponRecoilFragment& Recoil = GetEffectiveRecoil();
-	const UWorld* World = GetWorld();
-	if (!World)
-	{
-		return Recoil.GetBaseSpreadAngle();
-	}
-
-	// ponytail: 틱/타이머 대신 조회 시점에 경과 시간으로 감쇠를 지연 계산한다
-	const double ElapsedSeconds = World->GetTimeSeconds() - LastRecoilTime;
-	const float RecoveredAngle = SpreadAngleAtLastRecoil - Recoil.GetRecoveryAnglePerSecond() * static_cast<float>(ElapsedSeconds);
-	return FMath::Max(Recoil.GetBaseSpreadAngle(), RecoveredAngle);
-}

@@ -1,4 +1,12 @@
 /*
+* [261102] 무기별 발사음 ID(FireSoundId) 추가
+* @date 2026-11-02
+*/
+/*
+* [261030] 모든 사격 경로의 Fragment 반동 상태 공통화
+* @date 2026-10-30
+*/
+/*
 * [260702] 파생 클래스가 발사 직전 회전을 보정할 수 있는 훅(AdjustProjectileSpawnRotation) 추가
 * [260714] 사격 시점 치명타 존 저장(고정 반지름)과 디버그 구 표시 추가
 * [260715] 치명타 반지름/배율을 무기 CritZone Fragment에서 조회해 투사체에 주입 (디버그 표시만 어빌리티가 관리)
@@ -63,11 +71,13 @@ public:
 	virtual void DecreaseAmmoCount();
 
 	// 현재 탄 분산 반각(도). 분산이 없는 무기(예: 일반 권총)는 기본 0을 반환한다.
+	// [261030] Fragment가 있으면 모든 사격 클래스가 누적/회복된 각도를 반환한다.
 	// 크로스헤어 UI가 이 값으로 조준선 벌어짐을 표시하고, 분산 무기는 실제 발사 각도 계산에도 이 값을 쓴다.
 	UFUNCTION(BlueprintPure, Category="Ranged")
-	virtual float GetCurrentSpreadAngle() const { return 0.0f; }
+	virtual float GetCurrentSpreadAngle() const;
 
 	// 액터의 ASC에 부여된 원거리 공격 어빌리티 인스턴스를 찾는다(분산 여부/구체 클래스와 무관). 없으면 nullptr.
+	// [261030] 장착 무기에 맞는 현재 사격 또는 마지막 격발 경로를 선택한다.
 	static UMetropiaRangedAttack* FindOnActor(const AActor* Actor);
 
 	/**
@@ -100,6 +110,10 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects", meta=(EditCondition="MuzzleFlashEffect != nullptr"))
 	FVector MuzzleFlashScale = FVector(1.0f);
+
+	// 쏠 때 재생할 발사음 ID. 몽타주의 PlaySocketEffect 노티파이 SoundName 대신 이것을 재생한다. 비워 두면 노티파이 값을 쓴다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects")
+	FName FireSoundId;
 
 	// 날아가는 총알의 꼬리(트레이서). 투사체 BP에 붙은 나이아가라를 이것으로 갈아 끼운다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects")
@@ -153,6 +167,18 @@ public:
 	float CritZoneDebugDrawDuration = 1.5f;
 
 protected:
+	// 기존 Spread BP의 동일 이름 설정을 상속받아 유지한다.
+	UPROPERTY(EditDefaultsOnly, Category="Weapon Spread")
+	FInv_WeaponRecoilFragment DefaultRecoil;
+
+	const FInv_WeaponRecoilFragment& GetEffectiveRecoil() const;
+	float GetDecayedSpreadAngle() const;
+	void AddRecoil(float Magnitude);
+
+	TWeakObjectPtr<UInv_InventoryItem> LastRecoilWeapon;
+	float SpreadAngleAtLastRecoil = 0.0f;
+	double LastRecoilTime = -1.0;
+
 	// Null for regular weapons. Shotguns create a fresh shared registry per shot.
 	TSharedPtr<FMetropiaShotDamageState> ShotDamageState;
 

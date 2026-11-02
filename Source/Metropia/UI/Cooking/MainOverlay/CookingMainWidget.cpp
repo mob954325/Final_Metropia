@@ -1,4 +1,9 @@
 /*
+* [261030] 장사 종료 시 남은 시간 바 숨김
+* @date 2026-10-30
+*/
+
+/*
 * [261020] 손님 번호에 해당하는 디자이너 고정 주문 위젯 조회
 * @date 2026-10-20
 */
@@ -86,6 +91,14 @@ void UCookingMainWidget::SetRemainTimeText(const FText& InText)
 	if (IsValid(WBP_RemainTimeBar))
 	{
 		WBP_RemainTimeBar->SetTimerText(InText);
+	}
+}
+
+void UCookingMainWidget::HideRemainTime()
+{
+	if (IsValid(WBP_RemainTimeBar))
+	{
+		WBP_RemainTimeBar->SetVisibility(ESlateVisibility::Hidden);
 	}
 }
 

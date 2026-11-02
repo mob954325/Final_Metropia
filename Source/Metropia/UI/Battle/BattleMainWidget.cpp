@@ -34,6 +34,7 @@
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Items/Inv_InventoryItem.h"
 #include "Metropia/UI/Battle/MetropiaBulletBar.h"
+#include "Metropia/UI/Battle/Weapon/MetropiaWeaponHUDFeedbackWidget.h"
 #include "Metropia/UI/Battle/Loot/MetropiaLootNotificationListWidget.h"
 #include "Metropia/UI/Character/MetropiaCappedHealthBar.h"
 #include "Metropia/UI/Character/MetropiaCharacterStaminaBar.h"
@@ -92,7 +93,6 @@ void UBattleMainWidget::NativeOnInitialized()
 	UInv_InventoryComponent* PlayerInventoryComponent = MetropiaPlayerController->GetPlayerInventoryComponent();
 
 	InitializeBulletBar(PlayerInventoryComponent);
-	InitializeWeaponIcon(PlayerInventoryComponent);
 	InitializeSyringeCount(PlayerInventoryComponent);
 
 	if (IsValid(InventoryPlayerControllerComponent))
@@ -152,6 +152,7 @@ void UBattleMainWidget::InitializeLootNotificationList()
 
 void UBattleMainWidget::NativeDestruct()
 {
+	if (IsValid(WeaponFeedbackWidget)) WeaponFeedbackWidget->RestoreTargets();
 	UnbindWeaponIconDelegates();
 	UnbindSyringeCountDelegates();
 	Super::NativeDestruct();
@@ -353,9 +354,10 @@ void UBattleMainWidget::InitializeBulletBar(UInv_InventoryComponent* PlayerInven
 
 void UBattleMainWidget::InitializeWeaponIcon(UInv_InventoryComponent* PlayerInventoryComponent)
 {
-	if (IsValid(Image_WeaponIcon))
+	if (IsValid(Image_WeaponIcon) && !bCapturedDefaultWeaponIcon)
 	{
 		DefaultWeaponIconBrush = Image_WeaponIcon->GetBrush();
+		bCapturedDefaultWeaponIcon = true;
 	}
 
 	UnbindWeaponIconDelegates();
@@ -363,6 +365,9 @@ void UBattleMainWidget::InitializeWeaponIcon(UInv_InventoryComponent* PlayerInve
 
 	if (IsValid(PlayerInventoryComponent))
 	{
+		PlayerInventoryComponent->OnItemChanged.AddUniqueDynamic(this, &ThisClass::HandleWeaponAmmoChanged);
+		PlayerInventoryComponent->OnSwitchedToBaseWeapon.AddUniqueDynamic(this, &ThisClass::HandleInventoryEquipmentChanged);
+		PlayerInventoryComponent->OnWeaponFired.AddUniqueDynamic(this, &ThisClass::HandleWeaponFired);
 		if (!PlayerInventoryComponent->OnItemEquipped.IsAlreadyBound(this, &ThisClass::HandleInventoryEquipmentChanged))
 		{
 			PlayerInventoryComponent->OnItemEquipped.AddDynamic(this, &ThisClass::HandleInventoryEquipmentChanged);
@@ -387,12 +392,16 @@ void UBattleMainWidget::UnbindWeaponIconDelegates()
 	}
 
 	InventoryComponent->OnItemEquipped.RemoveDynamic(this, &ThisClass::HandleInventoryEquipmentChanged);
+	InventoryComponent->OnItemChanged.RemoveDynamic(this, &ThisClass::HandleWeaponAmmoChanged);
+	InventoryComponent->OnSwitchedToBaseWeapon.RemoveDynamic(this, &ThisClass::HandleInventoryEquipmentChanged);
+	InventoryComponent->OnWeaponFired.RemoveDynamic(this, &ThisClass::HandleWeaponFired);
 	InventoryComponent->OnItemUnequipped.RemoveDynamic(this, &ThisClass::HandleInventoryEquipmentChanged);
 	WeaponIconInventoryComponent.Reset();
 }
 
 void UBattleMainWidget::RefreshWeaponIcon()
 {
+	RefreshWeaponFeedback();
 	if (!IsValid(Image_WeaponIcon))
 	{
 		return;
@@ -424,6 +433,68 @@ void UBattleMainWidget::RefreshWeaponIcon()
 void UBattleMainWidget::HandleInventoryEquipmentChanged(UInv_InventoryItem* Item)
 {
 	RefreshWeaponIcon();
+}
+
+void UBattleMainWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	InitializeWeaponFeedback();
+	const auto* Controller = Cast<AMetropiaPlayerController>(GetOwningPlayer());
+	InitializeWeaponIcon(IsValid(Controller) ? Controller->GetPlayerInventoryComponent() : nullptr);
+}
+
+void UBattleMainWidget::InitializeWeaponFeedback()
+{
+	if (!IsValid(WeaponFeedbackWidget) && IsValid(WidgetTree))
+	{
+		// Existing Blueprint slot: no reparenting or layout/size changes.
+		UCanvasPanel* WeaponSlot = Cast<UCanvasPanel>(WidgetTree->FindWidget(TEXT("WeaponSlot_CanvasPanel")));
+		if (IsValid(WeaponSlot))
+		{
+			WeaponFeedbackWidget = CreateWidget<UMetropiaWeaponHUDFeedbackWidget>(this);
+			if (UCanvasPanelSlot* EffectSlot = WeaponSlot->AddChildToCanvas(WeaponFeedbackWidget))
+			{
+				EffectSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+				EffectSlot->SetOffsets(FMargin(0.f));
+				EffectSlot->SetZOrder(1);
+			}
+		}
+	}
+	if (IsValid(WeaponFeedbackWidget))
+	{
+		WeaponFeedbackWidget->SetTargets(Image_WeaponIcon, IsValid(WBP_BulletBar) ? WBP_BulletBar->TextBlock_Bullet.Get() : nullptr);
+		WeaponFeedbackWidget->Configure(WeaponHUDFeedbackSettings);
+	}
+}
+
+void UBattleMainWidget::SetWeaponHUDFeedbackSettings(const FMetropiaWeaponHUDFeedbackSettings& InSettings)
+{
+	WeaponHUDFeedbackSettings = InSettings;
+	if (IsValid(WeaponFeedbackWidget)) WeaponFeedbackWidget->Configure(WeaponHUDFeedbackSettings);
+	RefreshWeaponFeedback();
+}
+
+void UBattleMainWidget::RefreshWeaponFeedback()
+{
+	if (IsValid(WBP_BulletBar)) WBP_BulletBar->RefreshBulletBar();
+	if (!IsValid(WeaponFeedbackWidget)) return;
+	const UInv_InventoryComponent* Inventory = WeaponIconInventoryComponent.Get();
+	const UInv_InventoryItem* Weapon = IsValid(Inventory) ? Inventory->GetEquippedRangedWeapon() : nullptr;
+	const bool BaseWeapon = IsValid(Inventory) && Inventory->IsBaseWeaponItem(Weapon);
+	const bool Infinite = IsValid(Inventory) && Inventory->IsEquippedWeaponReserveInfinite();
+	const int64 Loaded = IsValid(Inventory) ? Inventory->GetEquippedWeaponLoadedAmmoCount() : 0;
+	const int64 Reserve = IsValid(Inventory) ? Inventory->GetEquippedWeaponReserveAmmoCount() : 0;
+	WeaponFeedbackWidget->ObserveWeapon(Weapon, BaseWeapon, static_cast<int32>(FMath::Clamp<int64>(Loaded + Reserve, 0, MAX_int32)), Infinite);
+}
+
+void UBattleMainWidget::HandleWeaponAmmoChanged(UInv_InventoryItem* Item)
+{
+	RefreshWeaponFeedback();
+}
+
+void UBattleMainWidget::HandleWeaponFired(UInv_InventoryItem* Item)
+{
+	if (IsValid(WeaponFeedbackWidget)) WeaponFeedbackWidget->NotifyShot(Item);
 }
 
 /**

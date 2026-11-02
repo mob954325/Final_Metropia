@@ -212,11 +212,11 @@ protected:
 
 	// 시야각이 없어지는 데 걸리는 시간 (초). 0이면 즉시.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Vision", meta = (ClampMin = "0.0", Units = "s"))
-	float TrainVisionRemoveBlendTime = 0.5f;
+	float TrainVisionRemoveBlendTime = 0.f;
 
 	// 종점에서 열차 밖으로 나가면 시야각이 원래대로 돌아오는 데 걸리는 시간 (초). 0이면 즉시.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Vision", meta = (ClampMin = "0.0", Units = "s"))
-	float TrainVisionRestoreBlendTime = 1.5f;
+	float TrainVisionRestoreBlendTime = 0.f;
 
 private:
 	// 자동화 테스트에서 감지 상태를 직접 검증한다.

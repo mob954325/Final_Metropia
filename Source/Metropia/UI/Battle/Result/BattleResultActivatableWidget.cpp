@@ -1,4 +1,6 @@
 /*
+* [261030] 전리품 그리드에 Details의 아이템 태그 필터 적용
+* @date 2026-10-30
 * [260930] 계속하기 버튼 클릭 시 ContinueLevel로 이동, 미지정이면 PrintStringWithClass로 오류 출력
 * [261001] WBP_Grid_Loot에 플레이어 인벤토리 아이템을 카테고리 구분 없이 표시, 입력은 차단
 * [261002] 생성 시 PathHistoryVideo를 Image_PathHistory로 한 번 재생
@@ -51,7 +53,8 @@ void UBattleResultActivatableWidget::NativeOnInitialized()
 
 	WBP_Button_Return->Button->OnClicked.AddDynamic(this, &ThisClass::HandleContinueButtonClicked);
 
-	// 그리드는 스스로 플레이어 인벤토리에 연결된다. 카테고리 필터만 풀고, 결과창은 보기 전용이라 입력을 막는다.
+	// 그리드는 스스로 인벤토리에 연결된다. 카테고리 제한을 풀고 설정한 태그로 필터링한다.
+	WBP_Grid_Loot->SetItemTypeFilter(LootItemFilterTag);
 	WBP_Grid_Loot->SetAcceptsAllItemCategories(true);
 	WBP_Grid_Loot->SetSortByItemId(true);
 	WBP_Grid_Loot->SetVisibility(ESlateVisibility::HitTestInvisible);

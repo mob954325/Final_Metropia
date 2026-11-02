@@ -1,7 +1,21 @@
+/*
+* [261102] 미니건 발사음 ID 기본값(SFX_Pistol_Fire) 설정, 2번째 발 소리는 몽타주 노티파이로 처리
+* @date 2026-11-02
+*/
+/*
+* [261102] 미니건은 기존처럼 Fragment 반동각으로 개별 탄 분산 적용
+* @date 2026-11-02
+*/
+/*
+* [261030] 미니건 지연 연사에도 발사별 반동 누적
+* @date 2026-10-30
+*/
 #include "MetropiaMinigunRangedAttack.h"
 
 #include "Animation/AnimMontage.h"
 #include "Engine/World.h"
+#include "InventoryManagement/Components/Inv_InventoryComponent.h"
+#include "Items/Inv_InventoryItem.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "TimerManager.h"
 
@@ -12,6 +26,9 @@ UMetropiaMinigunRangedAttack::UMetropiaMinigunRangedAttack()
 	DamageNumberSplit.MaxCount = 2;
 	DamageNumberSplit.MinRatio = 0.30f;
 	DamageNumberSplit.MaxRatio = 0.70f;
+
+	// 발사음은 몽타주 PlaySocketEffect 노티파이가 이 ID로 재생한다. GA에서 바꾸면 노티파이의 SoundName보다 우선한다. ( 261102 )
+	FireSoundId = TEXT("SFX_Pistol_Fire");
 }
 
 void UMetropiaMinigunRangedAttack::ActivateAbility(
@@ -81,6 +98,9 @@ void UMetropiaMinigunRangedAttack::HandleProjectileSpawnNotify()
 	bProjectileSpawnedForCurrentActivation = true;
 
 	const FGameplayTag SocketTag = ProjectileSocketTag.IsValid() ? ProjectileSocketTag : FMetropiaGameplayTags::Get().CombatSocket_LeftHand;
+	// Capture before consuming the last round, which can immediately equip the pistol.
+	UInv_InventoryComponent* ShotInventory = GetOwnerInventoryComponent();
+	const TWeakObjectPtr<UInv_InventoryItem> ShotWeapon = IsValid(ShotInventory) ? ShotInventory->GetEquippedRangedWeapon() : nullptr;
 
 	// 첫 발은 지금, 탄은 노티파이 1회당 1발 소모(샷건과 동일).
 	if (SpawnProjectileInternal(CachedTargetLocation, SocketTag))
@@ -103,11 +123,18 @@ void UMetropiaMinigunRangedAttack::HandleProjectileSpawnNotify()
 		FTimerHandle& TimerHandle = DelayedShotTimers.AddDefaulted_GetRef();
 		World->GetTimerManager().SetTimer(
 			TimerHandle,
-			FTimerDelegate::CreateWeakLambda(this, [this, SocketTag]()
+			FTimerDelegate::CreateWeakLambda(this, [this, SocketTag, ShotWeapon]()
 			{
 				if (IsActive())
 				{
-					SpawnProjectileInternal(CachedTargetLocation, SocketTag);
+					if (SpawnProjectileInternal(CachedTargetLocation, SocketTag))
+					{
+						AddRecoil(1.0f);
+						if (UInv_InventoryComponent* Inventory = GetOwnerInventoryComponent(); IsValid(Inventory) && ShotWeapon.IsValid())
+						{
+							Inventory->OnWeaponFired.Broadcast(ShotWeapon.Get());
+						}
+					}
 				}
 			}),
 			ShotInterval * ShotIndex / ShotCount,
@@ -125,6 +152,11 @@ void UMetropiaMinigunRangedAttack::ClearDelayedShots()
 		}
 	}
 	DelayedShotTimers.Reset();
+}
+
+FRotator UMetropiaMinigunRangedAttack::AdjustProjectileSpawnRotation(const FRotator& InRotation)
+{
+	return MakeConeSpreadDirection(InRotation.Vector(), GetCurrentSpreadAngle()).Rotation();
 }
 
 float UMetropiaMinigunRangedAttack::GetAttackMontagePlayRate() const

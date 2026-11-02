@@ -1,4 +1,9 @@
 /*
+* [261030] 스캔라인 Visibility의 C++ 제어를 제거하고 위젯 애니메이션에 맡김
+* @date 2026-10-30
+*/
+
+/*
 * [260904] 아이템 서칭 시스템: 탐색 가능한 슬롯 아이템 위젯 신규 작성
 */
 
@@ -118,11 +123,6 @@ void UMetropiaSearchableSlottedItem::ApplySearchVisual()
 		Image_UnsearchedIcon->SetVisibility(bSearched ? ESlateVisibility::Hidden : ESlateVisibility::Visible);
 	}
 
-	if (IsValid(Image_ScanLine))
-	{
-		Image_ScanLine->SetVisibility(bSearched ? ESlateVisibility::Hidden : ESlateVisibility::Visible);
-	}
-	
 	if (UImage* ItemIcon = GetImageIcon())
 	{
 		ItemIcon->SetVisibility(bSearched ? ESlateVisibility::Visible : ESlateVisibility::Hidden);

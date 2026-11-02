@@ -6,6 +6,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Metropia/Character/MetropiaCharacter.h"
 #include "Metropia/GameInstance/MetropiaMathLibrary.h"
+#include "Metropia/Player/MetropiaPlayerController.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 
 UMetropiaCombatMouseChasing::UMetropiaCombatMouseChasing()
@@ -54,6 +55,15 @@ void UMetropiaCombatMouseChasing::FaceMouseTarget(float DeltaTime)
 	if (!MetropiaCharacter || !MetropiaCharacter->IsLocallyControlled())
 	{
 		return;
+	}
+
+	// 시작 연출 중에는 시퀀스가 회전을 정하므로 마우스를 따라 돌지 않는다.
+	if (const AMetropiaPlayerController* PlayerController = Cast<AMetropiaPlayerController>(MetropiaCharacter->GetController()))
+	{
+		if (PlayerController->IsCinematicInputLocked())
+		{
+			return;
+		}
 	}
 
 	// 구르기 중이거나 스킬 몽타주 재생 중(State.SkillCasting)에는 마우스 방향으로 돌지 않는다.

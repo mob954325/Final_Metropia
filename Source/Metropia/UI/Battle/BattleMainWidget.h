@@ -20,6 +20,7 @@
 #include "Components/TextBlock.h"
 #include "../Overlay/BaseWidget.h"
 #include "Styling/SlateBrush.h"
+#include "Weapon/MetropiaWeaponHUDFeedbackSettings.h"
 #include "BattleMainWidget.generated.h"
 
 class UMetropiaCappedHealthBar;
@@ -37,6 +38,7 @@ class UMetropiaCharacterStaminaBar;
 class UMetropiaLootNotificationListWidget;
 class UOverlay;
 class UProgressBar;
+class UMetropiaWeaponHUDFeedbackWidget;
 
 UCLASS()
 class METROPIA_API UBattleMainWidget : public UBaseWidget
@@ -45,8 +47,16 @@ class METROPIA_API UBattleMainWidget : public UBaseWidget
 	
 public:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	UMetropiaLootNotificationListWidget* GetLootNotificationListWidget() const;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Weapon HUD Feedback", meta=(ToolTip="무기 HUD 연출 설정. 색상, 숫자 배율, 반동, 점멸 시간과 횟수를 조정합니다."))
+	FMetropiaWeaponHUDFeedbackSettings WeaponHUDFeedbackSettings;
+
+	// Use this node to apply changes during play; Class Defaults apply automatically.
+	UFUNCTION(BlueprintCallable, Category="Weapon HUD Feedback")
+	void SetWeaponHUDFeedbackSettings(const FMetropiaWeaponHUDFeedbackSettings& InSettings);
 
 	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
 	TObjectPtr<UTextBlock> TextBlock_Map;
@@ -133,6 +143,12 @@ private:
 	void InitializeWeaponIcon(UInv_InventoryComponent* PlayerInventoryComponent);
 	void UnbindWeaponIconDelegates();
 	void RefreshWeaponIcon();
+	void InitializeWeaponFeedback();
+	void RefreshWeaponFeedback();
+	UFUNCTION()
+	void HandleWeaponAmmoChanged(UInv_InventoryItem* Item);
+	UFUNCTION()
+	void HandleWeaponFired(UInv_InventoryItem* Item);
 
 	void InitializeSyringeCount(UInv_InventoryComponent* PlayerInventoryComponent);
 	void UnbindSyringeCountDelegates();
@@ -148,6 +164,9 @@ private:
 	TWeakObjectPtr<UInv_InventoryComponent> WeaponIconInventoryComponent;
 	TWeakObjectPtr<UInv_InventoryComponent> SyringeInventoryComponent;
 	FSlateBrush DefaultWeaponIconBrush;
+	bool bCapturedDefaultWeaponIcon = false;
+	UPROPERTY(Transient)
+	TObjectPtr<UMetropiaWeaponHUDFeedbackWidget> WeaponFeedbackWidget;
 	FText CachedProcessLabel;
 
 	UPROPERTY(Transient)

@@ -1,3 +1,7 @@
+/*
+* [261102] 사격 중인 어빌리티의 FireSoundId가 있으면 노티파이 SoundName 대신 재생
+* @date 2026-11-02
+*/
 #include "MetropiaAnimNotify_PlaySocketEffect.h"
 #include "NiagaraFunctionLibrary.h"
 #include "Metropia/Niagara/MetropiaNiagaraSubsystem.h"
@@ -157,7 +161,10 @@ void UMetropiaAnimNotify_PlaySocketEffect::Notify(USkeletalMeshComponent* MeshCo
 		}
 	}
 
-	PlayNotifySFX2D(EffectMesh, SoundName);
+	// 사격 몽타주는 여러 무기가 같이 쓴다. 지금 쏘고 있는 무기의 어빌리티에 발사음 ID가 있으면 노티파이의 SoundName 대신 쓴다. ( 261102 )
+	const UMetropiaRangedAttack* RangedAttack = UMetropiaRangedAttack::FindActiveOnActor(MeshComp->GetOwner());
+	const bool bUseAbilitySound = RangedAttack && !RangedAttack->FireSoundId.IsNone();
+	PlayNotifySFX2D(EffectMesh, bUseAbilitySound ? RangedAttack->FireSoundId : SoundName);
 
 	if (!EffectMesh->DoesSocketExist(SocketName))
 	{
@@ -168,26 +175,23 @@ void UMetropiaAnimNotify_PlaySocketEffect::Notify(USkeletalMeshComponent* MeshCo
 	}
 
 	// 사격 몽타주는 여러 무기가 같이 쓴다. 지금 쏘고 있는 무기의 어빌리티에 총구 이펙트가 있으면 그것을 쓴다. ( 261001 )
-	if (const UMetropiaRangedAttack* RangedAttack = UMetropiaRangedAttack::FindActiveOnActor(MeshComp->GetOwner()))
+	if (RangedAttack && IsValid(RangedAttack->MuzzleFlashEffect))
 	{
-		if (IsValid(RangedAttack->MuzzleFlashEffect))
+		if (CanPlayNotifyEffect(EffectMesh))
 		{
-			if (CanPlayNotifyEffect(EffectMesh))
-			{
-				UMetropiaNiagaraSubsystem::ExcludeFromOccludedSilhouette(UNiagaraFunctionLibrary::SpawnSystemAttached(
-					RangedAttack->MuzzleFlashEffect,
-					EffectMesh,
-					SocketName,
-					LocationOffset,
-					RotationOffset,
-					RangedAttack->MuzzleFlashScale * ScaleMuliplier,
-					EAttachLocation::KeepRelativeOffset,
-					true,
-					ENCPoolMethod::AutoRelease, // 총구 화염은 반환값을 쓰지 않는 일회성 이펙트다. ( 261022 )
-					true)); // 캐릭터 실루엣 판정에서 뺀다 ( KAN-1050 )
-			}
-			return;
+			UMetropiaNiagaraSubsystem::ExcludeFromOccludedSilhouette(UNiagaraFunctionLibrary::SpawnSystemAttached(
+				RangedAttack->MuzzleFlashEffect,
+				EffectMesh,
+				SocketName,
+				LocationOffset,
+				RotationOffset,
+				RangedAttack->MuzzleFlashScale * ScaleMuliplier,
+				EAttachLocation::KeepRelativeOffset,
+				true,
+				ENCPoolMethod::AutoRelease, // 총구 화염은 반환값을 쓰지 않는 일회성 이펙트다. ( 261022 )
+				true)); // 캐릭터 실루엣 판정에서 뺀다 ( KAN-1050 )
 		}
+		return;
 	}
 
 	PlayNotifyNiagara(EffectMesh, NiagaraTag, ScaleMuliplier);

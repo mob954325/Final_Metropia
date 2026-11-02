@@ -1,3 +1,7 @@
+/*
+* [261030] 무기별 사격 경로 조회 및 격발 반동 공통 처리
+* @date 2026-10-30
+*/
 /**
  * @class : Ability에서 원거리 전투의 데미지를 관리하는 UMetropiaRangedAttack 클래스
  * @authors : 이창진, 강성근
@@ -64,6 +68,10 @@ namespace MetropiaRangedAttackNotify
 
 UMetropiaRangedAttack::UMetropiaRangedAttack()
 {
+	// Fragment가 없는 기본 사격은 기존처럼 반동 없이 동작한다.
+	DefaultRecoil.SetBaseSpreadAngle(0.0f);
+	DefaultRecoil.SetSpreadAnglePerShot(0.0f);
+	DefaultRecoil.SetMaxSpreadAngle(0.0f);
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
 	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::LocalPredicted;
 	InputActivationPriority = 100;
@@ -236,6 +244,9 @@ void UMetropiaRangedAttack::DecreaseAmmoCount()
 		return;
 	}
 
+	// 펠릿 수와 무관하게 격발 성공 후 한 번만 누적한다.
+	AddRecoil(1.0f);
+
 	// 한 발 쏠 때마다 쏜 캐릭터를 잠깐 느리게 한다(사격 감속, KAN-794). 탄 소모는 모든 총이 발사마다 반드시 거치는 자리다.
 	if (AMetropiaCharacter* FiringCharacter = Cast<AMetropiaCharacter>(GetAvatarActorFromActorInfo()))
 	{
@@ -269,17 +280,30 @@ UMetropiaRangedAttack* UMetropiaRangedAttack::FindOnActor(const AActor* Actor)
 	// 여러 원거리 공격 어빌리티가 동시에 부여될 수 있어(예: 일반사격/특수사격/버스트가 항상 함께 부여됨),
 	// 부여 순서에 의존하지 않도록 그중 현재 분산각(GetCurrentSpreadAngle)이 가장 큰 것을 고른다.
 	// 분산이 없는 어빌리티는 기본 0을 반환하므로, 실제로 분산을 보여줄 어빌리티가 자연스럽게 선택된다.
+	// [261030] 위 최대 분산 선택은 폐기했다. 장착 무기, 활성 상태, 마지막 격발, 입력 우선순위로 선택한다.
 	UMetropiaRangedAttack* BestMatch = nullptr;
-	float BestSpreadAngle = -1.0f;
+	bool bBestActive = false;
+	double BestShotTime = -1.0;
 	for (const FGameplayAbilitySpec& Spec : AbilitySystemComponent->GetActivatableAbilities())
 	{
 		if (UMetropiaRangedAttack* RangedAttack = Cast<UMetropiaRangedAttack>(Spec.GetPrimaryInstance()))
 		{
-			const float SpreadAngle = RangedAttack->GetCurrentSpreadAngle();
-			if (!BestMatch || SpreadAngle > BestSpreadAngle)
+			const UInv_InventoryComponent* Inventory = RangedAttack->GetOwnerInventoryComponent();
+			const UInv_InventoryItem* Weapon = IsValid(Inventory) ? Inventory->GetEquippedRangedWeapon() : nullptr;
+			if (!IsValid(Weapon) || !RangedAttack->MatchesRequiredWeaponItemId(Weapon))
+			{
+				continue;
+			}
+			// 현재 사격을 우선하고, 종료 후에도 마지막 격발의 회복을 표시한다.
+			const bool bActive = Spec.IsActive();
+			const double ShotTime = RangedAttack->LastRecoilWeapon.Get() == Weapon ? RangedAttack->LastRecoilTime : -1.0;
+			if (!BestMatch || (bActive && !bBestActive)
+				|| (bActive == bBestActive && (ShotTime > BestShotTime
+					|| (ShotTime == BestShotTime && RangedAttack->InputActivationPriority > BestMatch->InputActivationPriority))))
 			{
 				BestMatch = RangedAttack;
-				BestSpreadAngle = SpreadAngle;
+				bBestActive = bActive;
+				BestShotTime = ShotTime;
 			}
 		}
 	}
@@ -997,4 +1021,54 @@ void UMetropiaRangedAttack::UnbindMontageDelegates()
 	CurrentAnimInstance.Reset();
 	CurrentMontage.Reset();
 	CurrentMontageInstanceID = INDEX_NONE;
+}
+
+float UMetropiaRangedAttack::GetCurrentSpreadAngle() const
+{
+	float SpreadAngle = GetDecayedSpreadAngle();
+
+	const UAbilitySystemComponent* AbilitySystemComponent = GetAbilitySystemComponentFromActorInfo();
+	if (AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Aiming))
+	{
+		SpreadAngle *= GetEffectiveRecoil().GetAimingSpreadMultiplier();
+	}
+
+	return SpreadAngle;
+}
+
+const FInv_WeaponRecoilFragment& UMetropiaRangedAttack::GetEffectiveRecoil() const
+{
+	const UInv_InventoryComponent* Inventory = GetOwnerInventoryComponent();
+	const UInv_InventoryItem* Weapon = IsValid(Inventory) ? Inventory->GetEquippedRangedWeapon() : nullptr;
+	const FInv_WeaponRecoilFragment* Recoil = IsValid(Weapon)
+		? Weapon->GetItemManifest().GetFragmentOfType<FInv_WeaponRecoilFragment>() : nullptr;
+	return Recoil ? *Recoil : DefaultRecoil;
+}
+
+void UMetropiaRangedAttack::AddRecoil(float Magnitude)
+{
+	const FInv_WeaponRecoilFragment& Recoil = GetEffectiveRecoil();
+	SpreadAngleAtLastRecoil = FMath::Min(GetDecayedSpreadAngle() + Recoil.GetSpreadAnglePerShot() * Magnitude, Recoil.GetMaxSpreadAngle());
+
+	const UInv_InventoryComponent* Inventory = GetOwnerInventoryComponent();
+	LastRecoilWeapon = IsValid(Inventory) ? Inventory->GetEquippedRangedWeapon() : nullptr;
+	const UWorld* World = GetWorld();
+	LastRecoilTime = World ? World->GetTimeSeconds() : 0.0;
+}
+
+float UMetropiaRangedAttack::GetDecayedSpreadAngle() const
+{
+	const FInv_WeaponRecoilFragment& Recoil = GetEffectiveRecoil();
+	const UWorld* World = GetWorld();
+	const UInv_InventoryComponent* Inventory = GetOwnerInventoryComponent();
+	const UInv_InventoryItem* Weapon = IsValid(Inventory) ? Inventory->GetEquippedRangedWeapon() : nullptr;
+	if (!World || LastRecoilTime < 0.0 || LastRecoilWeapon.Get() != Weapon)
+	{
+		return Recoil.GetBaseSpreadAngle();
+	}
+
+	// ponytail: 틱/타이머 대신 조회 시점에 경과 시간으로 감쇠를 지연 계산한다
+	const double ElapsedSeconds = World->GetTimeSeconds() - LastRecoilTime;
+	const float RecoveredAngle = SpreadAngleAtLastRecoil - Recoil.GetRecoveryAnglePerSecond() * static_cast<float>(ElapsedSeconds);
+	return FMath::Max(Recoil.GetBaseSpreadAngle(), RecoveredAngle);
 }

@@ -85,6 +85,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow")
 	bool bPaneBlocksCollision = false;
 
+	/**
+	 * true면 아래 UV 타일을 쓴다. false면 판 전체를 UV 0~1로 쓴다.
+	 * 열차 유리는 아틀라스 텍스처의 판마다 다른 작은 타일을 쓰므로, 같은 모양을 내려면 켜고 값을 입력한다.
+	 * 값은 Scripts/DumpTrainGlassTiles.py가 출력한다 (use=Y 판).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow|GlassLook")
+	bool bOverrideGlassUV = false;
+
+	/** 이 판이 쓰는 아틀라스 타일의 최소 모서리 (U0, V0). 스크립트의 uv_u0, uv_v0 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow|GlassLook", meta = (EditCondition = "bOverrideGlassUV"))
+	FVector2D GlassUVMin = FVector2D::ZeroVector;
+
+	/** 판 위에서 localY가 커질 때 U가 줄어드는 판이면 켠다 (스크립트의 flip_u) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow|GlassLook", meta = (EditCondition = "bOverrideGlassUV"))
+	bool bFlipGlassU = false;
+
+	/** 판 위에서 localZ가 커질 때 V가 늘어나는 판이면 켠다 (스크립트의 flip_v) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow|GlassLook", meta = (EditCondition = "bOverrideGlassUV"))
+	bool bFlipGlassV = false;
+
+	/** UV 1단위가 몇 cm인지. 타일 크기 = WindowSize / 이 값. 측면 창, 문, 전면 유리는 약 1310 (스크립트의 cm_per_uv) */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow|GlassLook", meta = (EditCondition = "bOverrideGlassUV", ClampMin = "1.0"))
+	float GlassUVCmPerUnit = 1310.0f;
+
+	/**
+	 * 삼각형을 법선과 반대 방향으로 감는다. 열차 유리 메시는 모든 삼각형이 법선과 반대로 감겨 있어서
+	 * 바깥에서 보면 뒷면으로 처리되고, 양면 머티리얼이 법선을 안쪽으로 뒤집는다 (반사와 조명이 달라진다).
+	 * 열차 유리와 같은 모양을 내려면 켠다. 끄면 판 아래쪽이 하얗게 번져 보일 수 있다.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow|GlassLook")
+	bool bReverseWinding = true;
+
+	/** 판과 파편 메시에 탄젠트를 넣는다. 노멀 맵을 쓰는 열차 유리 머티리얼에서는 켠다 (원본과 같은 탄젠트). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow|GlassLook")
+	bool bGlassTangents = true;
+
 	/** 파편이 사라지기 시작하기까지의 시간 (초). 0 이하면 사라지지 않는다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow|Pieces", meta = (ClampMin = "0.0", Units = "s"))
 	float PieceLifetime = 6.0f;

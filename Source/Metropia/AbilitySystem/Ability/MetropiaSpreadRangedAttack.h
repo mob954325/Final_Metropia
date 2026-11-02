@@ -1,4 +1,8 @@
 /*
+* [261030] 반동 설정과 상태를 공통 베이스에서 상속
+* @date 2026-10-30
+*/
+/*
 * [260702] 반동 탄 분산 계산이 포함된 원거리 공격 Ability 신규 작성 (MetropiaWeaponSpreadAbility 대체)
 * @date 2026-07-02
 */
@@ -34,7 +38,7 @@ public:
 	 *	@brief : 현재 탄 분산 반각(도)을 돌려준다.
 	 *	@details : 조회 시점에 마지막 반동 이후 경과 시간으로 감쇠를 계산하고, State.Aiming 중이면 배율을 적용한다.
 	 */
-	virtual float GetCurrentSpreadAngle() const override;
+	// [261030] GetCurrentSpreadAngle은 공통 베이스 구현을 사용한다.
 
 protected:
 	// 발사 직전 회전에 분산을 적용하고 반동을 누적한다.
@@ -44,22 +48,20 @@ protected:
 	//          여기 있던 구현과 동일하므로 동작은 그대로고, 샷건/버스트도 같은 경로를 타게 됐다.
 
 	// 장착 무기에 반동 Fragment가 없을 때 쓰는 폴백 값
-	UPROPERTY(EditDefaultsOnly, Category="Weapon Spread")
-	FInv_WeaponRecoilFragment DefaultRecoil;
+	// [261030] DefaultRecoil은 공통 베이스에서 상속한다.
 
 private:
 	// 장착 무기의 반동 Fragment가 있으면 그 값을, 없으면 DefaultRecoil을 돌려준다.
-	const FInv_WeaponRecoilFragment& GetEffectiveRecoil() const;
+	// [261030] GetEffectiveRecoil은 공통 베이스에서 상속한다.
 
 	// 기준 방향에 현재 분산을 적용한 발사 방향을 만든다.
 	FVector MakeSpreadShotDirection(const FVector& BaseDirection) const;
 
 	// 발사 1회분 반동을 누적한다.
-	void AddRecoil(float Magnitude);
+	// [261030] AddRecoil은 공통 베이스에서 상속한다.
 
 	// 감쇠만 반영한 분산각. 조준 배율은 적용하지 않는다.
-	float GetDecayedSpreadAngle() const;
+	// [261030] GetDecayedSpreadAngle은 공통 베이스에서 상속한다.
 
-	float SpreadAngleAtLastRecoil = 0.0f;
-	double LastRecoilTime = 0.0;
+	// [261030] 반동 상태도 공통 베이스에서 관리한다.
 };

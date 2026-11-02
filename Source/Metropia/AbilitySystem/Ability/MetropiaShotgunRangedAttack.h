@@ -1,3 +1,11 @@
+/*
+* [261102] 펠릿별 균등 구역과 구역 내 정규화 랜덤 오프셋 설정 추가
+* @date 2026-11-02
+*/
+/*
+* [261102] GA 고정 펠릿 퍼짐과 Fragment의 격발 조준 원점 반동 분리
+* @date 2026-11-02
+*/
 /**
  * @class : 노티파이 1회당 여러 펠릿을 동시에 발사하는 산탄총류 원거리 공격 Ability
  * @details :
@@ -37,9 +45,17 @@ protected:
 	virtual void HandleProjectileSpawnNotify() override;
 	virtual FRotator AdjustProjectileSpawnRotation(const FRotator& InRotation) override;
 
+	// 고정 반각 안의 방향을 구한다. 격발 원점 반동과 펠릿 퍼짐이 각각 사용한다.
+	static FVector MakeConeSpreadDirection(const FVector& BaseDirection, float HalfAngleDegrees);
+
 	// 장착 무기에 반동 Fragment가 없을 때 쓰는 폴백 반각(도)/조준 배율. 반동 누적/감쇠 관련 필드는 쓰지 않는다.
-	UPROPERTY(EditDefaultsOnly, Category="Shotgun")
+	// [261102] 이제 Fragment와 독립적인 펠릿 고정 반각이다. 조준/누적 반동에도 변하지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Shotgun", meta=(ClampMin="0", ClampMax="90", Units="Degrees", DisplayName="Pellet Spread Half Angle"))
 	float DefaultPelletSpreadAngle = 5.0f;
+
+	// 0: 자기 구역 중앙 고정, 1: 자기 구역 전체에서 랜덤. 구역 밖으로 벗어나지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Shotgun", meta=(ClampMin="0", ClampMax="1", UIMin="0", UIMax="1", DisplayName="Pellet Spread Random Offset", DisplayAfter="DefaultPelletSpreadAngle"))
+	float PelletSpreadRandomOffset = 0.0f;
 
 	UPROPERTY(EditDefaultsOnly, Category="Shotgun")
 	float DefaultAimingSpreadMultiplier = 0.5f;
@@ -49,4 +65,11 @@ protected:
 
 	// 장착 무기에 반동 Fragment가 있으면 그 AimingSpreadMultiplier를, 없으면 DefaultAimingSpreadMultiplier를 돌려준다.
 	float GetEffectiveAimingSpreadMultiplier() const;
+
+private:
+	// 같은 격발의 펠릿들이 공유하는 로컬 조준 방향. 펠릿마다 다시 추첨하지 않는다.
+	FVector ShotRecoilLocalDirection = FVector::ForwardVector;
+
+	// 현재 생성 중인 펠릿에 할당된 수평 각도. 발사 루프에서 구역별로 결정한다.
+	float CurrentPelletSpreadYaw = 0.0f;
 };

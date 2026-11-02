@@ -1,4 +1,5 @@
 /*
+* [261102] 시작 연출 중 입력을 막는 Cinematic 입력 상태와 SetCinematicInputLocked 추가
 * [261015] 퀘스트 아이템 보유 수량 집계용 플레이어 인벤토리 등록
 * [261008] Nakama 로그인·UID 등록 기능 제거
 * [260929] 사망 연출 컴포넌트 생성 타입을 CombatDeathEffectController로 변경
@@ -18,6 +19,7 @@
 // @date 2026-09-28
 // @date 2026-10-08
 // @date 2026-10-15
+// @date 2026-11-02
 
 /**
  * @class : 블루프린트로 만들어 관리하기 위한 플레이어 컨트롤러 클래스입니다
@@ -204,6 +206,9 @@ void AMetropiaPlayerController::ClientPlaySFX_Implementation(FName SoundId)
 // 기본 움직임 함수
 void AMetropiaPlayerController::Move(const FInputActionValue& InputActionValue)
 {
+	if (bCinematicInputLocked)
+		return;
+
 	if (AbilityInputComponent && AbilityInputComponent->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().Player_InputPressed))
 		return;
 
@@ -223,6 +228,12 @@ void AMetropiaPlayerController::Move(const FInputActionValue& InputActionValue)
 void AMetropiaPlayerController::InputTagPressed(FGameplayTag InputTag)
 {
 	if (MetropiaSystemWidgetController && MetropiaSystemWidgetController->InputTagPressed(InputTag))
+	{
+		return;
+	}
+
+	// 시작 연출 중에는 InputState와 별개로 전투·인벤토리 입력을 모두 막는다.
+	if (bCinematicInputLocked)
 	{
 		return;
 	}
@@ -283,6 +294,11 @@ void AMetropiaPlayerController::InputTagReleased(FGameplayTag InputTag)
 
 void AMetropiaPlayerController::InputTagHeld(FGameplayTag InputTag)
 {
+	if (bCinematicInputLocked)
+	{
+		return;
+	}
+
 	switch (InputState)
 	{
 	case EMetropiaPlayerControllerState::ECombat:
@@ -521,5 +537,48 @@ void AMetropiaPlayerController::ChangePlayerControllerIMC(const EMetropiaPlayerC
 	{
 		subSystem->RemoveMappingContext(BattleBoardInputContext);
 		subSystem->AddMappingContext(CombatInputContext, 0);
+	}
+	else if (InputState == EMetropiaPlayerControllerState::ECombat && NewState == EMetropiaPlayerControllerState::ECinematic)
+	{
+		subSystem->RemoveMappingContext(CombatInputContext);
+	}
+	else if (InputState == EMetropiaPlayerControllerState::ECinematic && NewState == EMetropiaPlayerControllerState::ECombat)
+	{
+		subSystem->AddMappingContext(CombatInputContext, 0);
+	}
+}
+
+/**
+ * @brief 시작 연출 동안 플레이어 입력을 막거나 되돌린다.
+ * @details 전투 매핑 컨텍스트를 빼고 InputState를 Cinematic으로 바꾼다. 이동·시점 무시 플래그도 함께 건다.
+ *			전투 상태가 아닐 때(인벤토리 등)는 컨텍스트를 건드리지 않고 무시 플래그만 건다.
+ */
+void AMetropiaPlayerController::SetCinematicInputLocked(bool bLocked)
+{
+	if (bCinematicInputLocked == bLocked)
+	{
+		return;
+	}
+	bCinematicInputLocked = bLocked;
+	UE_LOG(LogTemp, Log, TEXT("DungeonIntro : 입력 잠금 %s (InputState=%d)"), bLocked ? TEXT("켜짐") : TEXT("꺼짐"), static_cast<int32>(InputState));
+
+	if (bLocked)
+	{
+		if (InputState == EMetropiaPlayerControllerState::ECombat)
+		{
+			ChangePlayerControllerIMC(EMetropiaPlayerControllerState::ECinematic);
+			ChangePlayerControllerState(EMetropiaPlayerControllerState::ECinematic);
+		}
+		SetIgnoreMoveInput(true);
+		SetIgnoreLookInput(true);
+		return;
+	}
+
+	SetIgnoreMoveInput(false);
+	SetIgnoreLookInput(false);
+	if (InputState == EMetropiaPlayerControllerState::ECinematic)
+	{
+		ChangePlayerControllerIMC(EMetropiaPlayerControllerState::ECombat);
+		ChangePlayerControllerState(EMetropiaPlayerControllerState::ECombat);
 	}
 }
