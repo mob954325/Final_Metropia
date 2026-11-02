@@ -1,4 +1,5 @@
 /*
+* [261029] 걷기 애님 후보 배열(WalkAnimations)에서 켜질 때마다 하나를 골라 쓰도록 변경
 * [261027] 개찰구 배경 손님용 가벼운 워커 액터 추가
 * [261027] 블루프린트로 상속할 수 있게 열고, 켜질 때마다 호출되는 OnWalkerActivated 이벤트와 외곽선 컴포넌트 추가
 *          외형(메시/머티리얼/옷 랜덤)은 매니저가 복사하지 않고 워커 BP가 정한다
@@ -235,6 +236,8 @@ void AMetropiaAmbientWalkerActor::SetActive(bool bInActive)
 	}
 
 	++ActivationCount;
+	// 걷기 애님은 켜질 때 한 번만 고른다. 걷는 동안 RefreshAnimation이 다시 불려도 같은 애님이 유지된다.
+	PickWalkAnimation();
 	// BP가 메시나 애님을 바꿨을 수 있으므로 다시 전달하고, 모자를 뽑은 뒤 BP 이벤트를 호출한다.
 	RefreshAnimation();
 	RollHat();
@@ -317,6 +320,25 @@ void AMetropiaAmbientWalkerActor::RefreshAnimation()
 	// 상태는 애님 인스턴스가 보관하므로 한 번 전달하면 계속 걷는다. 메시가 바뀌어 인스턴스가 재생성되면 다시 호출한다.
 	if (auto* AnimInstance = Cast<UMetropiaCookingCustomerAnimInstance>(BodyMesh->GetAnimInstance()))
 	{
-		AnimInstance->SetAnimationState(IdleAnimation, MoveAnimation, nullptr, true, false, 0.f, 0.f, 0.f);
+		AnimInstance->SetAnimationState(IdleAnimation, GetActiveMoveAnimation(), nullptr, true, false, 0.f, 0.f, 0.f);
 	}
+}
+
+void AMetropiaAmbientWalkerActor::PickWalkAnimation()
+{
+	TArray<UAnimSequenceBase*> Candidates;
+	for (UAnimSequenceBase* Candidate : WalkAnimations)
+	{
+		if (IsValid(Candidate))
+		{
+			Candidates.Add(Candidate);
+		}
+	}
+
+	ActiveWalkAnimation = Candidates.IsEmpty() ? nullptr : Candidates[FMath::RandHelper(Candidates.Num())];
+}
+
+UAnimSequenceBase* AMetropiaAmbientWalkerActor::GetActiveMoveAnimation() const
+{
+	return IsValid(ActiveWalkAnimation) ? ActiveWalkAnimation.Get() : MoveAnimation.Get();
 }

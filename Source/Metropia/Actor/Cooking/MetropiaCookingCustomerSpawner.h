@@ -37,7 +37,21 @@
 #include "Metropia/Interface/MetropiaWorldInteractableInterface.h"
 #include "MetropiaCookingCustomerSpawner.generated.h"
 
+class UMeshComponent;
+class UMaterialInterface;
 class UQuestInteractionComponent;
+
+// 새 게임에서 시퀀스 적용 전의 머터리얼로 되돌리기 위한 런타임 기록이다.
+USTRUCT()
+struct FMetropiaGoalMaterialState
+{
+	GENERATED_BODY()
+	UPROPERTY()
+	TObjectPtr<UMeshComponent> Mesh;
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> Material;
+	int32 Slot = 0;
+};
 
 class UWidgetComponent;
 class AMetropiaTrainTrailActor;
@@ -133,6 +147,10 @@ public:
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Blocking")
 	TObjectPtr<ABlockingVolume> RoundBlockingVolume;
 
+	// 목표 연출 대기 및 재생 중 엘리베이터 진입을 막는 액터. 충돌 설정이 있는 투명벽을 지정한다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Blocking")
+	TObjectPtr<AActor> GoalBlockingActor;
+
 	// 영업 중에는 비활성화되고 영업 시작 전/종료 후에는 활성화되는 가게 셔터들을 레벨에서 지정한다.
 	// 요리 레벨 첫 방문이 아니면 레벨 시작 시에도 비활성화한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Shutter")
@@ -177,6 +195,21 @@ public:
 	// 게임 완료 위젯은 이벤트 트랙에서 ShowGameCompletedWidget으로 표시한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Sequence")
 	TObjectPtr<ALevelSequenceActor> GameSuccessSequenceActor;
+
+	// 추가 금액 목표 연출. 게임 완료와 함께 달성하면 게임 완료 연출보다 먼저 재생한다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Sequence")
+	TObjectPtr<ALevelSequenceActor> AdditionalGoalSequenceActor;
+
+	UFUNCTION(BlueprintPure, Category="Cooking|Progress")
+	bool IsAdditionalGoalPending() const { return bAdditionalGoalPending; }
+
+	// 추가 목표만 달성했을 때도 스포너 상호작용으로 연출을 시작한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Progress")
+	void StartPendingGoalSequences();
+
+	// 추가 목표 시퀀스의 머터리얼 트랙에서 최종 값을 읽어 가게에 적용한다.
+	UFUNCTION(BlueprintCallable, Category="Cooking|Progress")
+	void ApplyAdditionalGoalAppearance();
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	TArray<FMetropiaCookingOrderDef> CookingOrders;
@@ -270,6 +303,7 @@ private:
 	void ClearTable();
 	void ClearScores();
 	void SetRoundBlockingEnabled(bool bEnabled);
+	void UpdateGoalBlocking();
 	// 라운드 시작/종료를 플레이어 컨트롤러에 알려 A/D 레인 이동을 켜고 끈다.
 	void NotifyLaneMove(bool bBegin);
 
@@ -300,6 +334,25 @@ private:
 	// 결과 위젯을 반환한다. 아직 없으면 화면에 올리지 않고 만든다. 로컬 플레이어나 위젯 클래스가 없으면 nullptr.
 	UMetropiaCookingResultWidget* GetOrCreateResultWidget();
 	void StopExitSequence();
+	void PlayNextExitSequence();
+	void MarkAdditionalGoalProcessed();
+	UFUNCTION()
+	void RestoreGoalProgress();
+	UFUNCTION()
+	void HandleProgressReset();
+	void CacheAdditionalGoalMaterials();
+	UPROPERTY(Transient)
+	TArray<FMetropiaGoalMaterialState> OriginalGoalMaterials;
+
+	enum class EExitSequenceStep : uint8
+	{
+		AdditionalGoal,
+		RoundEnd,
+		GameSuccess
+	};
+	TArray<EExitSequenceStep> PendingExitSequenceSteps;
+	bool bAdditionalGoalPending = false;
+	bool bAdditionalGoalSequencePlaying = false;
 
 	// 플레이어를 ShutterTeleportPoint 위치로 옮긴다. 회전은 유지하고 이동 속도는 지운다.
 	void TeleportPlayerToShutterPoint();
@@ -346,6 +399,9 @@ private:
 	int32 RoundStartMoney = 0;
 	bool bRoundActive = false; // 스폰이 일시 중단되어도 종료 시간까지 상호작용을 차단한다.
 
+	// 이번 레벨 방문에서 영업이 끝났으면 true. 다시 장사를 시작할 수 없다. 저장하지 않으므로 레벨에 다시 들어오면 풀린다.
+	bool bCookingEndedThisVisit = false;
+
 	// 영업 종료 버튼 후 시퀀스가 재생되는 동안 true. 결과창이 닫혀도 새 영업을 시작하지 못하게 막는다.
 	bool bExitSequencePlaying = false;
 
@@ -379,6 +435,9 @@ private:
 	// 게임 완료 대기 중(bGameClearPending) 안내 위젯에 표시할 문장. 이때의 상호작용은 완료 연출(간판달기)이다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Cooking|UI", meta=(AllowPrivateAccess=true))
 	FText GameClearGuideText;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category="Cooking|UI", meta=(AllowPrivateAccess=true))
+	FText AdditionalGoalGuideText;
 
 	// 안내 위젯에 키와 문장을 전달한다. WidgetClass가 BP_InteractionActionWidget 계열이 아니면 아무것도 하지 않는다.
 	// 문장은 게임 완료 대기 여부에 따라 달라지므로 그 상태가 바뀔 때마다 다시 호출한다.

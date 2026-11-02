@@ -1,4 +1,9 @@
 /*
+* [261029] 조준 리그 세기를 IdleAimRigAlpha~1 블렌드로 바꿔 평소에도 리그 적용, 사망·구르기 중에는 끔
+* @date 2026-10-29
+* [261028] 조준점과 탄 방향 불일치로 고정 기준 변경 취소, 리그 입력을 실제 총구 기준으로 복원
+* [261028] 리그 목표·높이·무기 보정을 캐릭터 고정 조준 기준에서 계산해 이전 IK 총구 위치의 되먹임 제거
+* @date 2026-10-28
 * [261027] 조준 리그 팔 목표(AimRigTarget)를 보간해 몸이 확 돌 때 팔·총·레이저가 튀지 않게 함(KAN-1086)
 * [261001] 탈것 볼륨 안에서 KawaiiPhysics 이동량을 끄는 요청 함수 추가
 */
@@ -796,8 +801,11 @@ void UMetropiaAnimInstance::UpdateWeaponAimRig(const AMetropiaCharacter* CombatC
 	AimRigLeftGripInHand = CachedRigGripInHand;
 	AimRigLeftGripInHand.AddToTranslation(Settings.LeftGripOffset);
 	AimRigLeftGripBlend = bAimRigHasGrip ? Settings.LeftGripBlend : 0.f;
-	AimRigRightAlpha = AimPoseBlendAlpha * Settings.RightAlpha;
-	AimRigLeftAlpha = AimPoseBlendAlpha * Settings.LeftAlpha;
+	// 평소에는 IdleAimRigAlpha, 조준 포즈가 켜질수록 최대 세기. 사망·구르기 중에는 팔을 당기지 않는다. ( 261029 )
+	const bool bSuppressAimRig = IMetropiaCombatInterface::Execute_IsDead(CombatCharacter) || CombatCharacter->IsRollingVisually();
+	const float AimRigBlend = bSuppressAimRig ? 0.f : FMath::Lerp(IdleAimRigAlpha, 1.f, AimPoseBlendAlpha);
+	AimRigRightAlpha = AimRigBlend * Settings.RightAlpha;
+	AimRigLeftAlpha = AimRigBlend * Settings.LeftAlpha;
 
 #if ENABLE_DRAW_DEBUG
 	if (CVarMetropiaDebugAimIK.GetValueOnGameThread() != 0)

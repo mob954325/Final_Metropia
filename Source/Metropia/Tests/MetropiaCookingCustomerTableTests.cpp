@@ -56,6 +56,9 @@ namespace MetropiaCookingCustomerTableTests
 		{
 			GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
 			Table = World->SpawnActor<AMeropiaCookingCustomerTableActor>();
+			// 테스트의 시간 진행(0.4초 뒤에도 서빙 중 등)은 1초 딜레이를 전제로 한다. 기본값이 바뀌어도 영향받지 않게 고정한다.
+			FindFProperty<FFloatProperty>(Table->GetClass(), TEXT("ServingDelaySeconds"))
+				->SetPropertyValue_InContainer(Table, 1.f);
 			Customer = World->SpawnActor<AMetropiaCookingCustomerCharacter>();
 			Interactor = World->SpawnActor<AActor>();
 			HeldItems = NewObject<UMeropiaCookingHeldItemComponent>(Interactor);

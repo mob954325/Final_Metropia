@@ -1,4 +1,5 @@
 /*
+* [261028] Objective 뒤에 선택적 소지금 표시 및 소지금 변경 시 갱신
 * [261006] 퀘스트 서브시스템 OnQuestUpdated에 바인딩해 변경 시에만 목록 갱신
 * [261013] 테이블의 Description과 ObjectiveText를 각각 설명과 목표로 전달
 * [261015] 완료타입·Count·완료 여부를 목록 항목에 전달
@@ -10,12 +11,14 @@
 // @date 2026-10-13
 // @date 2026-10-15
 // @date 2026-10-16
+// @date 2026-10-28
 #include "MetropiaQuestListViewWidget.h"
 
 #include "Components/ListView.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
+#include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
 #include "Metropia/Quest/MetropiaQuestSubsystem.h"
 #include "MetropiaQuestEntryData.h"
 #include "MetropiaQuestEntryWidget.h"
@@ -27,6 +30,13 @@ void UMetropiaQuestListViewWidget::NativeConstruct()
 	if (const UGameInstance* GameInstance = GetGameInstance())
 	{
 		QuestSubsystem = GameInstance->GetSubsystem<UMetropiaQuestSubsystem>();
+		GameProgressSubsystem = GameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>();
+	}
+
+	if (UMetropiaGameProgressSubsystem* Progress = GameProgressSubsystem.Get())
+	{
+		Progress->OnMoneyChanged.RemoveAll(this);
+		Progress->OnMoneyChanged.AddUObject(this, &UMetropiaQuestListViewWidget::RefreshQuestList);
 	}
 
 	if (UMetropiaQuestSubsystem* Subsystem = QuestSubsystem.Get())
@@ -41,6 +51,12 @@ void UMetropiaQuestListViewWidget::NativeConstruct()
 
 void UMetropiaQuestListViewWidget::NativeDestruct()
 {
+	if (UMetropiaGameProgressSubsystem* Progress = GameProgressSubsystem.Get())
+	{
+		Progress->OnMoneyChanged.RemoveAll(this);
+	}
+	GameProgressSubsystem.Reset();
+
 	if (UMetropiaQuestSubsystem* Subsystem = QuestSubsystem.Get())
 	{
 		Subsystem->OnQuestUpdated.RemoveDynamic(this, &UMetropiaQuestListViewWidget::RefreshQuestList);
@@ -53,6 +69,8 @@ void UMetropiaQuestListViewWidget::NativeDestruct()
 void UMetropiaQuestListViewWidget::RefreshQuestList()
 {
 	TArray<UMetropiaQuestEntryData*> Items;
+	const UMetropiaGameProgressSubsystem* Progress = GameProgressSubsystem.Get();
+	const int32 CurrentMoney = IsValid(Progress) ? Progress->GetMoney() : 0;
 
 	EMetropiaQuestDisplayLevel CurrentDisplayLevel;
 	if (!TryGetCurrentDisplayLevel(CurrentDisplayLevel))
@@ -85,6 +103,12 @@ void UMetropiaQuestListViewWidget::RefreshQuestList()
 			EntryData->Title = Row.Title;
 			EntryData->Description = Row.Description;
 			EntryData->Objective = Row.Objective;
+			if (Row.bMoneyView)
+			{
+				EntryData->Objective = FText::Format(
+					NSLOCTEXT("MetropiaQuest", "QuestObjectiveMoney", "{0} ( {1} / {2} )"),
+					Row.Objective, CurrentMoney, Row.TargetMoney);
+			}
 			EntryData->CurrentCount = Quest.CurrentCount;
 			EntryData->CompleteType = Row.CompleteType;
 			EntryData->Count = Row.Count;

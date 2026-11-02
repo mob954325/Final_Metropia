@@ -43,11 +43,35 @@
 #include "Metropia/Components/UI/Common/Interaction/MetropiaInteractionWidgetController.h"
 #include "Metropia/Interface/MeropiaCookingItemReceiverInterface.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
+#include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
+#include "Metropia/Game/Cooking/MeropiaCookingGameMode.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Metropia/UI/Cooking/MeropiaCookingIngredientSelectionWidget.h"
 #include "Metropia/Components/UI/Cooking/Income/CookingIncomeWidgetController.h"
 #include "Metropia/Components/UI/Cooking/Timer/CookingTimerWidgetController.h"
 #include "Metropia/Components/UI/Cooking/Order/CookingOrderWidgetController.h"
+
+namespace
+{
+EMeropiaCookingIngredientType ResolveCookingIngredient(const FInv_ItemManifest& Manifest)
+{
+	const FInv_ItemIdentityFragment* Identity = Manifest.GetFragmentOfType<FInv_ItemIdentityFragment>();
+	if (!Identity)
+	{
+		return EMeropiaCookingIngredientType::None;
+	}
+
+	static const TMap<FName, EMeropiaCookingIngredientType> IngredientByItemId = {
+		{FName(TEXT("item_022")), EMeropiaCookingIngredientType::Vegetable},
+		{FName(TEXT("item_025")), EMeropiaCookingIngredientType::Vegetable},
+		{FName(TEXT("item_023")), EMeropiaCookingIngredientType::Ectoplasm},
+		{FName(TEXT("item_026")), EMeropiaCookingIngredientType::Ectoplasm},
+		{FName(TEXT("item_024")), EMeropiaCookingIngredientType::Meat}
+	};
+	const EMeropiaCookingIngredientType* Ingredient = IngredientByItemId.Find(Identity->GetItemId());
+	return Ingredient ? *Ingredient : EMeropiaCookingIngredientType::None;
+}
+}
 
 AMeropiaCookingPlayerController::AMeropiaCookingPlayerController()
 {
@@ -133,21 +157,18 @@ void AMeropiaCookingPlayerController::ImportIngredientStockFromInventory()
 		return;
 	 }*/
 
-	const FGameplayTag VegetableTag = FGameplayTag::RequestGameplayTag(
-		FName(TEXT("GameItems.Ingredients.Vegetable")), false);
-	const FGameplayTag MeatTag = FGameplayTag::RequestGameplayTag(
-		FName(TEXT("GameItems.Ingredients.Meat")), false);
-	const FGameplayTag EctoplasmTag = FGameplayTag::RequestGameplayTag(
-		FName(TEXT("GameItems.Ingredients.Ectoplasm")), false);
-	if (!VegetableTag.IsValid() || !MeatTag.IsValid() || !EctoplasmTag.IsValid())
+	const FGameplayTag CoinTag = FGameplayTag::RequestGameplayTag(
+		FName(TEXT("GameItems.Craftables.coin")), false);
+	if (!CoinTag.IsValid())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Cooking ingredient tags are missing; inventory import was skipped."));
+		UE_LOG(LogTemp, Warning, TEXT("Cooking conversion tags are missing; inventory import was skipped."));
 		return;
 	}
 
 	int32 VegetableCount = 0;
 	int32 MeatCount = 0;
 	int32 EctoplasmCount = 0;
+	int32 CoinCount = 0;
 	const TArray<UInv_InventoryItem*> Items = PlayerInventoryComponent->GetAllItems();
 	for (const UInv_InventoryItem* Item : Items)
 	{
@@ -166,22 +187,47 @@ void AMeropiaCookingPlayerController::ImportIngredientStockFromInventory()
 			UE_LOG(LogTemp, Warning, TEXT("ItemType is Invalid"));
 		}
 		
+		// 만약 아이템이 다양해지면 게임플레이 태그가 있는 새로운 fragment생성하여 해당 fragment의 태그를 구별하게 수정해야한다. (261028 : 이성호)
 		const int32 Count = Item->IsStackable() ? FMath::Max(0, Item->GetTotalStackCount()) : 1;
-		if (ItemType.MatchesTagExact(VegetableTag))
+		auto AccumulateCount = [Count](int32& Total)
 		{
-			VegetableCount = static_cast<int32>(FMath::Min(
-				static_cast<int64>(VegetableCount) + Count, static_cast<int64>(MAX_int32)));
-		}
-		else if (ItemType.MatchesTagExact(MeatTag))
+			Total = static_cast<int32>(FMath::Min(
+				static_cast<int64>(Total) + Count, static_cast<int64>(MAX_int32)));
+		};
+
+		switch (ResolveCookingIngredient(Item->GetItemManifest()))
 		{
-			MeatCount = static_cast<int32>(FMath::Min(
-				static_cast<int64>(MeatCount) + Count, static_cast<int64>(MAX_int32)));
+		case EMeropiaCookingIngredientType::Vegetable:
+			AccumulateCount(VegetableCount);
+			break;
+		case EMeropiaCookingIngredientType::Meat:
+			AccumulateCount(MeatCount);
+			break;
+		case EMeropiaCookingIngredientType::Ectoplasm:
+			AccumulateCount(EctoplasmCount);
+			break;
+		default:
+			if (ItemType.MatchesTagExact(CoinTag))
+			{
+				AccumulateCount(CoinCount);
+			}
+			break;
 		}
-		else if (ItemType.MatchesTagExact(EctoplasmTag))
+	}
+
+	if (CoinCount > 0)
+	{
+		AMeropiaCookingGameMode* GameMode = GetWorld()->GetAuthGameMode<AMeropiaCookingGameMode>();
+		if (!IsValid(GameMode) || !IsValid(GameMode->GetProgressSubsystem()))
 		{
-			EctoplasmCount = static_cast<int32>(FMath::Min(
-				static_cast<int64>(EctoplasmCount) + Count, static_cast<int64>(MAX_int32)));
+			// 지급할 수 없으면 재고와 인벤토리를 유지해 재호출 시 안전하게 전환한다.
+			UE_LOG(LogTemp, Warning, TEXT("Cooking money is unavailable; inventory import was skipped."));
+			return;
 		}
+
+		const int64 ConvertedMoney = static_cast<int64>(CoinCount) * FMath::Max(0, MoneyPerCoin);
+		const int64 NewMoney = static_cast<int64>(GameMode->GetMoney()) + ConvertedMoney;
+		GameMode->SetMoney(static_cast<int32>(FMath::Min(NewMoney, static_cast<int64>(MAX_int32))));
 	}
 
 	StockSubsystem->AddStock(EMeropiaCookingIngredientType::Vegetable, VegetableCount);

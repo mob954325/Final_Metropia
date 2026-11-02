@@ -1,4 +1,9 @@
 ﻿/*
+* [261028] 아이템 GameplayTag와 공통 DataAsset으로 주문·소지 슬롯 배경색 통일
+* @date 2026-10-28
+*/
+
+/*
 * [261027] 재료 타입별 주문 재료 아이콘 배경 Brush 색상 적용
 * @date 2026-10-27
 */
@@ -204,19 +209,7 @@ void UCookingOrderWidgetController::HandleCustomerReachedTable(
 		const AMetropiaItemActor* IngredientDefaultObject = IngredientClass.GetDefaultObject();
 		if (IsValid(IngredientDefaultObject) && IsValid(IngredientDefaultObject->GetItemComponent()))
 		{
-			const FGameplayTag ItemType = IngredientDefaultObject->GetItemComponent()->GetItemManifest().GetItemType();
-			if (ItemType.MatchesTag(FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients.Vegetable"), false)))
-			{
-				IngredientEntry->IngredientType = EMeropiaCookingIngredientType::Vegetable;
-			}
-			else if (ItemType.MatchesTag(FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients.Meat"), false)))
-			{
-				IngredientEntry->IngredientType = EMeropiaCookingIngredientType::Meat;
-			}
-			else if (ItemType.MatchesTag(FGameplayTag::RequestGameplayTag(TEXT("GameItems.Ingredients.Ectoplasm"), false)))
-			{
-				IngredientEntry->IngredientType = EMeropiaCookingIngredientType::Ectoplasm;
-			}
+			IngredientEntry->ItemType = IngredientDefaultObject->GetItemComponent()->GetItemManifest().GetItemType();
 		}
 		OrderEntry->Model_Ingredients.Add(IngredientEntry);
 	}

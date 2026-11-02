@@ -131,7 +131,7 @@ bool FMetropiaGameProgressPersistenceTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaGameProgressCompletionTest,
-	"Metropia.Cooking.GameProgress.CompletesOnlyOnResultExitAboveTargetAndBroadcastsOnce",
+	"Metropia.Cooking.GameProgress.CompletesOnlyOnResultExitAtOrAboveTargetAndBroadcastsOnce",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FMetropiaGameProgressCompletionTest::RunTest(const FString& Parameters)
@@ -149,24 +149,18 @@ bool FMetropiaGameProgressCompletionTest::RunTest(const FString& Parameters)
 	Result->Show();
 	ExitButton->OnClicked.Broadcast();
 	TestFalse(TEXT("Money below target does not complete the game"), Fixture.Progress->IsGameCompleted());
+	TestEqual(TEXT("Unmet target never broadcasts completion"), Fixture.GameMode->GetScore(), 0);
 	Fixture.GameMode->SetMoney(Target);
 	Result->Show();
+	TestFalse(TEXT("Reaching target still waits for the exit button"), Fixture.Progress->IsGameCompleted());
 	ExitButton->OnClicked.Broadcast();
-	TestFalse(TEXT("Money equal to target does not complete the game"), Fixture.Progress->IsGameCompleted());
-	TestEqual(TEXT("Unmet target never broadcasts completion"), Fixture.GameMode->GetScore(), 0);
-
-	Fixture.GameMode->SetMoney(Target + 1);
-	Result->Show();
-	TestFalse(TEXT("Exceeding target and showing results still waits for the exit button"),
-		Fixture.Progress->IsGameCompleted());
-	ExitButton->OnClicked.Broadcast();
-	TestTrue(TEXT("Business exit commits completion above target"), Fixture.Progress->IsGameCompleted());
-	TestEqual(TEXT("Completion delegate passes cumulative money once"), Fixture.GameMode->GetScore(), Target + 1);
+	TestTrue(TEXT("Business exit commits completion at target"), Fixture.Progress->IsGameCompleted());
+	TestEqual(TEXT("Completion delegate passes cumulative money once"), Fixture.GameMode->GetScore(), Target);
 	ExitButton->OnClicked.Broadcast();
 	Result->Show();
 	ExitButton->OnClicked.Broadcast();
 	TestEqual(TEXT("Duplicate clicks and reopened results cannot broadcast twice"),
-		Fixture.GameMode->GetScore(), Target + 1);
+		Fixture.GameMode->GetScore(), Target);
 	return true;
 }
 
@@ -184,7 +178,7 @@ bool FMetropiaGameProgressBusinessExitTest::RunTest(const FString& Parameters)
 	Shutter->SetShutterActive(false);
 	Spawner->ShutterActors.Add(Shutter);
 
-	// 스포너가 결과창의 영업 종료 알림을 구독한 상태를 재현한다. 시퀀스가 없으면 셔터를 바로 활성화한다.
+	// 스포너가 결과창의 영업 종료 알림을 구독한 상태를 재현한다. 셔터 활성화는 시퀀스 이벤트가 담당한다.
 	FScriptDelegate Presenter;
 	Presenter.BindUFunction(Spawner, TEXT("HandleResultExit"));
 	Result->OnCookingExit.Add(Presenter);
@@ -193,7 +187,8 @@ bool FMetropiaGameProgressBusinessExitTest::RunTest(const FString& Parameters)
 	Fixture.GameMode->SetMoney(Target - 1);
 	Result->Show();
 	ExitButton->OnClicked.Broadcast();
-	TestTrue(TEXT("Exit button reaches the presenter and activates the shutter"), Shutter->IsShutterActive());
+	TestFalse(TEXT("Missing sequence does not activate shutters without an event"), Shutter->IsShutterActive());
+	TestFalse(TEXT("Unmet completion target does not enter completion pending"), Spawner->IsGameClearPending());
 	TestEqual(TEXT("Unmet target keeps the money"), Fixture.GameMode->GetMoney(), Target - 1);
 
 	// 목표를 넘긴 영업 종료는 완료로 확정되지만, 셔터는 켜지지 않고 소지금도 완료 연출이 끝날 때까지 유지된다.

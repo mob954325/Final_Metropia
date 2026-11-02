@@ -1,4 +1,5 @@
 /*
+* [261028] 공통 소지금 변경 알림 구독으로 퀘스트 목표 문구 갱신
 * [261006] 퀘스트 목록 위젯 베이스 클래스 추가 (ListView_Quest 바인딩)
 * [261006] 퀘스트 서브시스템 OnQuestUpdated에 바인딩해 변경 시에만 목록 갱신
 * [261015] 현재 레벨 종류와 DT DisplayLevel이 일치하는 퀘스트만 표시
@@ -7,6 +8,7 @@
 // @date 2026-10-06
 // @date 2026-10-15
 // @date 2026-10-16
+// @date 2026-10-28
 #pragma once
 
 #include "CoreMinimal.h"
@@ -15,6 +17,7 @@
 #include "MetropiaQuestListViewWidget.generated.h"
 
 class UListView;
+class UMetropiaGameProgressSubsystem;
 class UMetropiaQuestEntryData;
 class UMetropiaQuestSubsystem;
 
@@ -23,6 +26,7 @@ class UMetropiaQuestSubsystem;
  * @details WBP_QuestListViewWidget의 부모 클래스로 지정한다. ListView의 이름은 ListView_Quest여야 한다.
  *			생성될 때 한 번 목록을 그리고, 이후에는 퀘스트 서브시스템의 OnQuestUpdated가 올 때만 다시 그린다.
  *			(Tick을 쓰지 않는다)
+ *			[261028] 소지금 변경 알림에도 목표 금액 표시를 갱신한다.
  */
 UCLASS()
 class METROPIA_API UMetropiaQuestListViewWidget : public UUserWidget
@@ -51,6 +55,7 @@ private:
 	void HandleQuestFadeOutStarted(FName QuestId);
 
 	TWeakObjectPtr<UMetropiaQuestSubsystem> QuestSubsystem;
+	TWeakObjectPtr<UMetropiaGameProgressSubsystem> GameProgressSubsystem;
 
 	// 현재 목록의 아이템. 퀘스트마다 한 번 만들어 유지하므로 새 퀘스트만 엔트리가 추가되어 FadeIn이 재생되고,
 	// FadeOut 시작 시 퀘스트 ID로 엔트리 위젯을 찾는 데도 쓴다.

@@ -1,5 +1,14 @@
 /*
-* [261026] 장사가 끝나면 연타 안내를 끄고 다음 장사 시작 때 다시 계산(KAN-1052)
+* [261029] 영업 종료 시 도마 위 김밥과 완료 지연을 정리하고 진행도 위젯 즉시 숨김
+* @date 2026-10-29
+*/
+/*
+<<<<<<< .mine* [261028] 연타 안내가 떠 있는 동안 칼질하는 플레이어의 머리 위 재료 소지 패널 숨김(KAN-1093)
+=======* [261028] 도마 조리 가능 조건을 유지하면서 반투명 오버레이를 스텐실 후처리 외곽선으로 교체
+* @date 2026-10-28
+*/
+/*
+>>>>>>> .theirs* [261026] 장사가 끝나면 연타 안내를 끄고 다음 장사 시작 때 다시 계산(KAN-1052)
 * [261027] 영업 시작·종료 시 연타 안내를 갱신하고 영업 중에만 표시
 * [261027] 공통 숨김 처리로 안내 애니메이션 정지·복원을 먼저 완료* [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
 * [261023] 중복 include 정리
@@ -23,6 +32,7 @@
 #include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "Camera/CameraShakeBase.h"
+#include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -30,6 +40,8 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInterface.h"
 #include "TimerManager.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
 #include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
@@ -90,13 +102,10 @@ void AMeropiaCookingCuttingBoardActor::BeginPlay()
 		{
 			Mesh->SetCollisionResponseToChannel(ECC_ItemTrace, ECR_Block);
 
+			/* 이전 구현 설명:
 			// 포커스 오버레이(MI_FocusOverlay)는 Translucent라 Nanite 메시에는 그려지지 않는다.
 			// 에셋은 그대로 두고 이 컴포넌트만 폴백 메시로 그려 오버레이가 보이게 한다.
-			if (!Mesh->IsDisallowNanite())
-			{
-				Mesh->bDisallowNanite = true;
-				Mesh->MarkRenderStateDirty();
-			}
+			[261028] 후처리 외곽선으로 전환하여 Nanite 폴백을 강제하지 않는다. */
 		}
 	}
 
@@ -150,6 +159,8 @@ void AMeropiaCookingCuttingBoardActor::LockChopperMovement(AActor* Interactor)
 	ReleaseChopperMovement();
 	LockedChopper = Chopper;
 	Chopper->SetMovementLocked(true);
+	// 연타 안내 표시는 재료를 놓을 때 이미 계산됐다. 칼질하는 플레이어가 정해졌으니 소지 패널 숨김을 다시 맞춘다(KAN-1093).
+	UpdateChopperHeldPanel();
 }
 
 void AMeropiaCookingCuttingBoardActor::ReleaseChopperMovement()
@@ -157,8 +168,20 @@ void AMeropiaCookingCuttingBoardActor::ReleaseChopperMovement()
 	if (AMeropiaCookingLevelCharacter* Chopper = LockedChopper.Get())
 	{
 		Chopper->SetMovementLocked(false);
+		Chopper->SetHeldPanelHiddenForChopping(false);
 	}
 	LockedChopper.Reset();
+}
+
+void AMeropiaCookingCuttingBoardActor::UpdateChopperHeldPanel()
+{
+	// [261028] 연타 안내가 떠 있는 동안 칼질하는 플레이어의 머리 위 재료 소지 패널을 숨긴다(KAN-1093).
+	// 조건은 연타 안내 표시와 같다. 장사가 끝나 안내가 꺼지면 패널도 돌아온다.
+	if (AMeropiaCookingLevelCharacter* Chopper = LockedChopper.Get())
+	{
+		Chopper->SetHeldPanelHiddenForChopping(State == EMeropiaCookingCuttingBoardState::IngredientPlaced
+			&& IsValid(PlacedItemActor) && IsInteractionAllowed());
+	}
 }
 
 bool AMeropiaCookingCuttingBoardActor::IsInteractionAllowed()
@@ -200,14 +223,28 @@ void AMeropiaCookingCuttingBoardActor::HandleCustomerSpawnStart(const float Dura
 void AMeropiaCookingCuttingBoardActor::HandleCustomerSpawnEnd()
 {
 	// 영업이 끝나면 F로 썰기를 이어갈 수 없어 이동 잠금이 영구히 남을 수 있다.
-	ReleaseChopperMovement();
-	UpdateCuttingBoardGuideVisibility();
-	UpdatePromptVisibility();
-	RefreshFocusHighlight();
+	// 완료 지연 중에도 종료 후 김밥이 전달되지 않도록 예약부터 취소한다.
+	GetWorldTimerManager().ClearTimer(ChopCompleteTimerHandle);
+	PendingHandOverInteractor.Reset();
+	AActor* ItemToDestroy = PlacedItemActor.Get();
+	PlacedItemActor = nullptr;
+	ChopProgress = 0;
+	SetState(EMeropiaCookingCuttingBoardState::Empty);
+	if (HasAuthority() && IsValid(ItemToDestroy))
+	{
+		ItemToDestroy->Destroy();
+	}
+	// 액터 제거만으로는 진행도 활성 상태가 바뀌지 않으므로 Empty 전환 후 바로 갱신한다.
+	if (IsValid(ProgressWidget))
+	{
+		ProgressWidget->RefreshProgress();
+	}
 }
 
 void AMeropiaCookingCuttingBoardActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ClearFocusOutline();
+
 	if (AMetropiaCookingCustomerSpawner* CustomerSpawner = CachedCustomerSpawner.Get())
 	{
 		CustomerSpawner->OnCustomerSpawnStartSignature.RemoveDynamic(this, &ThisClass::HandleCustomerSpawnStart);
@@ -223,18 +260,74 @@ void AMeropiaCookingCuttingBoardActor::EndPlay(const EEndPlayReason::Type EndPla
 
 void AMeropiaCookingCuttingBoardActor::RefreshFocusHighlight()
 {
+	ClearFocusOutline();
 	// 포커스 중이면서 그 플레이어가 지금 조합(조리)할 수 있을 때만 하이라이트한다.
 	const bool bCanCook = bIsFocused && IsInteractionAllowed()
 		&& FocusedHeldComponent.IsValid() && CanCook(FocusedHeldComponent->GetOwner());
-	UMaterialInterface* OverlayMaterial = bCanCook ? FocusOverlayMaterial.Get() : nullptr;
-	if (IsValid(TableMesh))
+	// 표면 오버레이는 사용하지 않는다. 기존 컴포넌트에 남아 있는 값도 해제한다.
+	for (UStaticMeshComponent* Mesh : { TableMesh.Get(), CuttingBoardMesh.Get() })
 	{
-		TableMesh->SetOverlayMaterial(OverlayMaterial);
+		if (IsValid(Mesh))
+		{
+			Mesh->SetOverlayMaterial(nullptr);
+		}
 	}
-	if (IsValid(CuttingBoardMesh))
+	if (!bCanCook || !IsValid(FocusOverlayMaterial))
 	{
-		CuttingBoardMesh->SetOverlayMaterial(OverlayMaterial);
+		return;
 	}
+
+	const UMaterial* Material = FocusOverlayMaterial->GetMaterial();
+	float StencilId = 0.f;
+	if (!Material || Material->MaterialDomain != MD_PostProcess ||
+		!FocusOverlayMaterial->GetScalarParameterValue(FMaterialParameterInfo(TEXT("StencilId")), StencilId))
+	{
+		return;
+	}
+	const int32 StencilValue = FMath::RoundToInt(StencilId);
+	if (StencilValue < 1 || StencilValue > 255)
+	{
+		return;
+	}
+
+	const APlayerController* PlayerController = UGameplayStatics::GetPlayerController(this, 0);
+	const AActor* ViewTarget = IsValid(PlayerController) ? PlayerController->GetViewTarget() : nullptr;
+	UCameraComponent* Camera = IsValid(ViewTarget) ? ViewTarget->FindComponentByClass<UCameraComponent>() : nullptr;
+	if (!IsValid(Camera))
+	{
+		return;
+	}
+	Camera->AddOrUpdateBlendable(FocusOverlayMaterial, 1.f);
+
+	for (UStaticMeshComponent* Mesh : { TableMesh.Get(), CuttingBoardMesh.Get() })
+	{
+		if (!IsValid(Mesh) || IsHidden() || !Mesh->IsVisible() || Mesh->bHiddenInGame)
+		{
+			continue;
+		}
+		FFocusDepthState& SavedState = FocusDepthStates.Add(Mesh);
+		SavedState.bRenderCustomDepth = Mesh->bRenderCustomDepth;
+		SavedState.StencilValue = Mesh->CustomDepthStencilValue;
+		SavedState.StencilWriteMask = static_cast<uint8>(Mesh->CustomDepthStencilWriteMask);
+		Mesh->SetCustomDepthStencilWriteMask(ERendererStencilMask::ERSM_Default);
+		Mesh->SetCustomDepthStencilValue(StencilValue);
+		Mesh->SetRenderCustomDepth(true);
+	}
+}
+
+void AMeropiaCookingCuttingBoardActor::ClearFocusOutline()
+{
+	for (const auto& Entry : FocusDepthStates)
+	{
+		if (UStaticMeshComponent* Mesh = Entry.Key.Get())
+		{
+			Mesh->SetCustomDepthStencilValue(Entry.Value.StencilValue);
+			Mesh->SetCustomDepthStencilWriteMask(
+				static_cast<ERendererStencilMask>(Entry.Value.StencilWriteMask));
+			Mesh->SetRenderCustomDepth(Entry.Value.bRenderCustomDepth);
+		}
+	}
+	FocusDepthStates.Reset();
 }
 
 bool AMeropiaCookingCuttingBoardActor::TryWorldInteract_Implementation(AActor* Interactor)
@@ -807,6 +900,8 @@ void AMeropiaCookingCuttingBoardActor::UpdateCuttingBoardGuideVisibility()
 
 		UMetropiaInteractionActionWidget::SetComponentVisibility(GuideComponent, bShowGuide);
 	}
+
+	UpdateChopperHeldPanel();
 }
 
 void AMeropiaCookingCuttingBoardActor::ApplyPromptContent()

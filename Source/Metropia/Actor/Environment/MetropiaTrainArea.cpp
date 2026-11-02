@@ -739,9 +739,9 @@ void AMetropiaTrainArea::SetAlightingScreenDoorTriggersEnabled(bool bEnabled)
 
 void AMetropiaTrainArea::OnAlightingScreenDoorTouched(AMeropiaScreenDoorActor* ScreenDoor)
 {
-	if (!bWaitingForAlighting)
+	if (bIgnorePlayerTriggers || !bWaitingForAlighting)
 	{
-		return; // 종점 도착 전이거나 이미 하차 완료
+		return; // 플레이어 감지를 끈 열차이거나, 종점 도착 전이거나 이미 하차 완료
 	}
 
 	bAlightingPassed = true;
@@ -751,31 +751,35 @@ void AMetropiaTrainArea::OnAlightingScreenDoorTouched(AMeropiaScreenDoorActor* S
 bool AMetropiaTrainArea::IsPlayerInsideTrainVolume() const
 {
 	const UWorld* World = GetWorld();
-	if (!World || !IsValid(CheckInsideTriggerVolume))
+	if (bIgnorePlayerTriggers || !World || !IsValid(CheckInsideTriggerVolume))
 	{
 		return false;
 	}
-
-	const FTransform VolumeTransform = CheckInsideTriggerVolume->GetComponentTransform();
-	const FVector Extent = CheckInsideTriggerVolume->GetUnscaledBoxExtent();
 
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
 		const APlayerController* PlayerController = It->Get();
 		const APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
-		if (!IsValid(Pawn))
-		{
-			continue;
-		}
-
-		const FVector Local = VolumeTransform.InverseTransformPosition(Pawn->GetActorLocation());
-		if (FMath::Abs(Local.X) <= Extent.X && FMath::Abs(Local.Y) <= Extent.Y && FMath::Abs(Local.Z) <= Extent.Z)
+		if (IsValid(Pawn) && IsLocationInsideTrain(Pawn->GetActorLocation()))
 		{
 			return true;
 		}
 	}
 
 	return false;
+}
+
+bool AMetropiaTrainArea::IsLocationInsideTrain(const FVector& Location) const
+{
+	if (!IsValid(CheckInsideTriggerVolume))
+	{
+		return false;
+	}
+
+	const FTransform VolumeTransform = CheckInsideTriggerVolume->GetComponentTransform();
+	const FVector Extent = CheckInsideTriggerVolume->GetUnscaledBoxExtent();
+	const FVector Local = VolumeTransform.InverseTransformPosition(Location);
+	return FMath::Abs(Local.X) <= Extent.X && FMath::Abs(Local.Y) <= Extent.Y && FMath::Abs(Local.Z) <= Extent.Z;
 }
 
 void AMetropiaTrainArea::UpdateInsideOccupancy()
@@ -903,7 +907,7 @@ void AMetropiaTrainArea::OnBackCharacterTriggerBeginOverlap(UPrimitiveComponent*
 {
 	Super::OnBackCharacterTriggerBeginOverlap(OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex, bFromSweep, SweepResult);
 
-	if (IsPlayerActor(OtherActor))
+	if (IsDetectedPlayer(OtherActor))
 	{
 		// BackCharacterTriggerVolume : 정방향 Entry 역할 / 역방향 Exit 역할
 		(bReverseDirection ? bInBackExit : bInBackEntry) = true;
@@ -916,7 +920,7 @@ void AMetropiaTrainArea::OnBackCharacterTriggerEndOverlap(UPrimitiveComponent* O
 {
 	Super::OnBackCharacterTriggerEndOverlap(OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex);
 
-	if (IsPlayerActor(OtherActor))
+	if (IsDetectedPlayer(OtherActor))
 	{
 		(bReverseDirection ? bInBackExit : bInBackEntry) = false;
 		RefreshDoorTimers();
@@ -927,7 +931,7 @@ void AMetropiaTrainArea::OnBackExitTriggerBeginOverlap(UPrimitiveComponent* Over
 	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
 	const FHitResult& SweepResult)
 {
-	if (IsPlayerActor(OtherActor))
+	if (IsDetectedPlayer(OtherActor))
 	{
 		// BackExitTriggerVolume : 정방향 Exit 역할 / 역방향 Entry 역할
 		(bReverseDirection ? bInBackEntry : bInBackExit) = true;
@@ -938,7 +942,7 @@ void AMetropiaTrainArea::OnBackExitTriggerBeginOverlap(UPrimitiveComponent* Over
 void AMetropiaTrainArea::OnBackExitTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
 	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
 {
-	if (IsPlayerActor(OtherActor))
+	if (IsDetectedPlayer(OtherActor))
 	{
 		(bReverseDirection ? bInBackEntry : bInBackExit) = false;
 		RefreshDoorTimers();
@@ -951,7 +955,7 @@ void AMetropiaTrainArea::OnFrontCharacterTriggerBeginOverlap(UPrimitiveComponent
 {
 	Super::OnFrontCharacterTriggerBeginOverlap(OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex, bFromSweep, SweepResult);
 
-	if (IsPlayerActor(OtherActor))
+	if (IsDetectedPlayer(OtherActor))
 	{
 		// FrontCharacterTriggerVolume : 정방향 Entry 역할 / 역방향 Exit 역할
 		(bReverseDirection ? bInFrontExit : bInFrontEntry) = true;
@@ -964,7 +968,7 @@ void AMetropiaTrainArea::OnFrontCharacterTriggerEndOverlap(UPrimitiveComponent* 
 {
 	Super::OnFrontCharacterTriggerEndOverlap(OverlappedComponent, OtherActor, OtherComp, OtherBodyIndex);
 
-	if (IsPlayerActor(OtherActor))
+	if (IsDetectedPlayer(OtherActor))
 	{
 		(bReverseDirection ? bInFrontExit : bInFrontEntry) = false;
 		RefreshDoorTimers();
@@ -975,7 +979,7 @@ void AMetropiaTrainArea::OnFrontExitTriggerBeginOverlap(UPrimitiveComponent* Ove
 	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep,
 	const FHitResult& SweepResult)
 {
-	if (IsPlayerActor(OtherActor))
+	if (IsDetectedPlayer(OtherActor))
 	{
 		// FrontExitTriggerVolume : 정방향 Exit 역할 / 역방향 Entry 역할
 		(bReverseDirection ? bInFrontEntry : bInFrontExit) = true;
@@ -986,7 +990,7 @@ void AMetropiaTrainArea::OnFrontExitTriggerBeginOverlap(UPrimitiveComponent* Ove
 void AMetropiaTrainArea::OnFrontExitTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
 	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
 {
-	if (IsPlayerActor(OtherActor))
+	if (IsDetectedPlayer(OtherActor))
 	{
 		(bReverseDirection ? bInFrontEntry : bInFrontExit) = false;
 		RefreshDoorTimers();
@@ -1107,12 +1111,43 @@ void AMetropiaTrainArea::SetFrontDoorBlockEnabled(bool bEnabled)
 	SetTriggerVolumeBlockPawn(GetFrontExitRoleVolume(), bEnabled);
 }
 
+bool AMetropiaTrainArea::IsDetectedPlayer(const AActor* Actor) const
+{
+	return !bIgnorePlayerTriggers && IsPlayerActor(Actor);
+}
+
+void AMetropiaTrainArea::SetIgnorePlayerTriggers(bool bIgnore)
+{
+	if (bIgnorePlayerTriggers == bIgnore)
+	{
+		return;
+	}
+	bIgnorePlayerTriggers = bIgnore;
+
+	if (!bIgnorePlayerTriggers)
+	{
+		// 지금 볼륨 안에 있는 플레이어를 다시 반영한다. (타이머도 함께 다시 평가한다.)
+		InitTriggerOverlapState();
+		return;
+	}
+
+	// 이미 쌓인 감지 상태를 지우고, 조건이 사라진 문 타이머는 RefreshDoorTimers가 취소한다.
+	bInBackEntry = false;
+	bInBackExit = false;
+	bInFrontEntry = false;
+	bInFrontExit = false;
+	bInsideTrain = false;
+	bAlightingPassed = false;
+	SetTrainVisionRemoved(false);
+	RefreshDoorTimers();
+}
+
 /**
  * @brief BeginPlay 시점에 이미 볼륨 안에 있는 플레이어를 반영해 상태와 타이머를 초기화한다.
  */
 void AMetropiaTrainArea::InitTriggerOverlapState()
 {
-	auto IsPlayerOverlapping = [](const UBoxComponent* TriggerBox)
+	auto IsPlayerOverlapping = [this](const UBoxComponent* TriggerBox)
 	{
 		if (!IsValid(TriggerBox))
 		{
@@ -1121,7 +1156,7 @@ void AMetropiaTrainArea::InitTriggerOverlapState()
 
 		TArray<AActor*> OverlappingPawns;
 		TriggerBox->GetOverlappingActors(OverlappingPawns, APawn::StaticClass());
-		return OverlappingPawns.ContainsByPredicate([](const AActor* Actor) { return IsPlayerActor(Actor); });
+		return OverlappingPawns.ContainsByPredicate([this](const AActor* Actor) { return IsDetectedPlayer(Actor); });
 	};
 
 	bInBackEntry = IsPlayerOverlapping(GetBackEntryRoleVolume());
@@ -1155,6 +1190,9 @@ void AMetropiaTrainArea::OnMoveTimelineFinished()
 
 			// 승차 문이 열렸으므로 승차 조건을 다시 평가한다. (이미 탑승 위치에 있는 경우 대비)
 			RefreshDoorTimers();
+
+			// 문 열림과 차단 해제가 끝난 뒤 도착을 알린다. ( 261029 )
+			OnTrainArrived.Broadcast();
 		}
 		break;
 	case ETrainPositionState::End:

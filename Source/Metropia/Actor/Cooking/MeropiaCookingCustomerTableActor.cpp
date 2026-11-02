@@ -1,4 +1,10 @@
 /*
+* [261030] 식사 애님 호출을 제거하고 서빙 딜레이 후 바로 성공/실패 반응으로 이어지게 함
+* [261030] CompleteServing에서 테이블을 바로 비우지 않고 손님이 반응을 마친 뒤 비우도록 변경, IsEmpty에 유효성 확인 추가
+* @date 2026-10-30
+*/
+
+/*
 * [261021] 손님 퇴장 전에 서빙 성공 여부를 기록해 주문 카드 퇴장 연출에 전달
 * @date 2026-10-21
 */
@@ -132,13 +138,6 @@ void AMeropiaCookingCustomerTableActor::CreateCookingTimer(AActor* ItemActor)
 		}
 	}
 
-	// 음식을 받은 순간부터 식사 애님을 재생한다. 종료는 CompleteServing에서 한다.
-	// 이 함수는 TryReceiveItem / TryWorldInteract 양쪽에서 호출되므로 여기 한 곳만 잡으면 된다.
-	if (IsValid(CurrentCustomer))
-	{
-		CurrentCustomer->StartEatingAnimation();
-	}
-
 	TWeakObjectPtr<AActor> WeakItemActor(ItemActor);
 	TWeakObjectPtr<AMeropiaCookingCustomerTableActor> WeakThis(this);
 	GetWorldTimerManager().SetTimer(
@@ -189,12 +188,6 @@ void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 		return;
 	}
 
-	// 식사 애님 종료. 주문이 안 맞아 아래에서 조기 반환하는 경로에서도 멈춰야 하므로 맨 앞에서 처리한다.
-	if (IsValid(CurrentCustomer))
-	{
-		CurrentCustomer->StopEatingAnimation();
-	}
-
 	AMeropiaCookingItemActor* CookingItemActor = Cast<AMeropiaCookingItemActor>(ItemActor);
 	if (IsValid(CookingItemActor))
 	{
@@ -223,20 +216,23 @@ void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 	}	
 	
 	// 성공 및 실패 반응
-	CurrentCustomer->SetState(EMetropiaCookingCustomerState::Leaving); // 먹었으니 떠남
+	// 손님이 반응 애님 없이 바로 떠나면 LeaveTable 안에서 이 테이블의 CurrentCustomer가 비워지므로 지역 변수로 들고 있는다.
+	AMetropiaCookingCustomerCharacter* Customer = CurrentCustomer;
+	Customer->SetState(EMetropiaCookingCustomerState::Leaving); // 먹었으니 떠남
 	// 퇴장 델리게이트를 받은 주문 카드가 결과별 퇴장 애니메이션을 고르도록 먼저 기록한다.
-	CurrentCustomer->SetServeSucceeded(bOrderMatched);
-	CurrentCustomer->LeaveTable();	
+	Customer->SetServeSucceeded(bOrderMatched);
+	// 테이블 점유는 손님이 반응을 마치고 떠나기 시작할 때 푼다(AMetropiaCookingCustomerCharacter::ReleaseTableSlot).
+	// 반응 중에 다음 손님이 이 테이블로 오지 않게 하려는 것이다.
+	Customer->LeaveTable();
 	if (!bOrderMatched)
 	{
-		CurrentCustomer->ShowEmote(EMetropiaCookingEmote::Sweat);
+		Customer->ShowEmote(EMetropiaCookingEmote::Sweat);
 	}
 	else
 	{
-		CurrentCustomer->ShowEmote(EMetropiaCookingEmote::Happy);
+		Customer->ShowEmote(EMetropiaCookingEmote::Happy);
 	}
-	ClearCustomer();
-	
+
 	// 성공 시 돈과 점수를 추가한다.
 	UWorld* World = GetWorld();
 	if (AMeropiaCookingGameMode* GameMode = IsValid(World) ? Cast<AMeropiaCookingGameMode>(World->GetAuthGameMode()) : nullptr)
@@ -267,7 +263,8 @@ void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 
 bool AMeropiaCookingCustomerTableActor::IsEmpty() const
 {
-	return CurrentCustomer == nullptr;
+	// 파괴됐지만 아직 정리되지 않은 손님이 자리를 막지 않도록 유효성까지 본다.
+	return !IsValid(CurrentCustomer);
 }
 
 void AMeropiaCookingCustomerTableActor::SetCustomer(AMetropiaCookingCustomerCharacter* NewCustomer)
@@ -318,10 +315,6 @@ void AMeropiaCookingCustomerTableActor::OnCustomerLeave()
 		TimerManager.ClearTimer(ServingTimerHandle);
 	}
 	
-	if (IsValid(CurrentCustomer))
-	{
-		CurrentCustomer->StopEatingAnimation();
-	}
 	if (IsValid(ServingItemActor))
 	{
 		ServingItemActor->Destroy();

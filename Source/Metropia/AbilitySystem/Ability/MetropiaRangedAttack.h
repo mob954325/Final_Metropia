@@ -27,6 +27,7 @@ class UAnimMontage;
 class UAbilityTask_PlayMontageAndWait;
 class UInv_InventoryComponent;
 class UNiagaraSystem;
+struct FMetropiaShotDamageState;
 
 class UInv_InventoryItem;
 
@@ -152,6 +153,9 @@ public:
 	float CritZoneDebugDrawDuration = 1.5f;
 
 protected:
+	// Null for regular weapons. Shotguns create a fresh shared registry per shot.
+	TSharedPtr<FMetropiaShotDamageState> ShotDamageState;
+
 	UFUNCTION()
 	void OnTargetDataReady(const FGameplayAbilityTargetDataHandle& DataHandle);
 

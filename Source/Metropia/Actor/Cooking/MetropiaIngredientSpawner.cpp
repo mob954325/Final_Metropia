@@ -1,4 +1,12 @@
 /*
+* [261029] 영업 종료 시 아이콘과 안내 위젯을 숨기고 시작 시 표시 조건 갱신
+* @date 2026-10-29
+*/
+/*
+* [261028] 포커스 시 반투명 오버레이 대신 후처리 외곽선 적용, 해제 시 기존 스텐실 복원
+* @date 2026-10-28
+*/
+/*
 * [261027] 재고 소진 및 복제 갱신 시 상호작용 안내를 숨기고 재입고 시 표시 조건 재평가
 * @date 2026-10-27
 */
@@ -11,11 +19,15 @@
 */
 #include "MetropiaIngredientSpawner.h"
 
+#include "Camera/CameraComponent.h"
 #include "Components/MeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/GameInstance.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInterface.h"
 #include "Net/UnrealNetwork.h"
 #include "Metropia/Actor/Cooking/MeropiaCookingItemActor.h"
 #include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
@@ -66,6 +78,8 @@ void AMetropiaIngredientSpawner::BeginPlay()
 
 void AMetropiaIngredientSpawner::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ClearFocusOutline();
+
 	if (AMetropiaCookingCustomerSpawner* CustomerSpawner = CachedCustomerSpawner.Get())
 	{
 		CustomerSpawner->OnCustomerSpawnStartSignature.RemoveDynamic(this, &ThisClass::HandleCustomerSpawnStart);
@@ -135,23 +149,7 @@ bool AMetropiaIngredientSpawner::TryWorldInteract_Implementation(AActor* Interac
 void AMetropiaIngredientSpawner::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
 {
 	bIsFocused = bFocused;
-	if (!IsInteractionAllowed())
-	{
-		// 영업 중이 아니면 안내 위젯과 포커스 오버레이를 숨긴다.
-		Super::SetInteractionFocused_Implementation(Interactor, false);
-		ApplyStockVisualState();
-		return;
-	}
-
-	if (bOutOfStock)
-	{
-		Super::SetInteractionFocused_Implementation(Interactor, false);
-		ApplyStockVisualState();
-		return;
-	}
-
-	Super::SetInteractionFocused_Implementation(Interactor, bFocused);
-	// 부모는 SpawnerMesh에만 오버레이를 걸므로 하위 메시도 같은 값으로 맞춘다.
+	// 부모의 표면 오버레이 경로를 거치지 않고 안내와 후처리 외곽선을 함께 갱신한다.
 	ApplyStockVisualState();
 }
 
@@ -196,10 +194,8 @@ void AMetropiaIngredientSpawner::HandleCustomerSpawnEnd()
 void AMetropiaIngredientSpawner::RefreshFocusState()
 {
 	// 포커스 중인 스포너만 표시가 바뀐다. Interactor는 사용하지 않는다.
-	if (bIsFocused)
-	{
-		SetInteractionFocused_Implementation(nullptr, true);
-	}
+	// 영업 상태 변경은 포커스와 무관하게 모든 스포너의 아이콘에도 반영한다.
+	ApplyStockVisualState();
 }
 
 void AMetropiaIngredientSpawner::HandleStockChanged(
@@ -272,16 +268,20 @@ void AMetropiaIngredientSpawner::RefreshStockCountWidget()
 void AMetropiaIngredientSpawner::ApplyStockVisualState()
 {
 	// 재고 변경과 클라이언트 복제 수신 시에도 현재 포커스 및 영업 상태에 맞춰 안내를 갱신한다.
+	const bool bInteractionAllowed = IsInteractionAllowed();
+	if (IsValid(ItemIconWidget))
+	{
+		ItemIconWidget->SetVisibility(bInteractionAllowed);
+	}
 	UMetropiaInteractionActionWidget::SetComponentVisibility(
-		PromptWidget, bIsFocused && !bOutOfStock && IsInteractionAllowed());
+		PromptWidget, bIsFocused && !bOutOfStock && bInteractionAllowed);
 
 	// 재고가 있으면 재료 액터, 없으면 뚜껑 액터만 렌더링한다. 레벨 배치 액터는 복제되지 않으므로 각 머신이 직접 바꾼다.
 	SetActorsHidden(IngredientActors, bOutOfStock);
 	SetActorsHidden(RidActors, !bOutOfStock);
 
-	UMaterialInterface* OverlayMaterial = bOutOfStock
-		? OutOfStockOverlayMaterial.Get()
-		: (bIsFocused && IsInteractionAllowed() ? FocusOverlayMaterial.Get() : nullptr);
+	// 표면 오버레이는 재고 소진 표시에만 사용한다. 포커스는 별도의 후처리로 표시한다.
+	UMaterialInterface* OverlayMaterial = bOutOfStock ? OutOfStockOverlayMaterial.Get() : nullptr;
 
 	// 부모는 SpawnerMesh에만 오버레이를 걸므로 BP에서 붙인 자식 메시와 배열 액터에도 같은 값을 적용한다.
 	ForEachComponent<UMeshComponent>(false, [OverlayMaterial](UMeshComponent* MeshComponent)
@@ -290,6 +290,89 @@ void AMetropiaIngredientSpawner::ApplyStockVisualState()
 	});
 	SetActorsOverlay(IngredientActors, OverlayMaterial);
 	SetActorsOverlay(RidActors, OverlayMaterial);
+	ApplyFocusOutline();
+}
+
+void AMetropiaIngredientSpawner::ClearFocusOutline()
+{
+	for (const auto& Entry : FocusDepthStates)
+	{
+		if (UMeshComponent* MeshComponent = Entry.Key.Get())
+		{
+			MeshComponent->SetCustomDepthStencilValue(Entry.Value.StencilValue);
+			MeshComponent->SetCustomDepthStencilWriteMask(
+				static_cast<ERendererStencilMask>(Entry.Value.StencilWriteMask));
+			MeshComponent->SetRenderCustomDepth(Entry.Value.bRenderCustomDepth);
+		}
+	}
+	FocusDepthStates.Reset();
+}
+
+void AMetropiaIngredientSpawner::ApplyFocusOutline()
+{
+	// 재고 변경으로 대상 메시가 숨겨진 경우에도 이전 스텐실을 먼저 복원한다.
+	ClearFocusOutline();
+	if (!bIsFocused || bOutOfStock || !IsInteractionAllowed() || !IsValid(FocusOverlayMaterial))
+	{
+		return;
+	}
+
+	const UMaterial* Material = FocusOverlayMaterial->GetMaterial();
+	float StencilId = 0.f;
+	if (!Material || Material->MaterialDomain != MD_PostProcess ||
+		!FocusOverlayMaterial->GetScalarParameterValue(FMaterialParameterInfo(TEXT("StencilId")), StencilId))
+	{
+		return;
+	}
+	const int32 StencilValue = FMath::RoundToInt(StencilId);
+	if (StencilValue < 1 || StencilValue > 255)
+	{
+		return;
+	}
+
+	const APlayerController* PlayerController = UGameplayStatics::GetPlayerController(this, 0);
+	const AActor* ViewTarget = IsValid(PlayerController) ? PlayerController->GetViewTarget() : nullptr;
+	UCameraComponent* Camera = IsValid(ViewTarget) ? ViewTarget->FindComponentByClass<UCameraComponent>() : nullptr;
+	if (!IsValid(Camera))
+	{
+		return;
+	}
+	// 공용 MI는 카메라에 중복 등록되지 않으며 대상 메시의 스텐실로 표시를 제어한다.
+	Camera->AddOrUpdateBlendable(FocusOverlayMaterial, 1.f);
+
+	const auto ApplyActorOutline = [this, StencilValue](AActor* Actor)
+	{
+		if (!IsValid(Actor) || Actor->IsHidden())
+		{
+			return;
+		}
+		Actor->ForEachComponent<UMeshComponent>(false, [this, StencilValue](UMeshComponent* MeshComponent)
+		{
+			if (MeshComponent->IsA<UWidgetComponent>() || !MeshComponent->IsVisible() || MeshComponent->bHiddenInGame)
+			{
+				return;
+			}
+			if (!FocusDepthStates.Contains(MeshComponent))
+			{
+				FFocusDepthState& State = FocusDepthStates.Add(MeshComponent);
+				State.bRenderCustomDepth = MeshComponent->bRenderCustomDepth;
+				State.StencilValue = MeshComponent->CustomDepthStencilValue;
+				State.StencilWriteMask = static_cast<uint8>(MeshComponent->CustomDepthStencilWriteMask);
+			}
+			MeshComponent->SetCustomDepthStencilWriteMask(ERendererStencilMask::ERSM_Default);
+			MeshComponent->SetCustomDepthStencilValue(StencilValue);
+			MeshComponent->SetRenderCustomDepth(true);
+		});
+	};
+	ApplyActorOutline(this);
+	for (AActor* Actor : IngredientActors)
+	{
+		ApplyActorOutline(Actor);
+	}
+	for (AActor* Actor : RidActors)
+	{
+		ApplyActorOutline(Actor);
+	}
 }
 
 void AMetropiaIngredientSpawner::SetActorsHidden(const TArray<TObjectPtr<AActor>>& Actors, const bool bHidden)

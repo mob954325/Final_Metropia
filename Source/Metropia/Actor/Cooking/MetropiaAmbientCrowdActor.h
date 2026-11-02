@@ -14,6 +14,7 @@
 #include "MetropiaAmbientCrowdActor.generated.h"
 
 class USplineComponent;
+class AMetropiaCookingCustomerSpawner;
 
 /**
  * @brief 스플라인 위를 걷는 워커 하나의 이동 상태
@@ -73,6 +74,18 @@ public:
 	// 동시에 걸을 수 있는 최대 인원. 0 이하면 아무도 스폰하지 않는다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|AmbientCrowd", meta=(ClampMin="0", UIMin="0", UIMax="30"))
 	int32 MaxWalkers = 10;
+
+	// 지정하면 영업 상태에 따라 MaxWalkers를 바꾼다. 미지정 시 기존 값을 유지한다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|AmbientCrowd|Business")
+	TObjectPtr<AMetropiaCookingCustomerSpawner> CustomerSpawner;
+
+	// 영업 중 동시에 걸을 수 있는 최대 인원
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|AmbientCrowd|Business", meta=(ClampMin="0", UIMin="0", UIMax="30"))
+	int32 OpenMaxWalkers = 5;
+
+	// 영업 전후 최대 인원. 마감 시 기존 워커는 경로를 끝까지 걷는다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|AmbientCrowd|Business", meta=(ClampMin="0", UIMin="0", UIMax="30"))
+	int32 ClosedMaxWalkers = 2;
 
 	// 워커 사이 스폰 딜레이(초)의 최솟값. 스폰 때마다 [SpawnDelayMin, SpawnDelayMax] 사이에서 랜덤으로 정한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|AmbientCrowd", meta=(ClampMin="0.0", Units="s"))
@@ -139,6 +152,7 @@ protected:
 private:
 	// 자동화 테스트에서 스폰/이동/풀 흐름에 접근한다.
 	friend class FMetropiaAmbientCrowdSpawnTest;
+	friend class FMetropiaAmbientCrowdBusinessTest;
 	friend class FMetropiaAmbientCrowdWalkTest;
 	friend class FMetropiaAmbientCrowdRecycleTest;
 	friend class FMetropiaAmbientCrowdNavFallbackTest;
@@ -153,6 +167,15 @@ private:
 	AMetropiaAmbientWalkerActor* SpawnWalker();
 	// WalkerClass의 워커를 풀에서 꺼내거나 새로 만든다. 전체 수가 MaxWalkers를 넘지 않게 클래스가 맞지 않는 쉬는 워커는 파괴한다.
 	AMetropiaAmbientWalkerActor* AcquireWalker(UClass* WalkerClass);
+	// 시작 이벤트를 놓쳤더라도 구독 직후 현재 라운드 상태를 반영한다.
+	void BindToCustomerSpawner();
+
+	UFUNCTION()
+	void HandleBusinessStarted(float Duration);
+
+	UFUNCTION()
+	void HandleBusinessEnded();
+
 	void HandleSpawnTimer();
 	void ScheduleNextSpawn();
 	float GetRandomSpawnDelay() const;

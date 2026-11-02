@@ -4,6 +4,7 @@
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Items/Inv_InventoryItem.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
+#include "Metropia/AbilitySystem/MetropiaShotDamageState.h"
 
 UMetropiaShotgunRangedAttack::UMetropiaShotgunRangedAttack()
 {
@@ -33,6 +34,10 @@ void UMetropiaShotgunRangedAttack::HandleProjectileSpawnNotify()
 		return;
 	}
 
+	// All pellets from this notify share one split-number presentation per target.
+	// Assign before spawning: FinishSpawning/launch may immediately overlap a target.
+	DamageNumberSplit.ShotPresentationId = FGuid::NewGuid();
+	ShotDamageState = MakeShared<FMetropiaShotDamageState>();
 	bProjectileSpawnedForCurrentActivation = true;
 
 	const FMetropiaGameplayTags& GameplayTags = FMetropiaGameplayTags::Get();

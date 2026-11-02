@@ -1,4 +1,11 @@
 /*
+* [261029] 연출 크기와 타이밍을 위젯 애니메이션에서 제어
+* [261029] 명중 연출의 시작 크기를 세 배로 확대
+* [261029] 명중마다 풀 위젯 연출을 처음부터 재생
+* [261029] 크로스헤어 명중 위젯 재사용과 UI 사운드 재생 지원
+* @date 2026-10-29
+*/
+/*
 * [260714] 탄착 지점 피격 이펙트 위젯 신규 작성
 * [260715] 위젯 소유 액터 명시 주입으로 애니 종료 파괴 경로 수정 (Outer 체인 무효 — InitWidget은 GameInstance outer)
 * [260720] 재생 애니를 이름으로 지정받게 변경(하드코딩 제거) + 소유 액터 없으면 자기 제거(크로스헤어 경로)
@@ -38,6 +45,9 @@ public:
 
 	// 재생할 위젯 애니메이션 이름을 주입한다. NativeConstruct(최초 렌더) 이전에 호출해야 한다.
 	void SetHitAnimationName(FName InAnimationName);
+	void SetPooled(bool bInPooled);
+	void PlayPooledHitEffect();
+	void StopPooledHitEffect();
 
 protected:
 	virtual void NativeConstruct() override;
@@ -54,6 +64,7 @@ private:
 	UFUNCTION()
 	void HandleHitAnimationFinished();
 
+	bool bPooled = false;
 	TWeakObjectPtr<AActor> OwningHitEffectActor;
 
 	// CueNotify가 지정한 재생 애니메이션 이름 (None이면 Animation_Hit 폴백)

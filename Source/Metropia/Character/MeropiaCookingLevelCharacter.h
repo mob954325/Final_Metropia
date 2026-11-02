@@ -1,3 +1,8 @@
+﻿/*
+* [261028] 아이템 GameplayTag와 공통 DataAsset으로 주문·소지 슬롯 배경색 통일
+* @date 2026-10-28
+*/
+
 #pragma once
 
 #include "CoreMinimal.h"
@@ -15,6 +20,7 @@ class USkeletalMeshComponent;
 class UWidgetComponent;
 class UMetropiaCookingCoinAbsorberComponent;
 class UMetropiaCookingHeldSlotsWidget;
+class UMetropiaItemBackgroundColorDataAsset;
 class AMetropiaCookingCustomerSpawner;
 
 /**
@@ -48,6 +54,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Cooking|Movement")
 	bool IsMovementLocked() const { return bMovementLocked; }
+
+	// [261028] 도마에서 칼질(연타 안내가 떠 있는) 동안 머리 위 재료 소지 패널을 숨긴다(KAN-1093). 도마가 부른다.
+	void SetHeldPanelHiddenForChopping(bool bHide);
 
 	// 강조와 실제 실행이 동일한 대상 선택 규칙을 사용한다.
 	AActor* FindClosestWorldInteractable() const;
@@ -110,6 +119,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|HeldItem")
 	TSubclassOf<UMetropiaCookingHeldSlotsWidget> HeldSlotsWidgetClass;
 
+	// 주문 재료 엔트리와 동일한 에셋을 지정해 소지 슬롯에 전달한다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|HeldItem")
+	TObjectPtr<UMetropiaItemBackgroundColorDataAsset> ItemBackgroundColors;
+
 	// 아이템 버리기(G키)의 목적지. 비어 있으면 가장 가까운 쓰레기통을 찾아 사용한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Trash")
 	TObjectPtr<AMetropiaTrashCanActor> TrashCanActor;
@@ -137,6 +150,7 @@ private:
 	FTimerHandle InteractionFocusTimerHandle;
 
 	bool bMovementLocked = false;
+	bool bHeldPanelHiddenForChopping = false;
 
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Interaction")
 	float InteractionFocusUpdateInterval = 0.05f;

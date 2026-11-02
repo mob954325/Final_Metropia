@@ -34,6 +34,10 @@ struct METROPIA_API FMetropiaDamageNumberSplit
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="DamageNumber", meta=(ClampMin="0", ClampMax="1"))
 	float MaxRatio = 1.f;
 
+	// Runtime identity of one shot's presentation sequence, shared by its pellets.
+	UPROPERTY(Transient)
+	FGuid ShotPresentationId;
+
 	bool IsSplit() const { return Count > 1; }
 
 	/**

@@ -1,4 +1,6 @@
 /*
+* [261029] 조준 리그를 평소에도 IdleAimRigAlpha 세기로 걸고 조준 시 최대로 올리는 설정 추가
+* @date 2026-10-29
 * [261001] 탈것 볼륨 안에서 KawaiiPhysics 이동량을 끄는 KawaiiSkelCompMoveScale 추가 (강성근)
 */
 
@@ -249,6 +251,10 @@ public:
 	// 0이면 보간 없이 바로. 몸 회전에는 영향이 없다. ( 261027 : KAN-1086 )
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|WeaponAimRig", meta = (ClampMin = "0.0", UIMin = "0.0", UIMax = "60.0"))
 	float AimRigTargetInterpSpeed = 18.f;
+
+	// 조준하지 않을 때의 리그 세기(0~1). 조준 포즈가 켜질수록 1까지 올라간다. 사망·구르기 중에는 0. ( 261029 )
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|WeaponAimRig", meta = (ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
+	float IdleAimRigAlpha = 1.f;
 
 	// 보간 중인 팔 목표(컴포넌트 공간)와 마지막으로 갱신한 프레임. 한 프레임 넘게 끊겼으면(조준 시작 등) 보간 없이 바로 잡는다.
 	FVector SmoothedAimRigTarget = FVector::ZeroVector;

@@ -7,6 +7,7 @@
 
 #include "MetropiaAmbientCrowdActor.h"
 
+#include "MetropiaCookingCustomerSpawner.h"
 #include "Components/SplineComponent.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -34,6 +35,7 @@ AMetropiaAmbientCrowdActor::AMetropiaAmbientCrowdActor()
 
 void AMetropiaAmbientCrowdActor::BeginPlay()
 {
+	BindToCustomerSpawner();
 	Super::BeginPlay();
 
 	bool bHasWalkerClass = false;
@@ -61,7 +63,35 @@ void AMetropiaAmbientCrowdActor::EndPlay(const EEndPlayReason::Type EndPlayReaso
 	{
 		World->GetTimerManager().ClearTimer(SpawnTimerHandle);
 	}
+	if (IsValid(CustomerSpawner))
+	{
+		CustomerSpawner->OnCustomerSpawnStartSignature.RemoveDynamic(this, &ThisClass::HandleBusinessStarted);
+		CustomerSpawner->OnCustomerSpawnEndSignature.RemoveDynamic(this, &ThisClass::HandleBusinessEnded);
+	}
 	Super::EndPlay(EndPlayReason);
+}
+
+void AMetropiaAmbientCrowdActor::BindToCustomerSpawner()
+{
+	if (!IsValid(CustomerSpawner))
+	{
+		return;
+	}
+
+	CustomerSpawner->OnCustomerSpawnStartSignature.AddUniqueDynamic(this, &ThisClass::HandleBusinessStarted);
+	CustomerSpawner->OnCustomerSpawnEndSignature.AddUniqueDynamic(this, &ThisClass::HandleBusinessEnded);
+	MaxWalkers = FMath::Max(0, CustomerSpawner->IsRoundActive() ? OpenMaxWalkers : ClosedMaxWalkers);
+}
+
+void AMetropiaAmbientCrowdActor::HandleBusinessStarted(float Duration)
+{
+	MaxWalkers = FMath::Max(0, OpenMaxWalkers);
+}
+
+void AMetropiaAmbientCrowdActor::HandleBusinessEnded()
+{
+	// 초과 인원을 숨기지 않고 기존 스폰 타이머가 줄어든 한도를 적용하게 한다.
+	MaxWalkers = FMath::Max(0, ClosedMaxWalkers);
 }
 
 void AMetropiaAmbientCrowdActor::Tick(float DeltaSeconds)

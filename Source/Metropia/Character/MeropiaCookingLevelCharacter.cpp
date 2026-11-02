@@ -1,3 +1,8 @@
+﻿/*
+* [261028] 아이템 GameplayTag와 공통 DataAsset으로 주문·소지 슬롯 배경색 통일
+* @date 2026-10-28
+*/
+
 /*
 * [261027] 영업 전환 시 포커스를 갱신하고 영업 외 재료 상자 안내를 차단
 * @date 2026-10-27
@@ -74,6 +79,16 @@ UAbilitySystemComponent* AMeropiaCookingLevelCharacter::GetAbilitySystemComponen
 	return AbilitySystemComponent;
 }
 
+void AMeropiaCookingLevelCharacter::SetHeldPanelHiddenForChopping(const bool bHide)
+{
+	if (bHeldPanelHiddenForChopping == bHide)
+	{
+		return;
+	}
+	bHeldPanelHiddenForChopping = bHide;
+	RefreshHeldItemIcon();
+}
+
 void AMeropiaCookingLevelCharacter::SetMovementLocked(const bool bLocked)
 {
 	bMovementLocked = bLocked;
@@ -132,8 +147,9 @@ void AMeropiaCookingLevelCharacter::BeginPlay()
 			HeldItemIconWidget->SetPivot(FVector2D(0.5f, 1.f));
 			HeldItemIconWidget->SetDrawAtDesiredSize(false);
 			HeldItemIconWidget->InitWidget();
-			if (const UMetropiaCookingHeldSlotsWidget* SlotsWidget = Cast<UMetropiaCookingHeldSlotsWidget>(HeldItemIconWidget->GetUserWidgetObject()))
+			if (UMetropiaCookingHeldSlotsWidget* SlotsWidget = Cast<UMetropiaCookingHeldSlotsWidget>(HeldItemIconWidget->GetUserWidgetObject()))
 			{
+				SlotsWidget->SetItemBackgroundColors(ItemBackgroundColors);
 				const FVector2D PanelSize = SlotsWidget->GetPanelSize();
 				HeldItemIconWidget->SetDrawSize(FVector2D(FMath::CeilToFloat(PanelSize.X), FMath::CeilToFloat(PanelSize.Y)));
 			}
@@ -224,7 +240,8 @@ void AMeropiaCookingLevelCharacter::RefreshHeldItemIcon()
 	}
 	
 	// [261026] 장사 전·후에는 패널을 끈다(KAN-1048).
-	if (!IsHeldItemIconAllowed())
+	// [261028] 도마에서 칼질하는 동안(연타 안내가 떠 있는 동안)에도 끈다(KAN-1093).
+	if (!IsHeldItemIconAllowed() || bHeldPanelHiddenForChopping)
 	{
 		HeldItemIconWidget->SetVisibility(false);
 		return;
@@ -255,6 +272,7 @@ void AMeropiaCookingLevelCharacter::RefreshHeldItemIcon()
 			SlotItem.ItemType = Manifest.GetItemType();
 			SlotItem.Icon = ImageFragment ? ImageFragment->GetIcon() : nullptr;
 		}
+		SlotsWidget->SetItemBackgroundColors(ItemBackgroundColors);
 		SlotsWidget->SetHeldItems(SlotItems);
 		HeldItemIconWidget->SetVisibility(true);
 		return;

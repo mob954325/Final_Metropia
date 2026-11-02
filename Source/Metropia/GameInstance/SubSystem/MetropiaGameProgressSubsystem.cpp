@@ -1,13 +1,21 @@
 /*
+* [261028] 소지금 변경과 새 게임 초기화 시 변경 알림 전송
 * [261014] 튜토리얼 서브시스템의 완료 ID 기록 기능(Is/Mark/Reset…ProgressCompleted)을 이관
 */
 // @date 2026-10-14
+// @date 2026-10-28
 #include "MetropiaGameProgressSubsystem.h"
 
 void UMetropiaGameProgressSubsystem::SetMoney(int32 NewMoney)
 {
+	if (Money == NewMoney)
+	{
+		return;
+	}
+
 	UE_LOG(LogTemp, Display, TEXT("Game Progress : Old=%d= -> NewMoney=%d"),Money, NewMoney);
 	Money = NewMoney;
+	OnMoneyChanged.Broadcast();
 }
 
 bool UMetropiaGameProgressSubsystem::TryCompleteGame(int32 TargetMoney)
@@ -37,9 +45,12 @@ void UMetropiaGameProgressSubsystem::RegisterCookingLevelVisit()
 
 void UMetropiaGameProgressSubsystem::ResetProgress()
 {
-	Money = 0;
 	bGameCompleted = false;
+	bAdditionalGoalProcessed = false;
+	bAdditionalGoalPending = false;
 	CookingLevelVisitCount = 0;
+	SetMoney(0);
+	OnProgressReset.Broadcast();
 }
 
 bool UMetropiaGameProgressSubsystem::IsProgressCompleted(FName ProgressId) const

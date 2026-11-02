@@ -12,6 +12,7 @@
 */
 
 #include "MetropiaProjectile.h"
+#include "Metropia/AbilitySystem/MetropiaShotDamageState.h"
 #include "Engine/OverlapResult.h"
 
 #include "AbilitySystemBlueprintLibrary.h"
@@ -143,6 +144,7 @@ void AMetropiaProjectile::PrepareForReuse(const FTransform& SpawnTransform, AAct
 	CritZoneRadius = Defaults->CritZoneRadius;
 	CriticalDamageMultiplier = Defaults->CriticalDamageMultiplier;
 	DamageNumberSplit = Defaults->DamageNumberSplit;
+	ShotDamageState.Reset();
 	TracerEffectOverride = Defaults->TracerEffectOverride;
 	HitEffectOverride = Defaults->HitEffectOverride;
 	HitEffectScale = Defaults->HitEffectScale;
@@ -287,6 +289,7 @@ void AMetropiaProjectile::FinishFlight()
 		return;
 	}
 	bInFlight = false;
+	ShotDamageState.Reset();
 
 	// 풀을 거치지 않은 투사체는 예전 그대로 파괴한다.
 	if (!bPooled)
@@ -644,6 +647,13 @@ void AMetropiaProjectile::ApplyDamageTo(AActor* TargetActor, float DamageScale, 
 		EffectContext);
 
 	if (!DamageSpecHandle.IsValid())
+	{
+		return;
+	}
+
+	// One shot may execute GE_Damage only once on each target. Failed setup
+	// above does not consume the target; ordinary weapons have no registry.
+	if (ShotDamageState && !ShotDamageState->TryRegisterHit(TargetActor))
 	{
 		return;
 	}

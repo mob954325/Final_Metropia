@@ -1,8 +1,12 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Animation/AnimSequence.h"
 #include "Engine/Engine.h"
+#include "UObject/Package.h"
 #include "Engine/World.h"
+#include "TimerManager.h"
+#include "Metropia/Actor/Cooking/MetropiaCookingCustomerSpawner.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SplineComponent.h"
@@ -268,6 +272,45 @@ bool FMetropiaAmbientWalkerHatTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaAmbientWalkerWalkAnimationTest,
+	"Metropia.Cooking.AmbientCrowd.Walker.PicksOneWalkAnimationPerActivation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaAmbientWalkerWalkAnimationTest::RunTest(const FString& Parameters)
+{
+	MetropiaAmbientCrowdTests::FScopedWorld TestWorld;
+	AMetropiaAmbientWalkerActor* Walker = TestWorld.World->SpawnActor<AMetropiaAmbientWalkerActor>();
+
+	UAnimSequence* Fallback = NewObject<UAnimSequence>(GetTransientPackage(), TEXT("WalkFallback"));
+	UAnimSequence* WalkA = NewObject<UAnimSequence>(GetTransientPackage(), TEXT("WalkA"));
+	UAnimSequence* WalkB = NewObject<UAnimSequence>(GetTransientPackage(), TEXT("WalkB"));
+	UAnimSequence* WalkC = NewObject<UAnimSequence>(GetTransientPackage(), TEXT("WalkC"));
+	Walker->MoveAnimation = Fallback;
+
+	// 후보가 없으면 기존 MoveAnimation을 쓴다.
+	Walker->SetActive(true);
+	TestEqual(TEXT("No candidates keeps the move animation"), Walker->GetActiveMoveAnimation(), static_cast<UAnimSequenceBase*>(Fallback));
+	Walker->SetActive(false);
+
+	// 비어 있는 항목은 건너뛰고, 켜질 때마다 후보 중 하나를 고른다.
+	Walker->WalkAnimations = {WalkA, nullptr, WalkB, WalkC};
+	TSet<UAnimSequenceBase*> Seen;
+	for (int32 Attempt = 0; Attempt < 256; ++Attempt)
+	{
+		Walker->SetActive(true);
+		UAnimSequenceBase* Picked = Walker->GetActiveMoveAnimation();
+		TestTrue(TEXT("A candidate is picked on activation"), Picked == WalkA || Picked == WalkB || Picked == WalkC);
+		Seen.Add(Picked);
+
+		// 걷는 동안에는 바뀌지 않는다.
+		Walker->SetWalkSpeed(300.f);
+		TestEqual(TEXT("The walk animation is stable during the activation"), Walker->GetActiveMoveAnimation(), Picked);
+		Walker->SetActive(false);
+	}
+	TestEqual(TEXT("Every candidate is used"), Seen.Num(), 3);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaAmbientCrowdWaypointTest,
 	"Metropia.Cooking.AmbientCrowd.NavCrowd.WaypointsFollowSplinePointsInTravelOrder",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -514,6 +557,88 @@ bool FMetropiaAmbientWalkerStaleMeshTest::RunTest(const FString& Parameters)
 	Walker->RebindBodyMesh();
 	TestTrue(TEXT("Rebinding points the variable at the character mesh again"), Walker->WalkerMesh == Walker->GetMesh());
 	TestTrue(TEXT("The accessor used by tests and code also returns the character mesh"), Walker->GetWalkerMesh() == Walker->GetMesh());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaAmbientCrowdBusinessTest,
+	"Metropia.Cooking.AmbientCrowd.Business.FollowsRoundAndDrainsNaturally",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaAmbientCrowdBusinessTest::RunTest(const FString& Parameters)
+{
+	MetropiaAmbientCrowdTests::FScopedWorld TestWorld;
+	TestWorld.World->InitializeActorsForPlay(FURL());
+	AMetropiaCookingCustomerSpawner* Spawner = TestWorld.World->SpawnActor<AMetropiaCookingCustomerSpawner>();
+	++GFrameCounter;
+	TestWorld.World->GetTimerManager().Tick(0.f);
+	Spawner->SpawnDuration = 1.f;
+	Spawner->SpawnStopRemainingSeconds = 0.5f;
+	Spawner->bSpawnFirstCustomerImmediately = false;
+
+	AMetropiaAmbientCrowdActor* Crowd = MetropiaAmbientCrowdTests::SpawnCrowd(TestWorld.World, 8);
+	Crowd->bAutoStart = false;
+	Crowd->CustomerSpawner = Spawner;
+	Crowd->DispatchBeginPlay();
+	TestEqual(TEXT("Before business the closed limit is applied"), Crowd->MaxWalkers, 2);
+	TestFalse(TEXT("Binding does not override manual crowd startup"), Crowd->bRunning);
+	Crowd->SpawnWalker();
+	Crowd->SpawnWalker();
+	TestNull(TEXT("Closed crowd refuses a third walker"), Crowd->SpawnWalker());
+
+	Spawner->StartSpawning();
+	TestEqual(TEXT("Actual round start raises the limit"), Crowd->MaxWalkers, 5);
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		TestNotNull(TEXT("Open crowd can add a walker up to five"), Crowd->SpawnWalker());
+	}
+	TestNull(TEXT("Open crowd refuses a sixth walker"), Crowd->SpawnWalker());
+
+	// 이미 영업이 시작된 뒤 생성된 군중도 현재 상태를 읽어 동기화한다.
+	AMetropiaAmbientCrowdActor* LateCrowd = MetropiaAmbientCrowdTests::SpawnCrowd(TestWorld.World, 8);
+	LateCrowd->bAutoStart = false;
+	LateCrowd->CustomerSpawner = Spawner;
+	LateCrowd->DispatchBeginPlay();
+	TestEqual(TEXT("Late binding reads the running round"), LateCrowd->MaxWalkers, 5);
+
+	++GFrameCounter;
+	TestWorld.World->GetTimerManager().Tick(0.6f);
+	TestTrue(TEXT("Round remains active after customer intake stops"), Spawner->IsRoundActive());
+	TestEqual(TEXT("Intake stop does not reduce the crowd limit"), Crowd->MaxWalkers, 5);
+	++GFrameCounter;
+	TestWorld.World->GetTimerManager().Tick(0.5f);
+	TestFalse(TEXT("Deadline ends the actual round"), Spawner->IsRoundActive());
+	TestEqual(TEXT("Actual round end lowers the limit"), Crowd->MaxWalkers, 2);
+	TestEqual(TEXT("Late subscriber also receives round end"), LateCrowd->MaxWalkers, 2);
+	TestEqual(TEXT("Closing keeps all five existing walkers visible"), Crowd->GetActiveWalkerCount(), 5);
+	TestNull(TEXT("No replacement spawns while above the closed limit"), Crowd->SpawnWalker());
+
+	// 먼저 도착할 세 명만 경로 끝으로 옮겨 자연 퇴장 후 한도를 검증한다.
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		Crowd->ActiveWalkers[Index].Progress = MetropiaAmbientCrowdTests::PathLength - 1.f;
+	}
+	Crowd->AdvanceWalkers(0.01f);
+	TestEqual(TEXT("Three arrivals naturally leave two active walkers"), Crowd->GetActiveWalkerCount(), 2);
+	TestEqual(TEXT("Departed walkers remain pooled"), Crowd->PooledWalkers.Num(), 3);
+	TestNull(TEXT("Closed limit still applies after draining"), Crowd->SpawnWalker());
+	Crowd->ReturnToPool(0);
+	TestNotNull(TEXT("A vacancy below two is refilled from the pool"), Crowd->SpawnWalker());
+	TestEqual(TEXT("Refill restores the closed cap"), Crowd->GetActiveWalkerCount(), 2);
+
+	// 영업이 끝난 방문은 다시 장사할 수 없으므로 새 게임 초기화로 잠금을 풀고 다음 라운드를 시작한다.
+	Spawner->ProcessEvent(Spawner->FindFunctionChecked(TEXT("HandleProgressReset")), nullptr);
+	Spawner->StartSpawning();
+	TestEqual(TEXT("Next round raises the limit again"), Crowd->MaxWalkers, 5);
+	Crowd->Destroy();
+	TestFalse(TEXT("EndPlay removes the start subscription"),
+		Spawner->OnCustomerSpawnStartSignature.IsAlreadyBound(Crowd, &AMetropiaAmbientCrowdActor::HandleBusinessStarted));
+	TestFalse(TEXT("EndPlay removes the end subscription"),
+		Spawner->OnCustomerSpawnEndSignature.IsAlreadyBound(Crowd, &AMetropiaAmbientCrowdActor::HandleBusinessEnded));
+
+	AMetropiaAmbientCrowdActor* UnboundCrowd = MetropiaAmbientCrowdTests::SpawnCrowd(TestWorld.World, 7);
+	UnboundCrowd->bAutoStart = false;
+	UnboundCrowd->DispatchBeginPlay();
+	TestEqual(TEXT("Without a spawner the existing limit is preserved"), UnboundCrowd->MaxWalkers, 7);
 	return true;
 }
 

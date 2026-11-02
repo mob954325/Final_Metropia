@@ -40,6 +40,14 @@
 #include "MetropiaCookingShutterActor.h"
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
+#include "LevelSequence.h"
+#include "MovieScene.h"
+#include "MovieSceneBinding.h"
+#include "MovieSceneObjectBindingID.h"
+#include "Tracks/MovieSceneMaterialTrack.h"
+#include "Sections/MovieSceneComponentMaterialParameterSection.h"
+#include "Components/MeshComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Components/SphereComponent.h"
 #include "Engine/GameInstance.h"
 #include "Components/SplineComponent.h"
@@ -81,6 +89,7 @@ AMetropiaCookingCustomerSpawner::AMetropiaCookingCustomerSpawner()
 	GuideWidgetComponent = CreateDefaultSubobject<UWidgetComponent>(TEXT("GuideWidgetComponent"));
 	GuideWidgetComponent->SetupAttachment(RootSceneComponent);
 
+	AdditionalGoalGuideText = NSLOCTEXT("MetropiaCookingCustomerSpawner", "AdditionalGoalGuideText", "가게 꾸미기");
 	GameClearGuideText = NSLOCTEXT("MetropiaCookingCustomerSpawner", "GameClearGuideText", "간판달기");
 }
 
@@ -103,12 +112,16 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 		? OwningGameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>() : nullptr;
 
 	// 게임 완료가 확정된 채 레벨에 들어오면 완료 연출을 기다린다. 이때는 셔터를 켜지 않는다.
-	bGameClearPending = IsValid(ProgressSubsystem) && ProgressSubsystem->IsGameCompleted();
+	RestoreGoalProgress();
+	if (IsValid(ProgressSubsystem))
+	{
+		ProgressSubsystem->OnProgressReset.AddUObject(this, &ThisClass::HandleProgressReset);
+	}
 
 	// 첫 방문이 아니면 셔터를 꺼 둔 채 시작한다. 방문 횟수를 알 수 없거나 아직 기록 전이면 켠다.
 	const bool bLaterVisit = IsValid(ProgressSubsystem) && ProgressSubsystem->GetCookingLevelVisitCount() > 1;
 	// 셔터가 활성화된 채 시작하면 플레이어를 셔터 지점으로 옮긴다. 폰이 아직 없을 수 있어 다음 프레임에 옮긴다.
-	const bool bShuttersActiveAtStart = !bGameClearPending && !bSkipFirstVisitRestriction && !bLaterVisit;
+	const bool bShuttersActiveAtStart = !bGameClearPending && !bAdditionalGoalPending && !bSkipFirstVisitRestriction && !bLaterVisit;
 	SetShuttersActive(bShuttersActiveAtStart);
 	if (bShuttersActiveAtStart)
 	{
@@ -120,7 +133,7 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 	if (IsValid(ProgressSubsystem))
 	{
 		int32 visitCount = ProgressSubsystem->GetCookingLevelVisitCount();
-		if (visitCount == 1 && !bSkipFirstVisitRestriction && !bGameClearPending) // 최초 시작 시 조작 비활성화 (디버그 플래그로 우회 가능)
+		if (visitCount == 1 && !bSkipFirstVisitRestriction && !bGameClearPending && !bAdditionalGoalPending) // 최초 시작 시 조작 비활성화 (디버그 플래그로 우회 가능)
 		{
 			SetActiveGuideWidget(false);
 			bIsActiveInteract = false;
@@ -132,8 +145,19 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 
 void AMetropiaCookingCustomerSpawner::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UMetropiaGameProgressSubsystem* Progress = Instance->GetSubsystem<UMetropiaGameProgressSubsystem>())
+		{
+			Progress->OnProgressReset.RemoveAll(this);
+		}
+	}
 	GetWorldTimerManager().ClearTimer(SpawnStopTimer);
 	SetRoundBlockingEnabled(false);
+	if (IsValid(GoalBlockingActor))
+	{
+		GoalBlockingActor->SetActorEnableCollision(false);
+	}
 	StopExitSequence();
 	Super::EndPlay(EndPlayReason);
 }
@@ -228,6 +252,15 @@ void AMetropiaCookingCustomerSpawner::DeactivateShutters()
 	SetShuttersActive(false);
 }
 
+void AMetropiaCookingCustomerSpawner::UpdateGoalBlocking()
+{
+	if (IsValid(GoalBlockingActor))
+	{
+		// 일반 종료 연출은 차단하지 않고, 두 목표를 연속 재생할 때는 마지막까지 유지한다.
+		GoalBlockingActor->SetActorEnableCollision(bAdditionalGoalPending || bGameClearPending || bAdditionalGoalSequencePlaying);
+	}
+}
+
 void AMetropiaCookingCustomerSpawner::SetRoundBlockingEnabled(bool bEnabled)
 {
 	if (IsValid(RoundBlockingVolume))
@@ -282,12 +315,18 @@ bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* In
 	}
 
 	// 목표액을 달성했다면 영업 대신 게임 완료 연출을 재생한다.
-	if (bGameClearPending)
+	if (bGameClearPending || bAdditionalGoalPending)
 	{
-		StartGameClearSequence();
+		StartPendingGoalSequences();
 		SetActiveGuideWidget(false);
 		UMetropiaSoundFunctionLibrary::PlaySFX(this, InteractSoundID, GetActorLocation());
 		return true;
+	}
+
+	// 영업이 끝난 방문에서는 장사를 다시 시작하지 않는다. 목표 연출 분기는 위에서 이미 처리했다.
+	if (bCookingEndedThisVisit)
+	{
+		return false;
 	}
 
 	StartSpawning();
@@ -299,8 +338,12 @@ bool AMetropiaCookingCustomerSpawner::TryWorldInteract_Implementation(AActor* In
 
 void AMetropiaCookingCustomerSpawner::SetInteractionFocused_Implementation(AActor* Interactor, bool bFocused)
 {
+	// 영업이 끝난 방문에서는 목표 연출 대기 중일 때만 안내를 띄운다.
+	// TODO: 영업 종료 후 장사가 막혀 있다는 안내 문구는 여기(SetActiveGuideWidget 호출 직전)에서 표시한다.
+	const bool bGoalPending = bGameClearPending || bAdditionalGoalPending;
 	const bool bCanInteract = IsValid(Interactor) && bIsActiveInteract
 		&& !bRoundActive && !bSpawningActive && !bExitSequencePlaying
+		&& (!bCookingEndedThisVisit || bGoalPending)
 		&& !(IsValid(ResultWidget) && ResultWidget->IsInViewport());
 	SetActiveGuideWidget(bFocused && bCanInteract);
 }
@@ -308,7 +351,8 @@ void AMetropiaCookingCustomerSpawner::SetInteractionFocused_Implementation(AActo
 void AMetropiaCookingCustomerSpawner::StartSpawning()
 {
 	UWorld* World = GetWorld();
-	if (!World || bRoundActive || bSpawningActive || bExitSequencePlaying || bGameClearPending
+	if (!World || bRoundActive || bSpawningActive || bExitSequencePlaying || bGameClearPending || bAdditionalGoalPending
+		|| bCookingEndedThisVisit
 		|| (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
 	{
 		return;
@@ -708,19 +752,30 @@ void AMetropiaCookingCustomerSpawner::HandleResultExit(bool bGameCompleted, int3
 {
 	// 직전 연출이 남아 있으면 정리하고 새로 시작한다.
 	StopExitSequence();
+	if (const AMeropiaCookingGameMode* GameMode = GetWorld()->GetAuthGameMode<AMeropiaCookingGameMode>())
+	{
+		UMetropiaGameProgressSubsystem* Progress = GameMode->GetProgressSubsystem();
+		if (IsValid(Progress))
+		{
+			if (TotalMoney >= GameMode->GetAdditionalTargetMoney())
+			{
+				Progress->MarkAdditionalGoalPending();
+			}
+			bAdditionalGoalPending = Progress->IsAdditionalGoalPending();
+		}
+	}
 
 	// 목표액을 달성했다면 셔터를 활성화하는 종료 연출은 재생하지 않는다. 스포너와 상호작용하면 완료 연출을 재생한다.
-	if (bGameCompleted)
+	bGameClearPending = bGameCompleted || bGameClearPending;
+	UpdateGoalBlocking();
+	if (bGameClearPending || bAdditionalGoalPending)
 	{
-		bGameClearPending = true;
 		ApplyGuideContent();
 		return;
 	}
 
-	if (!PlayExitSequence(RoundEndSequenceActor.Get()))
-	{
-		FinishBusinessExit();
-	}
+	PendingExitSequenceSteps.Add(EExitSequenceStep::RoundEnd);
+	PlayNextExitSequence();
 }
 
 bool AMetropiaCookingCustomerSpawner::PlayExitSequence(ALevelSequenceActor* SequenceActor)
@@ -744,20 +799,29 @@ bool AMetropiaCookingCustomerSpawner::PlayExitSequence(ALevelSequenceActor* Sequ
 
 void AMetropiaCookingCustomerSpawner::StartGameClearSequence()
 {
-	if (!bGameClearPending || bRoundActive || bExitSequencePlaying
+	if (bGameClearPending)
+	{
+		StartPendingGoalSequences();
+	}
+}
+
+void AMetropiaCookingCustomerSpawner::StartPendingGoalSequences()
+{
+	if ((!bGameClearPending && !bAdditionalGoalPending) || bRoundActive || bExitSequencePlaying
 		|| (IsValid(ResultWidget) && ResultWidget->IsInViewport()))
 	{
 		return;
 	}
 
-	if (!PlayExitSequence(GameSuccessSequenceActor.Get()))
+	if (bAdditionalGoalPending)
 	{
-		// 시퀀스가 없으면 위젯을 띄울 이벤트도 없으므로 직접 표시하고, 완료 대기에 갇히지 않도록 바로 마무리한다.
-		UE_LOG(LogTemp, Warning,
-			TEXT("MetropiaCookingCustomerSpawner : GameSuccessSequenceActor is unavailable, finishing the game completion without a sequence."));
-		ShowGameCompletedWidget();
-		FinishBusinessExit();
+		PendingExitSequenceSteps.Add(EExitSequenceStep::AdditionalGoal);
 	}
+	if (bGameClearPending)
+	{
+		PendingExitSequenceSteps.Add(EExitSequenceStep::GameSuccess);
+	}
+	PlayNextExitSequence();
 }
 
 void AMetropiaCookingCustomerSpawner::ShowGameCompletedWidget()
@@ -783,6 +847,207 @@ void AMetropiaCookingCustomerSpawner::HandleExitSequenceFinished()
 		Player->OnStop.RemoveDynamic(this, &ThisClass::HandleExitSequenceFinished);
 	}
 	ActiveExitSequencePlayer = nullptr;
+	if (bAdditionalGoalSequencePlaying)
+	{
+		MarkAdditionalGoalProcessed();
+	}
+	bAdditionalGoalSequencePlaying = false;
+	PlayNextExitSequence();
+}
+
+namespace
+{
+// 추가 목표 연출의 메시 바인딩과 머터리얼 슬롯을 그대로 사용한다.
+void VisitGoalMaterials(ALevelSequenceActor* Actor,
+	TFunctionRef<void(UMeshComponent*, int32, UMovieSceneComponentMaterialTrack*, FFrameTime)> Visitor)
+{
+	ULevelSequencePlayer* Player = IsValid(Actor) ? Actor->GetSequencePlayer() : nullptr;
+	ULevelSequence* Sequence = IsValid(Actor) ? Actor->GetSequence() : nullptr;
+	const UMovieScene* Scene = IsValid(Sequence) ? Sequence->GetMovieScene() : nullptr;
+	if (!IsValid(Player) || !IsValid(Scene) || Scene->GetPlaybackRange().IsEmpty())
+	{
+		return;
+	}
+	const FFrameTime EndTime(Scene->GetPlaybackRange().GetUpperBoundValue() - 1);
+	for (const FMovieSceneBinding& Binding : Scene->GetBindings())
+	{
+		const FMovieSceneObjectBindingID ID(UE::MovieScene::FFixedObjectBindingID(Binding.GetObjectGuid(), MovieSceneSequenceID::Root));
+		for (UMovieSceneTrack* Track : Binding.GetTracks())
+		{
+			UMovieSceneComponentMaterialTrack* MaterialTrack = Cast<UMovieSceneComponentMaterialTrack>(Track);
+			if (!MaterialTrack || MaterialTrack->GetMaterialInfo().MaterialType != EComponentMaterialType::IndexedMaterial)
+			{
+				continue;
+			}
+			for (UObject* Object : Player->GetBoundObjects(ID))
+			{
+				if (UMeshComponent* Mesh = Cast<UMeshComponent>(Object))
+				{
+					const FComponentMaterialInfo& Info = MaterialTrack->GetMaterialInfo();
+					const int32 NamedSlot = Info.MaterialSlotName.IsNone() ? INDEX_NONE : Mesh->GetMaterialIndex(Info.MaterialSlotName);
+					const int32 Slot = NamedSlot == INDEX_NONE ? Info.MaterialSlotIndex : NamedSlot;
+					if (Slot >= 0 && Slot < Mesh->GetNumMaterials())
+					{
+						Visitor(Mesh, Slot, MaterialTrack, EndTime);
+					}
+				}
+			}
+		}
+	}
+}
+}
+
+void AMetropiaCookingCustomerSpawner::CacheAdditionalGoalMaterials()
+{
+	VisitGoalMaterials(AdditionalGoalSequenceActor, [this](UMeshComponent* Mesh, int32 Slot, UMovieSceneComponentMaterialTrack*, FFrameTime)
+	{
+		if (!OriginalGoalMaterials.ContainsByPredicate([Mesh, Slot](const FMetropiaGoalMaterialState& State)
+			{ return State.Mesh == Mesh && State.Slot == Slot; }))
+		{
+			FMetropiaGoalMaterialState& State = OriginalGoalMaterials.AddDefaulted_GetRef();
+			State.Mesh = Mesh;
+			State.Slot = Slot;
+			State.Material = Mesh->GetMaterial(Slot);
+		}
+	});
+}
+
+void AMetropiaCookingCustomerSpawner::ApplyAdditionalGoalAppearance()
+{
+	CacheAdditionalGoalMaterials();
+	VisitGoalMaterials(AdditionalGoalSequenceActor, [](UMeshComponent* Mesh, int32 Slot, UMovieSceneComponentMaterialTrack* Track, FFrameTime EndTime)
+	{
+		UMaterialInstanceDynamic* Material = Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot));
+		if (!Material)
+		{
+			Material = Mesh->CreateDynamicMaterialInstance(Slot);
+		}
+		if (!Material)
+		{
+			return;
+		}
+		for (UMovieSceneSection* BaseSection : Track->GetAllSections())
+		{
+			const UMovieSceneComponentMaterialParameterSection* Section = Cast<UMovieSceneComponentMaterialParameterSection>(BaseSection);
+			if (!Section || !Section->IsActive() || (Section->HasStartFrame() && EndTime.FrameNumber < Section->GetInclusiveStartFrame()))
+			{
+				continue;
+			}
+			const FFrameTime Time = Section->HasEndFrame() ? FFrameTime(FMath::Min(EndTime.FrameNumber, Section->GetExclusiveEndFrame() - 1)) : EndTime;
+			for (const FScalarMaterialParameterInfoAndCurve& Parameter : Section->ScalarParameterInfosAndCurves)
+			{
+				float Value = 0.f;
+				if (Parameter.ParameterCurve.Evaluate(Time, Value))
+				{
+					Material->SetScalarParameterValueByInfo(Parameter.ParameterInfo, Value);
+				}
+			}
+			for (const FColorMaterialParameterInfoAndCurves& Parameter : Section->ColorParameterInfosAndCurves)
+			{
+				FLinearColor Value = Material->K2_GetVectorParameterValueByInfo(Parameter.ParameterInfo);
+				Parameter.RedCurve.Evaluate(Time, Value.R);
+				Parameter.GreenCurve.Evaluate(Time, Value.G);
+				Parameter.BlueCurve.Evaluate(Time, Value.B);
+				Parameter.AlphaCurve.Evaluate(Time, Value.A);
+				Material->SetVectorParameterValueByInfo(Parameter.ParameterInfo, Value);
+			}
+		}
+	});
+}
+
+void AMetropiaCookingCustomerSpawner::RestoreGoalProgress()
+{
+	UGameInstance* Instance = GetGameInstance();
+	UMetropiaGameProgressSubsystem* Progress = Instance ? Instance->GetSubsystem<UMetropiaGameProgressSubsystem>() : nullptr;
+	bGameClearPending = IsValid(Progress) && Progress->IsGameCompleted();
+	bAdditionalGoalPending = IsValid(Progress) && Progress->IsAdditionalGoalPending();
+	UpdateGoalBlocking();
+	CacheAdditionalGoalMaterials();
+	if (IsValid(Progress) && Progress->IsAdditionalGoalProcessed())
+	{
+		ApplyAdditionalGoalAppearance();
+	}
+	ApplyGuideContent();
+}
+
+void AMetropiaCookingCustomerSpawner::HandleProgressReset()
+{
+	StopExitSequence();
+	bGameClearPending = false;
+	bAdditionalGoalPending = false;
+	bCookingEndedThisVisit = false;
+	UpdateGoalBlocking();
+	for (const FMetropiaGoalMaterialState& State : OriginalGoalMaterials)
+	{
+		if (IsValid(State.Mesh))
+		{
+			State.Mesh->SetMaterial(State.Slot, State.Material);
+		}
+	}
+	OriginalGoalMaterials.Reset();
+	ApplyGuideContent();
+}
+
+void AMetropiaCookingCustomerSpawner::MarkAdditionalGoalProcessed()
+{
+	bAdditionalGoalPending = false;
+	ApplyAdditionalGoalAppearance();
+	ApplyGuideContent();
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UMetropiaGameProgressSubsystem* Progress = Instance->GetSubsystem<UMetropiaGameProgressSubsystem>())
+		{
+			Progress->MarkAdditionalGoalProcessed();
+		}
+	}
+}
+
+void AMetropiaCookingCustomerSpawner::PlayNextExitSequence()
+{
+	// 미지정된 연출은 건너뛰고, 모든 연출이 끝난 뒤에만 완료 후처리를 실행한다.
+	while (!PendingExitSequenceSteps.IsEmpty())
+	{
+		const EExitSequenceStep Step = PendingExitSequenceSteps[0];
+		PendingExitSequenceSteps.RemoveAt(0);
+		ALevelSequenceActor* Actor = Step == EExitSequenceStep::AdditionalGoal ? AdditionalGoalSequenceActor.Get()
+			: Step == EExitSequenceStep::RoundEnd ? RoundEndSequenceActor.Get() : GameSuccessSequenceActor.Get();
+		bAdditionalGoalSequencePlaying = Step == EExitSequenceStep::AdditionalGoal;
+		if (bAdditionalGoalSequencePlaying)
+		{
+			CacheAdditionalGoalMaterials();
+			if (IsValid(Actor) && IsValid(Actor->GetSequence()))
+			{
+				// 카메라와 이동 트랙은 기존 종료 설정을 유지하고 머터리얼 트랙만 유지한다.
+				const UMovieScene* Scene = Actor->GetSequence()->GetMovieScene();
+				for (const FMovieSceneBinding& Binding : Scene->GetBindings())
+				{
+					for (UMovieSceneTrack* Track : Binding.GetTracks())
+					{
+						if (Cast<UMovieSceneComponentMaterialTrack>(Track))
+						{
+							for (UMovieSceneSection* Section : Track->GetAllSections())
+							{
+								Section->SetCompletionMode(EMovieSceneCompletionMode::KeepState);
+							}
+						}
+					}
+				}
+			}
+		}
+		if (PlayExitSequence(Actor))
+		{
+			return;
+		}
+		if (bAdditionalGoalSequencePlaying)
+		{
+			MarkAdditionalGoalProcessed();
+		}
+		else if (Step == EExitSequenceStep::GameSuccess)
+		{
+			ShowGameCompletedWidget();
+		}
+		bAdditionalGoalSequencePlaying = false;
+	}
 	FinishBusinessExit();
 }
 
@@ -790,11 +1055,13 @@ void AMetropiaCookingCustomerSpawner::FinishBusinessExit()
 {
 	if (!bGameClearPending)
 	{
+		UpdateGoalBlocking();
 		return;
 	}
 
 	// 완료 연출이 끝났으므로 보류해 둔 소지금과 진행 정보를 초기화한다. 게임 완료 위젯은 시퀀스 이벤트가 표시한다.
 	bGameClearPending = false;
+	UpdateGoalBlocking();
 	ApplyGuideContent();
 	if (UWorld* World = GetWorld())
 	{
@@ -807,6 +1074,8 @@ void AMetropiaCookingCustomerSpawner::FinishBusinessExit()
 
 void AMetropiaCookingCustomerSpawner::StopExitSequence()
 {
+	PendingExitSequenceSteps.Reset();
+	bAdditionalGoalSequencePlaying = false;
 	ULevelSequencePlayer* Player = ActiveExitSequencePlayer;
 	ActiveExitSequencePlayer = nullptr;
 	bExitSequencePlaying = false;
@@ -842,6 +1111,7 @@ void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 
 	// 남은 손님을 제거할 때 스폰이 다시 예약되지 않도록 먼저 라운드를 종료한다.
 	bRoundActive = false;
+	bCookingEndedThisVisit = true;
 	NotifyLaneMove(false);
 	DespawnAll();
 	ClearTable();
@@ -1154,7 +1424,7 @@ void AMetropiaCookingCustomerSpawner::ApplyGuideContent()
 
 const FText& AMetropiaCookingCustomerSpawner::GetActiveGuideText() const
 {
-	return bGameClearPending ? GameClearGuideText : GuideText;
+	return bAdditionalGoalPending ? AdditionalGoalGuideText : bGameClearPending ? GameClearGuideText : GuideText;
 }
 
 void AMetropiaCookingCustomerSpawner::SetActiveGuideWidget(bool bActive)

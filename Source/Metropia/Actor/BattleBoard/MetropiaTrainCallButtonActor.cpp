@@ -1,4 +1,6 @@
 /*
+* [261029] 자동 도착 액터(AutoArrival)를 지정하면 호출과 동시에 몬스터 열차를 움직이고, 웨이브와 열차 몬스터를 모두 처치해야 TargetTrain이 도착
+* [261029] TargetTrain 도착 시점에 스크린도어를 여는 옵션(bOpenScreenDoorOnArrival) 추가
 * [261026] 열차 진입 안내를 월드 알림 대신 탈출 타이머 박스에 표시, 호출 대기 문구 추가(KAN-1057)
 * [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
 * [261023] 중복 include 정리
@@ -17,6 +19,7 @@
 
 #include "Metropia/Actor/Environment/MetropiaEnemySpawnerActor.h"
 #include "Metropia/Actor/Environment/MetropiaTrainArea.h"
+#include "Metropia/Actor/Environment/MetropiaTrainAutoArrivalActor.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaInteractionNoticeFunctionLibrary.h"
 #include "Metropia/Actor/Environment/MetropiaTrainTrailActor.h"
@@ -56,7 +59,10 @@ void AMetropiaTrainCallButtonActor::EndPlay(const EEndPlayReason::Type EndPlayRe
 	RemoveEscapeTimer();
 	GetWorldTimerManager().ClearTimer(WaveCompleteTimerHandle);
 	GetWorldTimerManager().ClearTimer(DoorSequenceTimerHandle);
+	GetWorldTimerManager().ClearTimer(PassengerClearTimerHandle);
 	UnbindWaveSpawner();
+	UnbindAutoArrival();
+	UnbindTrainArrival();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -92,6 +98,8 @@ bool AMetropiaTrainCallButtonActor::TryWorldInteract_Implementation(AActor* Inte
 		return false;
 	}
 
+	AMetropiaTrainAutoArrivalActor* PassengerTrain = GetUsableAutoArrival();
+
 	if (IsValid(WaveSpawner))
 	{
 		if (WaveSpawner->GetSpawnerState() != EMetropiaSpawnerState::Inactive)
@@ -102,16 +110,40 @@ bool AMetropiaTrainCallButtonActor::TryWorldInteract_Implementation(AActor* Inte
 		bCallStarted = true;
 		bCallFailed = false;
 		bWaveCompleted = false;
+		bWaveCleared = false;
+		bPassengersCleared = !IsValid(PassengerTrain); // 몬스터 열차가 없으면 기다릴 몬스터가 없다.
 		BoundWaveSpawner->ActivateSpawner(Cast<AMetropiaCharacter>(Interactor));
 		if (bCallFailed || BoundWaveSpawner->GetSpawnerState() == EMetropiaSpawnerState::Failed)
 		{
 			bCallStarted = false;
 			return false;
 		}
+
+		// 웨이브가 정상 시작된 뒤에 몬스터 열차를 함께 출발시킨다.
+		if (IsValid(PassengerTrain))
+		{
+			StartPassengerTrain(PassengerTrain);
+		}
+
 		if (!bWaveCompleted)
 		{
 			UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(this,
 				UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, CallWarningTextRow), CallWarningEffectRow);
+			ShowTrainWaitingMessage(Interactor);
+			StartWaitingSequence();
+		}
+	}
+	else if (IsValid(PassengerTrain))
+	{
+		// 웨이브 없이 몬스터 열차만 있으면 웨이브 조건은 처음부터 충족이다.
+		bCallStarted = true;
+		bCallFailed = false;
+		bWaveCompleted = false;
+		bWaveCleared = true;
+		bPassengersCleared = false;
+		StartPassengerTrain(PassengerTrain);
+		if (!bWaveCompleted)
+		{
 			ShowTrainWaitingMessage(Interactor);
 			StartWaitingSequence();
 		}
@@ -137,6 +169,8 @@ void AMetropiaTrainCallButtonActor::OnWaveSpawnFailed(FName Reason)
 		return;
 	}
 	bCallFailed = true;
+	GetWorldTimerManager().ClearTimer(PassengerClearTimerHandle);
+	UnbindAutoArrival();
 	RemoveEscapeTimer();
 	StopWaitingSequence();
 }
@@ -147,7 +181,110 @@ void AMetropiaTrainCallButtonActor::OnWaveComplete()
 	{
 		return;
 	}
+	bWaveCleared = true;
+	TryCompleteCall();
+}
+
+void AMetropiaTrainCallButtonActor::OnPassengersCleared()
+{
+	if (!bCallStarted || bCallFailed || bWaveCompleted)
+	{
+		return;
+	}
+	bPassengersCleared = true;
+	TryCompleteCall();
+}
+
+void AMetropiaTrainCallButtonActor::OnPassengerClearTimeout()
+{
+	if (bPassengersCleared)
+	{
+		return;
+	}
+	UE_LOG(LogTemp, Warning, TEXT("TrainCall %s: %.1f초 안에 AutoArrival 몬스터를 처치하지 못해 처치한 것으로 보고 열차를 부른다."), *GetName(), PassengerClearTimeout);
+	OnPassengersCleared();
+}
+
+AMetropiaTrainAutoArrivalActor* AMetropiaTrainCallButtonActor::GetUsableAutoArrival()
+{
+	if (!IsValid(AutoArrival))
+	{
+		return nullptr;
+	}
+
+	if (!IsValid(AutoArrival->TargetTrain))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("TrainCall %s: AutoArrival %s의 TargetTrain이 비어 있어 무시한다."), *GetName(), *AutoArrival->GetName());
+		return nullptr;
+	}
+
+	if (AutoArrival->TargetTrain == TargetTrain)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("TrainCall %s: AutoArrival %s의 TargetTrain이 이 버튼의 TargetTrain과 같아 무시한다. 몬스터 열차는 다른 열차여야 한다."),
+			*GetName(), *AutoArrival->GetName());
+		return nullptr;
+	}
+
+	return AutoArrival;
+}
+
+void AMetropiaTrainCallButtonActor::StartPassengerTrain(AMetropiaTrainAutoArrivalActor* PassengerTrain)
+{
+	UnbindAutoArrival();
+	BoundAutoArrival = PassengerTrain;
+	PassengerTrain->OnPassengersCleared.AddUniqueDynamic(this, &ThisClass::OnPassengersCleared);
+
+	if (!PassengerTrain->StartAutoArrival())
+	{
+		// 이미 진행 중이거나 한 번만 실행하는 설정이 소진된 경우에도 호출이 멈추지 않도록 몬스터 열차 조건은 건너뛴다.
+		UE_LOG(LogTemp, Warning, TEXT("TrainCall %s: AutoArrival %s를 시작하지 못해 몬스터 열차 조건은 건너뛴다."), *GetName(), *PassengerTrain->GetName());
+		UnbindAutoArrival();
+		bPassengersCleared = true;
+		TryCompleteCall();
+		return;
+	}
+
+	// 소환한 몬스터가 없으면 시작 직후 이미 처치된 것으로 알려져 호출이 끝났을 수 있다.
+	if (!bPassengersCleared && PassengerClearTimeout > 0.f)
+	{
+		GetWorldTimerManager().SetTimer(PassengerClearTimerHandle, this, &ThisClass::OnPassengerClearTimeout, PassengerClearTimeout, false);
+	}
+}
+
+void AMetropiaTrainCallButtonActor::UnbindAutoArrival()
+{
+	if (IsValid(BoundAutoArrival))
+	{
+		BoundAutoArrival->OnPassengersCleared.RemoveDynamic(this, &ThisClass::OnPassengersCleared);
+	}
+	BoundAutoArrival = nullptr;
+}
+
+void AMetropiaTrainCallButtonActor::OnTargetTrainArrived()
+{
+	UnbindTrainArrival();
+	PlayTrainLight(false);
+	PlayTrainOpen(false);
+}
+
+void AMetropiaTrainCallButtonActor::UnbindTrainArrival()
+{
+	if (IsValid(TargetTrain))
+	{
+		TargetTrain->OnTrainArrived.RemoveDynamic(this, &ThisClass::OnTargetTrainArrived);
+	}
+}
+
+// 웨이브 전멸과 몬스터 열차 처치가 모두 충족되면 열차를 부르는 절차를 시작한다.
+void AMetropiaTrainCallButtonActor::TryCompleteCall()
+{
+	if (!bCallStarted || bCallFailed || bWaveCompleted || !bWaveCleared || !bPassengersCleared)
+	{
+		return;
+	}
 	bWaveCompleted = true;
+	GetWorldTimerManager().ClearTimer(PassengerClearTimerHandle);
+	UnbindAutoArrival();
 	StopWaitingSequence();
 
 	if (!IsValid(TargetTrain))
@@ -156,6 +293,13 @@ void AMetropiaTrainCallButtonActor::OnWaveComplete()
 	}
 
 	ShowTrainReadyMessage();
+
+	// 도착 기준으로 스크린도어를 열면 TargetTrain이 도착해 문이 열리는 순간 PlayTrainOpen을 부른다.
+	if (bOpenScreenDoorOnArrival)
+	{
+		TargetTrain->OnTrainArrived.AddUniqueDynamic(this, &ThisClass::OnTargetTrainArrived);
+	}
+
 	if (TrainArriveDelay <= 0.f)
 	{
 		OnWaveCompleteTimerEnd();
@@ -165,13 +309,16 @@ void AMetropiaTrainCallButtonActor::OnWaveComplete()
 	// 바로 열지 않고 일정 시간 뒤에 빛이 꺼지며 열린다.	
 	PlayTrainLight(true);
 	
-	// 문 열기 타이머
-	GetWorldTimerManager().SetTimer(
-		DoorSequenceTimerHandle,
-		this,
-		&ThisClass::DoorSequenceTimerEnd,
-		DoorOpenDelay,
-		false);
+	// 문 열기 타이머 (도착 기준으로 여는 경우에는 OnTargetTrainArrived가 연다.)
+	if (!bOpenScreenDoorOnArrival)
+	{
+		GetWorldTimerManager().SetTimer(
+			DoorSequenceTimerHandle,
+			this,
+			&ThisClass::DoorSequenceTimerEnd,
+			DoorOpenDelay,
+			false);
+	}
 	
 	// 열차 이동 타이머
 	GetWorldTimerManager().SetTimer(

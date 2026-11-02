@@ -1,4 +1,15 @@
 /*
+* [261030] 반응 재생 배율을 PlayReaction과 퇴장 대기 시간에 반영, 테이블 점유 해제를 반응이 끝나는 시점으로 이동(ReleaseTableSlot)
+* @date 2026-10-30
+*/
+
+/*
+* [261029] 이모트 위젯이 World 모드일 때 매 프레임 카메라 평면에 정렬하는 빌보드 갱신 추가
+* [261029] 대기 진입 시 Idle 랜덤 선택, 퇴장 전에 서빙 결과 반응 애님을 재생하고 그 길이만큼 이동을 늦추는 StartDeparture 추가
+* @date 2026-10-29
+*/
+
+/*
 * [261021] 몸체 호버·클릭을 공통 주문 컨트롤러에 전달하고 호버 시 스텐실 값을 바꿔 스크린 스페이스 외곽선 적용
 * @date 2026-10-21
 */
@@ -27,6 +38,7 @@
 
 #include "Animation/AnimSequenceBase.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/WidgetComponent.h"
@@ -230,6 +242,7 @@ void AMetropiaCookingCustomerCharacter::Tick(float DeltaSeconds)
 
 	// AI 이동은 매 프레임 속도로 판정하고, 자세 전환은 애님 그래프에서 블렌딩한다.
 	RefreshAnimation();
+	UpdateEmoteBillboard();
 }
 
 bool AMetropiaCookingCustomerCharacter::TryReceiveItem_Implementation(AActor* ItemActor)
@@ -281,7 +294,8 @@ void AMetropiaCookingCustomerCharacter::RefreshAnimation()
 	if (auto* AnimInstance = Cast<UMetropiaCookingCustomerAnimInstance>(MeshComponent->GetAnimInstance()))
 	{
 		const bool bIsMoving = GetVelocity().SizeSquared2D() > FMath::Square(MoveAnimationSpeedThreshold);
-		AnimInstance->SetAnimationState(IdleAnimation, MoveAnimation, EatingAnimation, bIsMoving, bIsEating,
+		UAnimSequenceBase* CurrentIdle = IsValid(CurrentWaitingIdle) ? CurrentWaitingIdle.Get() : IdleAnimation.Get();
+		AnimInstance->SetAnimationState(CurrentIdle, MoveAnimation, EatingAnimation, bIsMoving, bIsEating,
 			MoveAnimationBlendInSeconds, MoveAnimationBlendOutSeconds, EatingAnimationBlendSeconds);
 	}
 }
@@ -404,6 +418,17 @@ void AMetropiaCookingCustomerCharacter::EndPlay(const EEndPlayReason::Type EndPl
 {
 	UnregisterBodyInteraction();
 
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(ReactionTimerHandle);
+	}
+
+	// 반응 중에 파괴돼도 테이블이 계속 점유된 채 남지 않게 한다. 월드 정리 중에는 테이블도 함께 정리되므로 건드리지 않는다.
+	if (EndPlayReason == EEndPlayReason::Destroyed)
+	{
+		ReleaseTableSlot();
+	}
+
 	if (IsValid(OrderViewerWidget))
 	{
 		if (UCustomerOrderWidget* OrderWidget = Cast<UCustomerOrderWidget>(OrderViewerWidget->GetUserWidgetObject()))
@@ -489,6 +514,10 @@ void AMetropiaCookingCustomerCharacter::SetState(EMetropiaCookingCustomerState N
 	if (State != NewState)
 	{
 		State = NewState;
+		if (State == EMetropiaCookingCustomerState::Waiting)
+		{
+			PickWaitingIdleAnimation();
+		}
 		// 주문 위젯과 같은 시점에 컨트롤러에 등록해 몸체에 마우스가 닿기 전에도 카드·아이콘 호버가 몸체 외곽선에 반영되게 한다.
 		if (State == EMetropiaCookingCustomerState::Waiting)
 		{
@@ -524,18 +553,14 @@ void AMetropiaCookingCustomerCharacter::SetAssignedTable(AMeropiaCookingCustomer
 
 void AMetropiaCookingCustomerCharacter::LeaveTable()
 {
-	StopEatingAnimation();
-	
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(PatienceTimerHandle);
 	}
 
-	if (AMetropiaCustomerAIController* AI = Cast<AMetropiaCustomerAIController>(GetController()))
-	{
-		AI->MoveToSpawnPoint();
-	}
-	
+	// 서빙 결과 반응 애님이 있으면 그 길이만큼 기다렸다가 떠난다. 주문 위젯과 테이블 정리는 기다리지 않고 바로 한다.
+	StartDeparture();
+
 	if (OrderViewerWidget)
 	{
 		if (UCustomerOrderWidget* OrderWidget = Cast<UCustomerOrderWidget>(OrderViewerWidget->GetUserWidgetObject()))
@@ -609,17 +634,101 @@ void AMetropiaCookingCustomerCharacter::OnPatienceExpired()
 	SetState(EMetropiaCookingCustomerState::Leaving);
 
 	// AssignedTable은 TWeakObjectPtr다. 테이블이 먼저 파괴된 경우 역참조하면 크래시한다.
+	// 테이블 점유는 LeaveTable의 StartDeparture가 반응이 끝난 뒤에 푼다.
 	if (AssignedTable.IsValid())
 	{
-		AssignedTable->ClearCustomer();
 		LeaveTable();
 	}
 	else // 대기열에서 인내심이 끝난 경우
 	{
-		if (AMetropiaCustomerAIController* AI = Cast<AMetropiaCustomerAIController>(GetController()))
+		StartDeparture();
+	}
+}
+
+void AMetropiaCookingCustomerCharacter::PickWaitingIdleAnimation()
+{
+	TArray<UAnimSequenceBase*> Candidates;
+	for (UAnimSequenceBase* Candidate : WaitingIdleAnimations)
+	{
+		if (IsValid(Candidate))
 		{
-			AI->MoveToSpawnPoint();
+			Candidates.Add(Candidate);
 		}
+	}
+
+	CurrentWaitingIdle = Candidates.IsEmpty() ? nullptr : Candidates[FMath::RandHelper(Candidates.Num())];
+	RefreshAnimation();
+}
+
+void AMetropiaCookingCustomerCharacter::StartDeparture()
+{
+	if (bIsReacting)
+	{
+		return;
+	}
+
+	auto* AI = Cast<AMetropiaCustomerAIController>(GetController());
+	UAnimSequenceBase* Reaction = bServeSucceeded ? SuccessReactionAnimation : FailReactionAnimation;
+	USkeletalMeshComponent* MeshComponent = GetMesh();
+	auto* AnimInstance = IsValid(MeshComponent) ? Cast<UMetropiaCookingCustomerAnimInstance>(MeshComponent->GetAnimInstance()) : nullptr;
+	UWorld* World = GetWorld();
+
+	// 0 이하의 배율은 재생이 멈추거나 거꾸로 가므로 BP에서 어떤 값을 넣어도 하한을 둔다.
+	const float PlayRate = FMath::Max(bServeSucceeded ? SuccessReactionPlayRate : FailReactionPlayRate, 0.1f);
+
+	if (IsValid(Reaction) && AnimInstance && IsValid(World) && AnimInstance->PlayReaction(Reaction, ReactionBlendSeconds, PlayRate))
+	{
+		bIsReacting = true;
+		if (IsValid(AI))
+		{
+			// 대기열에서 이동하던 중 떠나는 경우에도 제자리에서 반응하도록 이동을 멈춘다.
+			AI->StopMovement();
+		}
+
+		// 시퀀스 플레이어는 에셋의 RateScale에 재생 배율을 곱해 재생하므로 대기 시간도 같은 값으로 나눈다.
+		const float Duration = Reaction->GetPlayLength()
+			/ FMath::Max(FMath::Abs(Reaction->RateScale) * PlayRate, KINDA_SMALL_NUMBER);
+		World->GetTimerManager().SetTimer(ReactionTimerHandle, this, &ThisClass::FinishReactionAndDepart,
+			FMath::Max(Duration, KINDA_SMALL_NUMBER), false);
+		return;
+	}
+
+	// 반응 없이 바로 떠나는 경우에는 지금 테이블을 비운다.
+	ReleaseTableSlot();
+
+	if (IsValid(AI))
+	{
+		AI->MoveToSpawnPoint();
+	}
+}
+
+void AMetropiaCookingCustomerCharacter::ReleaseTableSlot()
+{
+	AMeropiaCookingCustomerTableActor* Table = AssignedTable.Get();
+	if (IsValid(Table) && Table->GetCustomer() == this)
+	{
+		Table->ClearCustomer();
+	}
+}
+
+void AMetropiaCookingCustomerCharacter::FinishReactionAndDepart()
+{
+	bIsReacting = false;
+
+	if (USkeletalMeshComponent* MeshComponent = GetMesh())
+	{
+		if (auto* AnimInstance = Cast<UMetropiaCookingCustomerAnimInstance>(MeshComponent->GetAnimInstance()))
+		{
+			AnimInstance->StopReaction();
+		}
+	}
+
+	// 반응이 끝나 떠나기 시작하는 지금부터 다음 손님이 이 테이블을 쓸 수 있다.
+	ReleaseTableSlot();
+
+	if (auto* AI = Cast<AMetropiaCustomerAIController>(GetController()))
+	{
+		AI->MoveToSpawnPoint();
 	}
 }
 
@@ -689,6 +798,8 @@ void AMetropiaCookingCustomerCharacter::ShowEmote(const EMetropiaCookingEmote Em
 	IconWidget->SetIcon(*FoundIcon);
 	IconWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
 	EmoteViewerWidget->SetVisibility(true);
+	// 첫 프레임에 메시 회전 그대로 보이지 않도록 표시 직전에 한 번 정렬한다.
+	UpdateEmoteBillboard();
 	IconWidget->PlayPopupAnimation();
 
 	if (UWorld* World = GetWorld())
@@ -717,4 +828,26 @@ void AMetropiaCookingCustomerCharacter::HideEmote()
 	{
 		EmoteViewerWidget->SetVisibility(false);
 	}
+}
+
+void AMetropiaCookingCustomerCharacter::UpdateEmoteBillboard()
+{
+	// Screen 모드는 이미 화면을 향하고, 숨겨진 동안에는 갱신할 필요가 없다.
+	if (!bBillboardEmote || !IsValid(EmoteViewerWidget) || !EmoteViewerWidget->IsVisible()
+		|| EmoteViewerWidget->GetWidgetSpace() != EWidgetSpace::World)
+	{
+		return;
+	}
+
+	// 데디케이티드 서버처럼 카메라 매니저가 없으면 건너뛴다.
+	const APlayerCameraManager* CameraManager = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	if (!IsValid(CameraManager))
+	{
+		return;
+	}
+
+	// 카메라 위치가 아니라 카메라 평면에 맞춘다. 원근 카메라에서 화면 가장자리 손님도 기울지 않는다.
+	const FRotationMatrix CameraMatrix(CameraManager->GetCameraRotation());
+	EmoteViewerWidget->SetWorldRotation(
+		FRotationMatrix::MakeFromXZ(-CameraMatrix.GetUnitAxis(EAxis::X), CameraMatrix.GetUnitAxis(EAxis::Z)).Rotator());
 }

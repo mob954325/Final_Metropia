@@ -76,6 +76,9 @@ enum class ETrainPositionState : uint8
 	End UMETA(DisplayName = "End")
 };
 
+// 열차가 승강장(ButtonPoint)에 정차하고 승차 문이 열린 직후 한 번 호출된다. ( 261029 )
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnTrainArrived);
+
 /**
  * @brief 진입 시 메쉬가 하나 꺼지게 할 수 있고 스플라인 컴포넌트를 통해 양쪽 라이트가 움직이는 클래스
  * @author 이성호
@@ -140,9 +143,23 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "TrainArea|Departure")
 	int32 KillEnemiesInDepartureTrigger();
 
+	// 플레이어 감지를 켜거나 끈다. (bIgnorePlayerTriggers)
+	// 끄면(true) 이미 쌓인 감지 상태와 진행 중이던 문 타이머를 지우고 시야각 제거를 푼다.
+	// 다시 켜면(false) 지금 볼륨 안에 있는 플레이어를 다시 반영한다.
+	UFUNCTION(BlueprintCallable, Category = "TrainArea|Trigger")
+	void SetIgnorePlayerTriggers(bool bIgnore);
+
 	// 타임라인 끝날 때 실행할 함수
 	UFUNCTION()
 	void OnMoveTimelineFinished();
+
+	// 위치가 열차 내부 점유 볼륨(CheckInsideTriggerVolume) 안인지 판정한다. (충돌 채널 설정과 무관)
+	UFUNCTION(BlueprintPure, Category = "TrainArea")
+	bool IsLocationInsideTrain(const FVector& Location) const;
+
+	// 승강장(ButtonPoint)에 정차해 승차 문이 열린 직후 호출된다. (자동 도착 액터 등이 하차 시작 신호로 쓴다.)
+	UPROPERTY(BlueprintAssignable, Category = "TrainArea|Events")
+	FOnTrainArrived OnTrainArrived;
 
 protected:
 	virtual void BeginPlay() override;
@@ -182,6 +199,13 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Direction")
 	bool bReverseDirection = false;
 
+	// true면 이 열차의 진입/이탈 트리거와 내부 점유 판정, 하차 스크린도어 접촉이 플레이어를 감지하지 못한다.
+	// (문 닫기/출발 예약/하차 완료/시야각 제거가 플레이어에 반응하지 않는다. 몬스터 열차처럼 플레이어와 무관하게 움직이는 열차에 켠다.)
+	// 감지만 막는다. 플레이어를 열차 바닥에 태우는 동작과 Exit 볼륨의 Pawn Block 충돌은 그대로다.
+	// 런타임에 바꿀 때는 SetIgnorePlayerTriggers를 쓴다. (이미 쌓인 감지 상태를 정리해 준다.)
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Trigger")
+	bool bIgnorePlayerTriggers = false;
+
 	// 탑승해서 승차 문이 닫히기 시작하면 플레이어 시야각 반각을 이 값으로 덮어쓴다. 180이면 부채꼴이 없어진다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Vision", meta = (ClampMin = "0.0", ClampMax = "180.0", Units = "deg"))
 	float TrainVisionHalfAngle = 180.f;
@@ -195,6 +219,9 @@ protected:
 	float TrainVisionRestoreBlendTime = 1.5f;
 
 private:
+	// 자동화 테스트에서 감지 상태를 직접 검증한다.
+	friend class FTrainAreaIgnorePlayerTest;
+
 	// 로컬 플레이어의 시야각 덮어쓰기를 켜거나 푼다. (비네트는 로컬 화면 효과이므로 로컬 조종 폰에만 적용한다.)
 	// 끌 때는 켰던 컴포넌트를 기억해 그 컴포넌트에서 푼다. bImmediate가 true면 블렌드 없이 즉시 푼다.
 	void SetTrainVisionRemoved(bool bRemoved, bool bImmediate = false);
@@ -396,6 +423,9 @@ private:
 
 	// 플레이어가 CheckInsideTriggerVolume 안에 있는지 판정한다. (플레이어 Pawn 위치가 볼륨 안에 있는지로 판정. 충돌 채널 설정과 무관)
 	bool IsPlayerInsideTrainVolume() const;
+
+	// 플레이어 조종 폰이고 bIgnorePlayerTriggers가 꺼져 있을 때만 감지된 플레이어로 본다.
+	bool IsDetectedPlayer(const AActor* Actor) const;
 
 	// 점유 상태(bInsideTrain)를 갱신하고, 바뀌었으면 타이머를 다시 평가한다.
 	void UpdateInsideOccupancy();

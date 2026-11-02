@@ -7,7 +7,8 @@
  * [260714] 사격 시점 치명타 존 저장(고정 반지름)과 디버그 구 표시 추가
  * [260715] 치명타 반지름/배율을 무기 CritZone Fragment에서 조회(GetEffectiveCritZone)해 투사체에 주입
  * [261020] 어빌리티 실행 중간 중단되도 OnInterrupted를 보낼 수 있게 수정 
- * @date 2026-07-15
+ * [261029] 치명타 판정을 우클릭 조준 중에 쏜 탄에만 적용(비조준 시 치명타 존 반지름 0 주입)
+ * @date 2026-10-29
  */
 
 #include "MetropiaRangedAttack.h"
@@ -472,7 +473,8 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	// 사격 시점의 치명타 존(크로스헤어 사격범위)과 치명타 데미지 배율을 투사체에 주입한다.
 	// 중심은 조준점, 반지름/배율은 장착 무기 CritZone Fragment 값(없으면 DefaultCritZone).
 	const FInv_WeaponCritZoneFragment& CritZone = GetEffectiveCritZone();
-	const float CritZoneRadius = CritZone.GetCritZoneRadius();
+	// 치명타는 우클릭 조준 중에 쏜 탄만 판정한다. 반지름 0이면 투사체의 IsInsideCritZone이 항상 false다. ( 261029 )
+	const float CritZoneRadius = (AimingCharacter && AimingCharacter->IsRangedAiming()) ? CritZone.GetCritZoneRadius() : 0.f;
 	projectile->CritZoneCenter = CritZoneAimLocation;
 	projectile->CritZoneRadius = CritZoneRadius;
 	projectile->CriticalDamageMultiplier = CritZone.GetCriticalDamageMultiplier();
@@ -483,6 +485,8 @@ AMetropiaProjectile* UMetropiaRangedAttack::SpawnProjectileInternal(const FVecto
 	projectile->HitEffectScale = HitEffectScale;
 	// 데미지 숫자 분산 표시 설정. 데미지 UI가 투사체(SourceObject)에서 읽는다. ( 261021 : KAN-1025 )
 	projectile->DamageNumberSplit = DamageNumberSplit;
+	// Assign before launch: an immediate overlap can apply damage.
+	projectile->ShotDamageState = ShotDamageState;
 
 #if ENABLE_DRAW_DEBUG
 	// 디버깅용: 사격 때마다 판정 구를 표시한다. 표시 여부/유지 시간은 어빌리티가 관리한다. (Shipping 빌드에서는 컴파일 제외)

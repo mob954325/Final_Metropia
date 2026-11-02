@@ -1,4 +1,9 @@
 /*
+* [261029] 걷기 애님 후보 배열(WalkAnimations) 추가. 켜질 때마다 하나를 골라 그 걷기가 끝날 때까지 바꾸지 않는다
+* @date 2026-10-29
+*/
+
+/*
 * [261027] 개찰구 배경 손님용 가벼운 워커 액터 추가
 * [261027] 블루프린트로 상속할 수 있게 열고, 켜질 때마다 호출되는 OnWalkerActivated 이벤트와 외곽선 컴포넌트 추가
 *          외형(메시/머티리얼/옷 랜덤)은 매니저가 복사하지 않고 워커 BP가 정한다
@@ -54,6 +59,15 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|AmbientCrowd|Animation")
 	TObjectPtr<UAnimSequenceBase> MoveAnimation;
+
+	// 걷기 애님 후보. 켜질 때마다 비어 있지 않은 항목 중 하나를 골라 사라질 때까지 그 걷기만 쓴다(중간에 바뀌지 않는다).
+	// 비어 있으면 MoveAnimation을 쓴다. 에셋은 BP 기본값에서 지정한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|AmbientCrowd|Animation")
+	TArray<TObjectPtr<UAnimSequenceBase>> WalkAnimations;
+
+	// 이번 활성화에서 쓰는 걷기 애님. WalkAnimations에서 고른 것이며 후보가 없으면 MoveAnimation이다.
+	UFUNCTION(BlueprintPure, Category="Cooking|AmbientCrowd|Animation")
+	UAnimSequenceBase* GetActiveMoveAnimation() const;
 
 	// 모자를 쓰고 나올 확률. 켜질 때마다 다시 뽑는다. 0이면 항상 맨머리, 1이면 항상 착용한다.
 	// 모자 컴포넌트를 달지 않은 BP는 영향받지 않는다.
@@ -116,6 +130,9 @@ private:
 	// WalkerMesh 편의 변수를 실제 캐릭터 메시(GetMesh())로 맞춘다.
 	void RebindBodyMesh();
 
+	// WalkAnimations에서 이번 활성화의 걷기 애님을 고른다. 후보가 없으면 비운다.
+	void PickWalkAnimation();
+
 	// 걷기 상태를 애님 인스턴스에 전달한다. 상태는 인스턴스가 보관하므로 한 번 전달하면 계속 걷는다.
 	void RefreshAnimation();
 
@@ -131,6 +148,9 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USkeletalMeshComponent>> HatComponents;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequenceBase> ActiveWalkAnimation;
 
 	int32 ActivationCount = 0;
 	bool bActive = false;

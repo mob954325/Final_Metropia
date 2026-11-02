@@ -1,4 +1,5 @@
 /*
+* [261028] 완료조건과 독립적인 소지금 표시 및 목표 금액 설정 추가
 * [261023] 수동 완료타입 및 상호작용 대상 InteractionId 추가
 * [261001] 퀘스트 DataTable 행 구조체와 진행 중 퀘스트 구조체 추가
 * [261006] 퀘스트 DataTable 행에 퀘스트 제목(Title) 추가
@@ -14,6 +15,7 @@
 // @date 2026-10-13
 // @date 2026-10-15
 // @date 2026-10-23
+// @date 2026-10-28
 #pragma once
 
 #include "CoreMinimal.h"
@@ -62,6 +64,13 @@ struct METROPIA_API FMetropiaQuestTableRow : public FTableRowBase
 	// 퀘스트 목표 표시 문구
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FText Objective;
+
+	// 완료조건과 관계없이 목표 문구 뒤에 현재 소지금과 목표 금액을 표시한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Display")
+	bool bMoneyView = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Display", meta=(ClampMin="0", EditCondition="bMoneyView", EditConditionHides))
+	int32 TargetMoney = 0;
 
 	// 퀘스트를 UI 목록에 표시할 레벨 종류
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Display")

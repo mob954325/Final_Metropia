@@ -150,6 +150,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Input|Lane", meta=(ClampMin="0.0"))
 	float LaneFaceInterpSpeed = 720.f;
 
+	// 요리 레벨 진입 시 코인 한 개를 소지금으로 환산하는 지급액. 0이면 코인만 소비한다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|Inventory Conversion", meta=(ClampMin="0"))
+	int32 MoneyPerCoin = 1000;
+
 	// 조리 재료에는 Server_ConsumeItem이 OnConsume을 실행하는 FInv_ConsumableFragment를 추가하지 않는다.
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Inventory", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UInv_InventoryComponent> PlayerInventoryComponent;
@@ -183,6 +187,8 @@ private:
 	// 복귀 후 아이템 처리 경로만 관련 자동화 테스트에 공개한다.
 	friend class FMetropiaBattleStockSuccessTest;
 	friend class FMetropiaBattleStockFailureTest;
+	friend class FMetropiaBattleCoinConversionTest;
+	friend class FMetropiaBattleCoinUnavailableTest;
 
 	UFUNCTION(Server, Reliable)
 	void ServerServeCustomer(AMetropiaCookingCustomerCharacter* Customer);

@@ -30,7 +30,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Corridor")
 	int32 GetOverlappingCharacterCount() const;
-	
+
+	// 복도(열차) 위에 태울 캐릭터가 SetBase할 바닥 콜리전. ( 261029 : 자동 도착 몬스터를 열차에 태우기 위함 )
+	UBoxComponent* GetWalkableCollider() const { return WalkableCollider; }
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Corridor|Camera")
 	FMetropiaCameraProfile CorridorCameraProfile;
 

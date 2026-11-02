@@ -1,4 +1,9 @@
 /*
+* [261029] 정조준 상태에 맞춰 명중 위젯 회전
+* [261029] 크로스헤어 명중 위젯 풀 추가
+* @date 2026-10-29
+*/
+/*
 * [260702] 마우스 추적 조준선 위젯 신규 작성
 * [260702] 분산 조회 대상을 MetropiaWeaponSpreadAbility에서 MetropiaSpreadRangedAttack으로 변경
 * [260703] SpreadRing을 상/하/좌/우 SpreadLine 4개로 교체, State.Aiming 엣지에서 Animation_Aim 정/역재생 추가
@@ -48,6 +53,7 @@ class UCanvasPanel;
 class UInv_InventoryComponent;
 class UInv_InventoryItem;
 class UMetropiaRangedAttack;
+class UMetropiaHitEffectWidget;
 class UUserWidget;
 class UWidgetAnimation;
 
@@ -148,6 +154,10 @@ private:
 
 	// State.Aiming 태그 카운트 변화 콜백. NewCount > 0 정재생, 0 역재생.
 	void OnAimingTagChanged(const FGameplayTag Tag, int32 NewCount);
+	void ApplyHitEffectAimRotation(bool bIsAiming);
+
+	UPROPERTY(Transient)
+	TMap<TSubclassOf<UUserWidget>, TObjectPtr<UMetropiaHitEffectWidget>> HitEffectPool;
 
 	TWeakObjectPtr<UMetropiaRangedAttack> CachedRangedAttackAbility;
 	TWeakObjectPtr<UAbilitySystemComponent> AimTagAbilitySystemComponent;

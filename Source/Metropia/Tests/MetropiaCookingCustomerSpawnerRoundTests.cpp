@@ -168,6 +168,8 @@ bool FMetropiaCookingCustomerSpawnerRoundBlockingTest::RunTest(const FString& Pa
 	TestFalse(TEXT("Business deadline disables blocking"), Volume->GetActorEnableCollision());
 	TestNotNull(TEXT("Results are shown at the same deadline"), Fixture.Spawner->ResultWidget.Get());
 	Fixture.Spawner->ResultWidget->RemoveFromParent();
+	// 영업이 끝난 방문은 다시 장사할 수 없으므로 새 방문을 흉내 낸다.
+	Fixture.Spawner->bCookingEndedThisVisit = false;
 	Fixture.Spawner->StartSpawning();
 	TestTrue(TEXT("Next business round enables blocking again"), Volume->GetActorEnableCollision());
 	TestEqual(TEXT("Collision profile is preserved"), Volume->GetBrushComponent()->GetCollisionProfileName(), OriginalProfile);
@@ -192,6 +194,7 @@ bool FMetropiaCookingCustomerSpawnerZeroDurationBlockingTest::RunTest(const FStr
 	TestFalse(TEXT("Zero-duration business has ended"), Fixture.Spawner->bRoundActive);
 	Fixture.Spawner->ResultWidget->RemoveFromParent();
 	Volume->Destroy();
+	Fixture.Spawner->bCookingEndedThisVisit = false;
 	Fixture.Spawner->StartSpawning();
 	TestFalse(TEXT("Destroyed volume reference does not prevent business completion"), Fixture.Spawner->bRoundActive);
 	return true;
@@ -411,6 +414,7 @@ bool FMetropiaCookingCustomerSpawnerEarlyStopTest::RunTest(const FString& Parame
 		Fixture.World->GetTimerManager().TimerExists(Fixture.Spawner->SpawnStopTimer));
 
 	Fixture.Spawner->ResultWidget->RemoveFromParent();
+	Fixture.Spawner->bCookingEndedThisVisit = false;
 	Fixture.Spawner->StartSpawning();
 	TestFalse(TEXT("Next round resets the expired state"), Fixture.Spawner->bSpawnTimeElapsed);
 	TestTrue(TEXT("Next round schedules spawning again"),
@@ -542,6 +546,7 @@ bool FMetropiaCookingCustomerSpawnerFirstStartTimingTest::RunTest(const FString&
 
 	Fixture.Progress->RegisterCookingLevelVisit();
 	TestFalse(TEXT("Setup is no longer the first cooking visit"), Fixture.Progress->IsFirstCookingLevelVisit());
+	Fixture.Spawner->bCookingEndedThisVisit = false; // 두 번째 방문은 새 스포너이므로 잠금이 없다.
 	Fixture.Spawner->StartSpawning();
 	TestEqual(TEXT("Later visit uses the regular business duration"),
 		Fixture.World->GetTimerManager().GetTimerRemaining(Fixture.Spawner->SpawnEndTimer), 100.0f);
@@ -587,6 +592,7 @@ bool FMetropiaCookingCustomerSpawnerShutterTest::RunTest(const FString& Paramete
 	TestFalse(TEXT("Missing sequence does not leave the spawner locked"), Fixture.Spawner->bExitSequencePlaying);
 
 	Fixture.Spawner->ResultWidget->RemoveFromParent();
+	Fixture.Spawner->bCookingEndedThisVisit = false;
 	Fixture.Spawner->StartSpawning();
 	TestFalse(TEXT("Next business round deactivates the shutters again"), First->IsShutterActive());
 	return true;
@@ -890,6 +896,40 @@ bool FMetropiaCookingCustomerSpawnerExitSequenceLockTest::RunTest(const FString&
 
 	Fixture.Spawner->StartSpawning();
 	TestTrue(TEXT("Business can start after the sequence"), Fixture.Spawner->bRoundActive);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCookingCustomerSpawnerEndedVisitLockTest,
+	"Metropia.Cooking.CustomerSpawner.EndedBusinessBlocksRestartUntilNewVisit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCookingCustomerSpawnerEndedVisitLockTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingCustomerSpawnerRoundTests::FScopedRound Fixture;
+	TestFalse(TEXT("A fresh visit is not locked"), Fixture.Spawner->bCookingEndedThisVisit);
+	Fixture.Spawner->StartSpawning();
+	TestTrue(TEXT("Business starts on a fresh visit"), Fixture.Spawner->bRoundActive);
+	Fixture.Advance(0.11f);
+	TestFalse(TEXT("Business has ended"), Fixture.Spawner->bRoundActive);
+	TestTrue(TEXT("Ending business locks the visit"), Fixture.Spawner->bCookingEndedThisVisit);
+
+	Fixture.Spawner->ResultWidget->RemoveFromParent();
+	TestFalse(TEXT("Interaction cannot restart business"),
+		Fixture.Spawner->TryWorldInteract_Implementation(Fixture.PlayerController));
+	Fixture.Spawner->StartSpawning();
+	TestFalse(TEXT("Direct start cannot restart business"), Fixture.Spawner->bRoundActive);
+
+	// 목표 연출 대기 중에는 같은 상호작용으로 연출을 시작할 수 있어야 한다.
+	Fixture.Spawner->bAdditionalGoalPending = true;
+	TestTrue(TEXT("Pending goal interaction still works after the business ended"),
+		Fixture.Spawner->TryWorldInteract_Implementation(Fixture.PlayerController));
+	Fixture.Spawner->bAdditionalGoalPending = false;
+
+	// 새 게임 초기화는 잠금을 푼다.
+	Fixture.Spawner->ProcessEvent(Fixture.Spawner->FindFunctionChecked(TEXT("HandleProgressReset")), nullptr);
+	TestFalse(TEXT("Progress reset releases the lock"), Fixture.Spawner->bCookingEndedThisVisit);
+	Fixture.Spawner->StartSpawning();
+	TestTrue(TEXT("Business can start again after a progress reset"), Fixture.Spawner->bRoundActive);
 	return true;
 }
 

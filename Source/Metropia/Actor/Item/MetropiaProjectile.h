@@ -23,11 +23,16 @@ class UNiagaraSystem;
 class UNiagaraComponent;
 class USphereComponent;
 class UProjectileMovementComponent;
+struct FMetropiaShotDamageState;
 
 UCLASS()
 class METROPIA_API AMetropiaProjectile : public AActor
 {
 	GENERATED_BODY()
+
+#if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
+	friend class FShotgunSingleDamageTest;
+#endif
 
 public:
 	AMetropiaProjectile();
@@ -50,6 +55,8 @@ public:
 	// 맞힌 데미지 숫자를 나눠 보여 주는 설정. 어빌리티가 스폰 시 주입하고 데미지 UI가 읽는다. ( 261021 : KAN-1025 )
 	UPROPERTY(BlueprintReadOnly, Transient)
 	FMetropiaDamageNumberSplit DamageNumberSplit;
+
+	TSharedPtr<FMetropiaShotDamageState> ShotDamageState;
 
 	// 탄착점이 치명타 존(구) 안인지 판정한다. 반지름 0 이하는 항상 false.
 	static bool IsInsideCritZone(const FVector& Center, float Radius, const FVector& ImpactPoint);

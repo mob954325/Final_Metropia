@@ -1,4 +1,17 @@
 /*
+* [261030] 반응 애님 재생 배율(Success/FailReactionPlayRate) 추가
+* [261030] 테이블 점유 해제를 반응이 끝나는 시점(ReleaseTableSlot)으로 미룸
+* @date 2026-10-30
+*/
+
+/*
+* [261029] 이모트 위젯이 World 모드일 때 카메라를 향하도록 하는 빌보드 옵션(bBillboardEmote) 추가
+* [261029] 대기 중 랜덤 Idle(WaitingIdleAnimations)과 서빙 결과 반응(Success/FailReactionAnimation) 슬롯 추가
+*          반응 애님 길이만큼 퇴장 이동을 늦춘다. 슬롯이 비어 있으면 기존 동작과 같다
+* @date 2026-10-29
+*/
+
+/*
 * [261021] 손님 몸체 마우스 호버·클릭을 공통 주문 컨트롤러로 전달하고 호버 시 스텐실 기반 스크린 스페이스 외곽선 적용 추가
 * @date 2026-10-21
 */
@@ -92,8 +105,8 @@ public:
 	UFUNCTION(BlueprintPure, Category="Cooking|Customer|CoinReward")
 	int32 GetRandomRewardCoinCount() const;
 	
-	// 식사 애니메이션 시작/종료. 서빙 타이머를 만드는 테이블 액터에서 호출한다
-	// (AMeropiaCookingCustomerTableActor::CreateCookingTimer / CompleteServing).
+	// 식사 애니메이션 시작/종료. 테이블 액터는 더 이상 호출하지 않는다(서빙 딜레이 후 바로 성공/실패 반응).
+	// BP 참조 호환을 위해 남겨 두었으며, 쓰려면 직접 호출해야 한다.
 	UFUNCTION(BlueprintCallable, Category="Cooking|Customer|Animation")
 	void StartEatingAnimation();
 
@@ -200,7 +213,32 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation", meta=(ClampMin="0.0", UIMin="0.0"))
 	float EatingAnimationBlendSeconds = 0.15f;
-	
+
+	// 음식을 기다리는 동안(Waiting) 재생할 Idle 후보. 대기에 들어갈 때 비어 있지 않은 항목 중 하나를 한 번 골라 IdleAnimation 대신 쓴다.
+	// 비어 있으면 IdleAnimation을 그대로 쓴다. 에셋은 BP 기본값에서 지정한다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation|Waiting")
+	TArray<TObjectPtr<UAnimSequenceBase>> WaitingIdleAnimations;
+
+	// 주문과 맞는 음식을 받고 떠나기 전에 1회 재생한다. 비어 있으면 반응 없이 바로 떠난다. 에셋은 BP 기본값에서 지정한다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation|Reaction")
+	TObjectPtr<UAnimSequenceBase> SuccessReactionAnimation;
+
+	// 틀린 음식을 받았거나 인내심이 다해 떠나기 전에 1회 재생한다. 비어 있으면 반응 없이 바로 떠난다. 에셋은 BP 기본값에서 지정한다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation|Reaction")
+	TObjectPtr<UAnimSequenceBase> FailReactionAnimation;
+
+	// 반응 자세를 섞어 넣고 뺄 때 걸리는 시간(초). 0이면 즉시 전환한다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation|Reaction", meta=(ClampMin="0.0", UIMin="0.0"))
+	float ReactionBlendSeconds = 0.2f;
+
+	// 성공 반응 애님의 재생 배율. 2면 두 배 빠르게 재생하고 퇴장 대기 시간도 그만큼 짧아진다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation|Reaction", meta=(ClampMin="0.1", UIMin="0.1"))
+	float SuccessReactionPlayRate = 1.f;
+
+	// 실패 반응 애님의 재생 배율. 성공 반응과 따로 조절한다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Animation|Reaction", meta=(ClampMin="0.1", UIMin="0.1"))
+	float FailReactionPlayRate = 1.f;
+
 	// BP에 등록된 모자(Crowd_Cap)를 쓰고 나올 확률. 0이면 항상 맨머리, 1이면 항상 착용한다.
 	// 모자를 달지 않은 BP는 영향받지 않는다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|Customer|Hat", meta=(ClampMin="0.0", ClampMax="1.0", UIMin="0.0", UIMax="1.0"))
@@ -221,6 +259,11 @@ protected:
 	// 동일한 이유로 ClampMin을 0보다 크게 잡는다).
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Customer|Emote", meta=(ClampMin="0.01"))
 	float EmoteVisibleSeconds = 1.5f;
+
+	// EmoteViewerWidget의 Widget Space가 World일 때, 표시되는 동안 카메라 평면에 정렬해 항상 정면으로 보이게 한다.
+	// Screen 모드는 원래 화면을 향하므로 이 옵션과 무관하다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Cooking|Customer|Emote")
+	bool bBillboardEmote = true;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaFootstepDustComponent> FootstepDustComponent;
@@ -244,6 +287,21 @@ protected:
 	FVector ReturnLocation = FVector(0.0f, 0.0f, 0.0f);
 
 private:
+	// 자동화 테스트에서 대기 Idle 선택과 반응 재생 상태에 접근한다.
+	friend class FMetropiaCookingCustomerWaitingIdleTest;
+	friend class FMetropiaCookingCustomerReactionTest;
+
+	// 대기에 들어갈 때 WaitingIdleAnimations에서 하나를 고른다. 후보가 없으면 비운다.
+	void PickWaitingIdleAnimation();
+
+	// 퇴장 이동을 시작한다. 서빙 결과에 맞는 반응 애님이 있으면 이동을 멈추고 그 길이만큼 기다린 뒤 떠난다.
+	void StartDeparture();
+	void FinishReactionAndDepart();
+
+	// 배정된 테이블의 점유를 푼다. 반응이 끝나 떠나기 시작할 때 불러, 다음 손님이 반응 중인 손님과 겹쳐 오지 않게 한다.
+	// 테이블의 현재 손님이 자신일 때만 푼다.
+	void ReleaseTableSlot();
+
 	void HandleOrderWidgetHidden();
 
 	UOrderInteractionController* FindInteractionController() const;
@@ -257,9 +315,18 @@ private:
 
 	bool bIsEating = false;
 	bool bServeSucceeded = false;
+	bool bIsReacting = false;
+
+	// 이번 대기에서 고른 Idle. 손님은 한 번만 대기하므로 퇴장 중에도 그대로 두어 자세가 튀지 않게 한다.
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimSequenceBase> CurrentWaitingIdle;
+
+	FTimerHandle ReactionTimerHandle;
 
 	UFUNCTION()
 	void HideEmote();
+
+	void UpdateEmoteBillboard();
 
 	UPROPERTY()
 	FTimerHandle EmoteHideTimerHandle;

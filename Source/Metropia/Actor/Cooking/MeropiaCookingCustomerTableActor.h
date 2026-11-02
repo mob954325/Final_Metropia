@@ -1,4 +1,9 @@
 /*
+* [261030] 서빙 딜레이 기본값을 1초에서 0.3초로 줄임(식사 애님 제거, 바로 반응)
+* @date 2026-10-30
+*/
+
+/*
 * [261020] 스포너의 테이블 배열 순서로 부여한 손님 표시 번호 보관
 * @date 2026-10-20
 */
@@ -109,8 +114,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CustomerTable", meta=(Categories="GameItems"))
 	FGameplayTag FoodItemTag;
 
+	// 음식을 받고 성공/실패 판정과 손님 반응이 시작되기까지의 시간. 음식이 놓이는 팝 연출을 보여 줄 만큼만 둔다.
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CustomerTable")
-	float ServingDelaySeconds = 1.f;
+	float ServingDelaySeconds = 0.3f;
 
 	// 음식이 테이블에 놓이는 순간의 반짝임. 비워두면 이펙트만 나오지 않는다.
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|CustomerTable", meta=(Categories="Niagara"))

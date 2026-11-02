@@ -18,8 +18,8 @@ class AActor;
  *	@author	이창진
  *	
  *	@note	TAG : 데미지 위젯
- *	@note	[261021] 헤드샷(치명타 존 적중)이면 빨간색·1.5배 글씨. 샷건/미니건은 숫자를 여러 개로 나눠 동시에 띄운다(UI 연출만). ( KAN-1025 )
- *			액터마다 위젯 컴포넌트를 MaxDamageWidgetsPerActor개까지 만들어 돌려 쓴다.
+ *	@note	헤드샷 스타일을 유지하며, 분산 숫자는 0.1초 간격으로 독립 재생한다(UI 연출만).
+ *			재생이 끝난 위젯만 재사용하므로 연속 피격이 이전 숫자를 덮어쓰지 않는다.
  */
 UCLASS()
 class METROPIA_API UBattleDamageWidget : public UUserWidget
@@ -30,7 +30,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Components", meta = (BindWidget))
 	TObjectPtr<UTextBlock> TextBlock_Damage;
 		
-	UPROPERTY(meta = (BindWidgetAnim), Transient = true)
+	UPROPERTY(meta = (BindWidgetAnim), Transient)
 	TObjectPtr<UWidgetAnimation> Animation_DamageAnim;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Metropia|Battle|Damage|Position")
@@ -41,6 +41,9 @@ public:
 
 	// 헤드샷 글씨(색·크기)를 적용해 숫자를 띄운다. bCritical이 false면 원래 글씨로 되돌린다.
 	void UpdateDamageStyled(const float Damage, const bool bCritical);
+
+	// Bounds of the entire pop/rise animation, relative to the component's anchor.
+	FBox2D GetDamageAnimationBounds(const FVector2D& LayoutSize, const FVector2D& ComponentPivot) const;
 
 	// 헤드샷 데미지 글씨 색
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Metropia|Battle|Damage|Critical")
@@ -71,28 +74,29 @@ public:
 	// [261021] 헤드샷 여부와 숫자 분산 설정을 받아 띄운다. 나눈 숫자의 합은 Damage(반올림)와 같다.
 	static void ShowDamageOnActor(AActor* DamagedActor, const float Damage, const bool bCritical, const FMetropiaDamageNumberSplit& Split);
 
-	static constexpr int32 MaxDamageWidgetsPerActor = 16;
-
 protected:
-	static float ComputeSafetyHideDelaySeconds(float AnimationStartTime, float AnimationEndTime, float BufferSeconds);
+	virtual void NativeDestruct() override;
 
 private:
-	UFUNCTION()
-	void HandleDamageAnimationFinished();
-
+	void UpdateDamageTextAndStyle(float Damage, bool bCritical);
+	void UpdateDamageAnimation();
+	void ApplyDamageAnimation(double ElapsedSeconds);
 	void HideDamageWidget();
 
-	FTimerHandle SafetyHideTimerHandle;
-
-	static constexpr float SafetyHideBufferSeconds = 0.3f;
+	FTimerHandle DamageAnimationTimerHandle;
+	double DamageAnimationStartTime = 0.0;
+	bool bDamageAnimationActive = false;
+	bool bPresentationDefaultsCached = false;
+	FWidgetTransform DefaultRenderTransform;
+	float DefaultRenderOpacity = 1.f;
+	FGuid ActiveShotPresentationId;
 
 	TWeakObjectPtr<UWidgetComponent> OwningDamageWidgetComponent;
 
 	static const FName DamageWidgetComponentName;
 
-	static UWidgetComponent* FindOrCreateDamageWidgetComponent(AActor* DamagedActor, int32 SlotIndex = 0);
-	static UWidgetComponent* ShowOneDamageNumber(AActor* DamagedActor, int32 SlotIndex, float Value, bool bCritical, const FVector& WorldOffset);
-	static FName MakeDamageWidgetComponentName(int32 SlotIndex);
+	static UWidgetComponent* FindOrCreateDamageWidgetComponent(AActor* DamagedActor);
+	static UWidgetComponent* ShowOneDamageNumber(AActor* DamagedActor, float Value, bool bCritical, const FVector& WorldOffset);
 
 	// 헤드샷 글씨에서 원래 글씨로 돌아올 때 쓰는 원래 값
 	bool bDefaultStyleCached = false;

@@ -28,6 +28,7 @@
 #include "Metropia/Actor/BattleBoard/MetropiaExitCallButtonActor.h"
 #include "Metropia/Actor/BattleBoard/MetropiaTrainCallButtonActor.h"
 #include "Metropia/Actor/Environment/MetropiaTrainArea.h"
+#include "Metropia/Actor/Environment/MetropiaTrainAutoArrivalActor.h"
 #include "LevelSequence.h"
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
@@ -35,6 +36,10 @@
 #include "MovieSceneObjectBindingID.h"
 #include "Tracks/MovieSceneFloatTrack.h"
 #include "Sections/MovieSceneFloatSection.h"
+#include "Components/TimelineComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "TimerManager.h"
 #include "UObject/UnrealType.h"
 
@@ -866,6 +871,743 @@ bool FMetropiaCallButtonWaitingSequenceTest::RunTest(const FString& Parameters)
 	TrainButton->TargetTrain = Fixture.World->SpawnActor<AMetropiaTrainArea>();
 	TestTrue(TEXT("Train without spawner starts"), TrainButton->TryWorldInteract_Implementation(Fixture.Player));
 	TestFalse(TEXT("Train without spawner rejects repeated call"), TrainButton->TryWorldInteract_Implementation(Fixture.Player));
+	return true;
+}
+
+namespace
+{
+	// 열차 중심과 그 옆(열차 영역 밖)에 소환 위치를 둔 자동 도착 액터를 만든다. 열차 영역은 기본 박스(반경 32)다.
+	struct FTrainAutoArrivalSetup
+	{
+		AMetropiaTrainArea* Train = nullptr;
+		AMetropiaTrainAutoArrivalActor* Arrival = nullptr;
+	};
+
+	FTrainAutoArrivalSetup CreateTrainAutoArrival(FMetropiaEnemySpawnerTestWorld& Fixture, int32 PassengerCount,
+		const FVector& TrainLocation = FVector(1000.f, 0.f, 100.f))
+	{
+		FTrainAutoArrivalSetup Setup;
+		Setup.Train = Fixture.World->SpawnActor<AMetropiaTrainArea>(TrainLocation, FRotator::ZeroRotator);
+		Setup.Arrival = Fixture.World->SpawnActor<AMetropiaTrainAutoArrivalActor>();
+		Setup.Arrival->TargetTrain = Setup.Train;
+		Setup.Arrival->Passengers = { { AMetropiaEnemyCharacterBase::StaticClass(), PassengerCount } };
+		for (int32 Index = 0; Index < PassengerCount; ++Index)
+		{
+			Setup.Arrival->SpawnPoints.Add(Fixture.World->SpawnActor<ATargetPoint>(
+				TrainLocation + FVector(0.f, 100.f * Index, 0.f), FRotator::ZeroRotator));
+		}
+		return Setup;
+	}
+
+	AMetropiaEnemyAIControllerBase* GetPassengerAI(const AMetropiaEnemyCharacterBase* Enemy)
+	{
+		return IsValid(Enemy) ? Cast<AMetropiaEnemyAIControllerBase>(Enemy->GetController()) : nullptr;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainAutoArrivalDisembarkTest,
+	"Metropia.TrainAutoArrival.HoldUntilArrivalThenChaseOutOfTrain",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainAutoArrivalDisembarkTest::RunTest(const FString& Parameters)
+{
+	// 도착 전에는 몬스터가 추격 차단 + BT 정지로 대기하고, 도착 신호 뒤 지연이 지나면 플레이어를 추격하며,
+	// 열차 영역 밖으로 나가면 하차 완료로 끝나야 한다.
+	FMetropiaEnemySpawnerTestWorld Fixture;
+	FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 1);
+	AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+	Arrival->DisembarkStartDelay = 0.1f;
+	Arrival->ReleaseInterval = 0.f;
+	Arrival->DisembarkTimeout = 10.f;
+
+	TestTrue(TEXT("Train volume contains its center"), Setup.Train->IsLocationInsideTrain(FVector(1000.f, 0.f, 100.f)));
+	TestFalse(TEXT("Train volume excludes far location"), Setup.Train->IsLocationInsideTrain(FVector(5000.f, 0.f, 100.f)));
+
+	TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+	TestTrue(TEXT("Auto arrival is running"), Arrival->IsRunning());
+	TestFalse(TEXT("Running auto arrival rejects repeated start"), Arrival->StartAutoArrival());
+	if (!TestEqual(TEXT("One passenger spawned"), Arrival->PassengerList.Num(), 1)) return false;
+
+	AMetropiaEnemyCharacterBase* Enemy = Arrival->PassengerList[0].Enemy.Get();
+	AMetropiaEnemyAIControllerBase* AI = GetPassengerAI(Enemy);
+	if (!TestNotNull(TEXT("Passenger has AI controller"), AI)) return false;
+	TestTrue(TEXT("Passenger spawned inside train"), Setup.Train->IsLocationInsideTrain(Enemy->GetActorLocation()));
+	TestTrue(TEXT("Passenger chase is blocked before arrival"), Enemy->IsChaseBlocked());
+	TestEqual(TEXT("Passenger waits in idle"), Enemy->GetState(), EEnemyState::Idle);
+	TestTrue(TEXT("Passenger behavior tree is paused"), AI->GetBrainComponent() && AI->GetBrainComponent()->IsPaused());
+	TestTrue(TEXT("Passenger has no chase target"), AI->GetBlackboardComponent()->GetValueAsObject(AI->GetPlayerKeyName()) == nullptr);
+
+	Fixture.AdvanceTime(5.f);
+	TestTrue(TEXT("Passenger stays held until the train arrives"), Enemy->IsChaseBlocked() && Arrival->IsRunning());
+
+	Setup.Train->OnTrainArrived.Broadcast();
+	Fixture.AdvanceTime(0.05f);
+	TestTrue(TEXT("Passenger stays held during start delay"), Enemy->IsChaseBlocked());
+
+	Fixture.AdvanceTime(0.1f);
+	TestFalse(TEXT("Passenger chase block is lifted"), Enemy->IsChaseBlocked());
+	TestEqual(TEXT("Passenger chases"), Enemy->GetState(), EEnemyState::Chase);
+	TestTrue(TEXT("Passenger behavior tree resumes"), AI->GetBrainComponent() && !AI->GetBrainComponent()->IsPaused());
+	TestTrue(TEXT("Passenger targets the player"), AI->GetBlackboardComponent()->GetValueAsObject(AI->GetPlayerKeyName()) == Fixture.Player);
+	TestTrue(TEXT("Still disembarking while inside the train"), Arrival->IsRunning());
+
+	Enemy->SetActorLocation(FVector(5000.f, 0.f, 100.f));
+	Fixture.AdvanceTime(0.3f);
+	TestFalse(TEXT("Disembark finishes once everyone is outside the train"), Arrival->IsRunning());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainAutoArrivalTimeoutTest,
+	"Metropia.TrainAutoArrival.TimeoutReleasesRemainingPassengers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainAutoArrivalTimeoutTest::RunTest(const FString& Parameters)
+{
+	// 한 마리씩 풀어 주는 도중 시간이 초과되면 아직 풀지 못한 몬스터도 풀고 완료 처리해야 한다.
+	FMetropiaEnemySpawnerTestWorld Fixture;
+	FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 2);
+	AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+	Arrival->DisembarkStartDelay = 0.f;
+	Arrival->ReleaseInterval = 10.f;
+	Arrival->DisembarkTimeout = 1.f;
+
+	TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+	if (!TestEqual(TEXT("Two passengers spawned"), Arrival->PassengerList.Num(), 2)) return false;
+	AMetropiaEnemyCharacterBase* First = Arrival->PassengerList[0].Enemy.Get();
+	AMetropiaEnemyCharacterBase* Second = Arrival->PassengerList[1].Enemy.Get();
+	if (!TestNotNull(TEXT("First passenger"), First) || !TestNotNull(TEXT("Second passenger"), Second)) return false;
+
+	Setup.Train->OnTrainArrived.Broadcast();
+	TestFalse(TEXT("First passenger is released immediately"), First->IsChaseBlocked());
+	TestTrue(TEXT("Second passenger waits for its turn"), Second->IsChaseBlocked());
+	TestTrue(TEXT("Still running"), Arrival->IsRunning());
+
+	Fixture.AdvanceTime(1.5f);
+	TestFalse(TEXT("Timeout finishes the disembark"), Arrival->IsRunning());
+	TestFalse(TEXT("Timeout releases the remaining passenger"), Second->IsChaseBlocked());
+
+	TestTrue(TEXT("One-shot arrival rejects another start"), !Arrival->StartAutoArrival());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainAutoArrivalNoPlayerTest,
+	"Metropia.TrainAutoArrival.ReleaseWithoutPlayerRetriesChase",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainAutoArrivalNoPlayerTest::RunTest(const FString& Parameters)
+{
+	// 플레이어가 없어도 도착/하차 흐름이 멈추지 않고, 플레이어가 나타나면 추격을 시작해야 한다.
+	FMetropiaEnemySpawnerTestWorld Fixture;
+	Fixture.Player->Destroy();
+	FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 1);
+	AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+	Arrival->DisembarkStartDelay = 0.f;
+	Arrival->DisembarkTimeout = 10.f;
+
+	TestTrue(TEXT("Auto arrival starts without a player"), Arrival->StartAutoArrival());
+	if (!TestEqual(TEXT("Passenger spawned"), Arrival->PassengerList.Num(), 1)) return false;
+	AMetropiaEnemyCharacterBase* Enemy = Arrival->PassengerList[0].Enemy.Get();
+	AMetropiaEnemyAIControllerBase* AI = GetPassengerAI(Enemy);
+	if (!TestNotNull(TEXT("Passenger has AI controller"), AI)) return false;
+
+	Setup.Train->OnTrainArrived.Broadcast();
+	TestFalse(TEXT("Passenger is released without a player"), Enemy->IsChaseBlocked());
+	TestTrue(TEXT("Passenger behavior tree resumes"), AI->GetBrainComponent() && !AI->GetBrainComponent()->IsPaused());
+	TestNotEqual(TEXT("Passenger cannot chase yet"), Enemy->GetState(), EEnemyState::Chase);
+
+	Fixture.Player = Fixture.World->SpawnActor<AMetropiaCharacter>();
+	Fixture.AdvanceTime(0.3f);
+	TestEqual(TEXT("Passenger chases once the player appears"), Enemy->GetState(), EEnemyState::Chase);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainAutoArrivalClearThresholdTest,
+	"Metropia.TrainAutoArrival.ClearThresholdCountsAlivePassengers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainAutoArrivalClearThresholdTest::RunTest(const FString& Parameters)
+{
+	FMetropiaEnemySpawnerTestWorld Fixture;
+
+	// 살아 있는 몬스터가 ClearThreshold 이하가 되면 OnPassengersCleared를 한 번 알려야 한다. (스포너의 ClearThreshold와 같다.)
+	for (const int32 Threshold : { 1, 0 })
+	{
+		FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 2, FVector(30000.f + Threshold * 10000.f, 0.f, 100.f));
+		AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+		Arrival->ClearThreshold = Threshold;
+
+		TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+		if (!TestEqual(TEXT("Two passengers are alive"), Arrival->GetAlivePassengerCount(), 2)) return false;
+		TestFalse(TEXT("Not cleared while everyone is alive"), Arrival->bPassengersClearedBroadcast);
+
+		Arrival->PassengerList[0].Enemy->Destroy();
+		TestEqual(TEXT("One passenger is alive"), Arrival->GetAlivePassengerCount(), 1);
+		TestEqual(FString::Printf(TEXT("Threshold %d decides whether one survivor clears"), Threshold),
+			Arrival->bPassengersClearedBroadcast, Threshold == 1);
+
+		Arrival->PassengerList[1].Enemy->Destroy();
+		TestEqual(TEXT("No passenger is alive"), Arrival->GetAlivePassengerCount(), 0);
+		TestTrue(TEXT("Cleared once everyone is gone"), Arrival->bPassengersClearedBroadcast);
+	}
+
+	// 소환한 몬스터가 없으면 시작 직후 알린다.
+	{
+		FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 0, FVector(60000.f, 0.f, 100.f));
+		TestTrue(TEXT("Auto arrival without passengers starts"), Setup.Arrival->StartAutoArrival());
+		TestTrue(TEXT("Cleared right away without passengers"), Setup.Arrival->bPassengersClearedBroadcast);
+	}
+	return true;
+}
+
+namespace
+{
+	// ButtonTargetPoint는 비공개이므로 리플렉션으로 지정한다. 지정해야 MoveToButtonPoint가 이동을 시작한다.
+	void SetTrainButtonPoint(AMetropiaTrainArea* Train, AActor* Point)
+	{
+		if (FObjectProperty* Property = FindFProperty<FObjectProperty>(AMetropiaTrainArea::StaticClass(), TEXT("ButtonTargetPoint")))
+		{
+			Property->SetObjectPropertyValue_InContainer(Train, Point);
+		}
+	}
+
+	bool IsTrainMoving(const AMetropiaTrainArea* Train)
+	{
+		const UTimelineComponent* Timeline = Train->FindComponentByClass<UTimelineComponent>();
+		return Timeline && Timeline->IsPlaying();
+	}
+
+	AMetropiaTrainCallButtonActor* CreateTrainCallButton(FMetropiaEnemySpawnerTestWorld& Fixture, AMetropiaTrainArea* Train)
+	{
+		SetTrainButtonPoint(Train, Fixture.Points[0]);
+		AMetropiaTrainCallButtonActor* Button = Fixture.World->SpawnActor<AMetropiaTrainCallButtonActor>();
+		Button->TargetTrain = Train;
+		return Button;
+	}
+
+	// 몬스터 열차(AutoArrival의 열차)와 버튼의 열차를 서로 다른 열차로 만든다. 스포너 소환 위치와 겹치지 않도록 멀리 둔다.
+	struct FTrainCallSetup
+	{
+		FTrainAutoArrivalSetup Monster;
+		AMetropiaTrainArea* CallTrain = nullptr;
+		AMetropiaTrainCallButtonActor* Button = nullptr;
+	};
+
+	FTrainCallSetup CreateTrainCall(FMetropiaEnemySpawnerTestWorld& Fixture, int32 PassengerCount, const FVector& Base)
+	{
+		FTrainCallSetup Setup;
+		Setup.Monster = CreateTrainAutoArrival(Fixture, PassengerCount, Base);
+		SetTrainButtonPoint(Setup.Monster.Train, Fixture.Points[1]);
+		Setup.CallTrain = Fixture.World->SpawnActor<AMetropiaTrainArea>(Base + FVector(0.f, 8000.f, 0.f), FRotator::ZeroRotator);
+		Setup.Button = CreateTrainCallButton(Fixture, Setup.CallTrain);
+		Setup.Button->AutoArrival = Setup.Monster.Arrival;
+		return Setup;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainCallWithoutAutoArrivalTest,
+	"Metropia.TrainCall.WithoutAutoArrivalOnlyCallsTrain",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainCallWithoutAutoArrivalTest::RunTest(const FString& Parameters)
+{
+	// AutoArrival이 비어 있으면 기존처럼 열차만 부르고 몬스터는 소환하지 않는다.
+	FMetropiaEnemySpawnerTestWorld Fixture;
+	FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 1);
+	AMetropiaTrainCallButtonActor* Button = CreateTrainCallButton(Fixture, Setup.Train);
+
+	TestFalse(TEXT("Train is idle before the call"), IsTrainMoving(Setup.Train));
+	TestTrue(TEXT("Call starts"), Button->TryWorldInteract_Implementation(Fixture.Player));
+	TestTrue(TEXT("Train is called"), IsTrainMoving(Setup.Train));
+	TestFalse(TEXT("Unreferenced auto arrival stays idle"), Setup.Arrival->IsRunning());
+	TestEqual(TEXT("No passengers spawned"), Setup.Arrival->GetPassengerCount(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainCallPassengerGateTest,
+	"Metropia.TrainCall.TrainWaitsForWaveAndPassengers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainCallPassengerGateTest::RunTest(const FString& Parameters)
+{
+	FMetropiaEnemySpawnerTestWorld Fixture;
+
+	// 호출과 동시에 몬스터 열차가 움직이고, 버튼의 열차는 웨이브와 열차 몬스터를 모두 처치해야 온다. (웨이브 먼저)
+	{
+		FTrainCallSetup Call = CreateTrainCall(Fixture, 1, FVector(20000.f, 0.f, 100.f));
+		AMetropiaEnemySpawnerActor* Spawner = Fixture.CreateExitSpawner();
+		Call.Button->WaveSpawner = Spawner;
+
+		TestTrue(TEXT("Call starts"), Call.Button->TryWorldInteract_Implementation(Fixture.Player));
+		TestTrue(TEXT("Monster train starts with the call"), Call.Monster.Arrival->IsRunning());
+		TestEqual(TEXT("Passenger spawned with the call"), Call.Monster.Arrival->GetPassengerCount(), 1);
+		TestTrue(TEXT("Monster train is moving"), IsTrainMoving(Call.Monster.Train));
+		TestFalse(TEXT("Button train waits"), IsTrainMoving(Call.CallTrain));
+
+		Spawner->OnAllSpawnedEnemyDead.Broadcast();
+		Fixture.AdvanceTime(3.f);
+		TestFalse(TEXT("Wave alone does not call the button train"), IsTrainMoving(Call.CallTrain));
+
+		Call.Monster.Arrival->PassengerList[0].Enemy->Destroy();
+		Fixture.AdvanceTime(0.5f);
+		TestFalse(TEXT("Button train waits for the arrive delay"), IsTrainMoving(Call.CallTrain));
+		Fixture.AdvanceTime(2.f);
+		TestTrue(TEXT("Button train comes after both are cleared"), IsTrainMoving(Call.CallTrain));
+	}
+
+	// 열차 몬스터를 먼저 처치한 경우
+	{
+		FTrainCallSetup Call = CreateTrainCall(Fixture, 1, FVector(40000.f, 0.f, 100.f));
+		AMetropiaEnemySpawnerActor* Spawner = Fixture.CreateExitSpawner();
+		Call.Button->WaveSpawner = Spawner;
+		TestTrue(TEXT("Call starts"), Call.Button->TryWorldInteract_Implementation(Fixture.Player));
+
+		Call.Monster.Arrival->PassengerList[0].Enemy->Destroy();
+		Fixture.AdvanceTime(3.f);
+		TestFalse(TEXT("Passengers alone do not call the button train"), IsTrainMoving(Call.CallTrain));
+
+		Spawner->OnAllSpawnedEnemyDead.Broadcast();
+		Fixture.AdvanceTime(2.5f);
+		TestTrue(TEXT("Button train comes after both are cleared"), IsTrainMoving(Call.CallTrain));
+	}
+
+	// 웨이브가 없으면 열차 몬스터만 처치하면 된다.
+	{
+		FTrainCallSetup Call = CreateTrainCall(Fixture, 1, FVector(60000.f, 0.f, 100.f));
+		TestTrue(TEXT("Call without wave starts"), Call.Button->TryWorldInteract_Implementation(Fixture.Player));
+		TestTrue(TEXT("Monster train starts with the call"), Call.Monster.Arrival->IsRunning());
+		Fixture.AdvanceTime(3.f);
+		TestFalse(TEXT("Button train waits for the passengers"), IsTrainMoving(Call.CallTrain));
+
+		Call.Monster.Arrival->PassengerList[0].Enemy->Destroy();
+		Fixture.AdvanceTime(2.5f);
+		TestTrue(TEXT("Button train comes after the passengers are cleared"), IsTrainMoving(Call.CallTrain));
+	}
+
+	// 열차 몬스터를 처치하지 못해도 PassengerClearTimeout이 지나면 열차를 부른다.
+	{
+		FTrainCallSetup Call = CreateTrainCall(Fixture, 1, FVector(80000.f, 0.f, 100.f));
+		AMetropiaEnemySpawnerActor* Spawner = Fixture.CreateExitSpawner();
+		Call.Button->WaveSpawner = Spawner;
+		Call.Button->PassengerClearTimeout = 1.f;
+		TestTrue(TEXT("Call starts"), Call.Button->TryWorldInteract_Implementation(Fixture.Player));
+
+		Spawner->OnAllSpawnedEnemyDead.Broadcast();
+		Fixture.AdvanceTime(1.5f);
+		TestFalse(TEXT("Button train still waits for the arrive delay after the timeout"), IsTrainMoving(Call.CallTrain));
+		Fixture.AdvanceTime(2.5f); // 타이머는 만료 시각을 "넘겨야" 실행되므로 정확히 2초가 아닌 여유를 둔다.
+		TestTrue(TEXT("Timeout treats passengers as cleared"), IsTrainMoving(Call.CallTrain));
+		TestEqual(TEXT("Passenger is still alive"), Call.Monster.Arrival->GetAlivePassengerCount(), 1);
+	}
+
+	// 이미 끝난 AutoArrival은 시작할 수 없으므로 열차 몬스터 조건을 건너뛰고 웨이브만 기다린다.
+	{
+		FTrainCallSetup Call = CreateTrainCall(Fixture, 0, FVector(100000.f, 0.f, 100.f));
+		TestTrue(TEXT("Auto arrival runs once"), Call.Monster.Arrival->StartAutoArrival());
+		Call.Monster.Train->OnTrainArrived.Broadcast();
+		TestFalse(TEXT("Empty auto arrival finishes on arrival"), Call.Monster.Arrival->IsRunning());
+
+		AMetropiaEnemySpawnerActor* Spawner = Fixture.CreateExitSpawner();
+		Call.Button->WaveSpawner = Spawner;
+		TestTrue(TEXT("Call starts"), Call.Button->TryWorldInteract_Implementation(Fixture.Player));
+		TestFalse(TEXT("Finished one-shot auto arrival is not restarted"), Call.Monster.Arrival->IsRunning());
+		TestFalse(TEXT("Button train waits for the wave"), IsTrainMoving(Call.CallTrain));
+
+		Spawner->OnAllSpawnedEnemyDead.Broadcast();
+		Fixture.AdvanceTime(2.5f);
+		TestTrue(TEXT("Button train comes after the wave"), IsTrainMoving(Call.CallTrain));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainCallUnusableAutoArrivalTest,
+	"Metropia.TrainCall.UnusableAutoArrivalIsIgnored",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainCallUnusableAutoArrivalTest::RunTest(const FString& Parameters)
+{
+	FMetropiaEnemySpawnerTestWorld Fixture;
+
+	// AutoArrival의 열차가 버튼의 열차와 같거나 비어 있으면 AutoArrival을 무시하고 기존처럼 열차만 부른다.
+	for (const bool bSameTrain : { true, false })
+	{
+		FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 1, FVector(bSameTrain ? 20000.f : 40000.f, 0.f, 100.f));
+		AMetropiaTrainCallButtonActor* Button = CreateTrainCallButton(Fixture, Setup.Train);
+		Setup.Arrival->TargetTrain = bSameTrain ? Setup.Train : nullptr;
+		Button->AutoArrival = Setup.Arrival;
+
+		TestTrue(TEXT("Call starts"), Button->TryWorldInteract_Implementation(Fixture.Player));
+		TestFalse(TEXT("Unusable auto arrival is ignored"), Setup.Arrival->IsRunning());
+		TestEqual(TEXT("No passengers spawned"), Setup.Arrival->GetPassengerCount(), 0);
+		TestTrue(TEXT("Button train is called immediately"), IsTrainMoving(Setup.Train));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainCallScreenDoorOnArrivalTest,
+	"Metropia.TrainCall.ScreenDoorOpensWhenTrainArrives",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainCallScreenDoorOnArrivalTest::RunTest(const FString& Parameters)
+{
+	FMetropiaEnemySpawnerTestWorld Fixture;
+
+	// bOpenScreenDoorOnArrival이 켜져 있으면 TargetTrain 도착 신호를 받아 스크린도어를 열고, 꺼져 있으면 받지 않는다.
+	for (const bool bOnArrival : { true, false })
+	{
+		FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 0, FVector(20000.f + (bOnArrival ? 0.f : 20000.f), 0.f, 100.f));
+		AMetropiaTrainCallButtonActor* Button = CreateTrainCallButton(Fixture, Setup.Train);
+		Button->bOpenScreenDoorOnArrival = bOnArrival;
+		AMetropiaEnemySpawnerActor* Spawner = Fixture.CreateExitSpawner();
+		Button->WaveSpawner = Spawner;
+
+		TestTrue(TEXT("Call starts"), Button->TryWorldInteract_Implementation(Fixture.Player));
+		TestFalse(TEXT("Arrival is not watched before the wave is cleared"), Setup.Train->OnTrainArrived.IsBound());
+
+		Spawner->OnAllSpawnedEnemyDead.Broadcast();
+		TestEqual(TEXT("Arrival is watched only in arrival mode"), Setup.Train->OnTrainArrived.IsBound(), bOnArrival);
+
+		Fixture.AdvanceTime(2.5f);
+		TestTrue(TEXT("Train is called"), IsTrainMoving(Setup.Train));
+
+		Setup.Train->OnTrainArrived.Broadcast();
+		TestFalse(TEXT("Arrival handling runs once"), Setup.Train->OnTrainArrived.IsBound());
+	}
+	return true;
+}
+
+
+namespace
+{
+	// 열차 중심에서 소환한 몬스터 한 마리와, 열차 밖 문 앞(+300cm)과 승강장(+900cm)에 둔 하차 경로를 만든다.
+	// 테스트 월드에서는 캐릭터 이동 컴포넌트가 돌지 않으므로 몬스터를 웨이포인트로 옮기고 Tick을 직접 호출해 상태 전이만 검증한다.
+	FTrainAutoArrivalSetup CreateRouteSetup(FMetropiaEnemySpawnerTestWorld& Fixture, const FVector& Base)
+	{
+		FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 1, Base);
+		FMetropiaTrainDisembarkRoute Route;
+		Route.Waypoints.Add(Fixture.World->SpawnActor<ATargetPoint>(Base + FVector(300.f, 0.f, 0.f), FRotator::ZeroRotator));
+		Route.Waypoints.Add(Fixture.World->SpawnActor<ATargetPoint>(Base + FVector(900.f, 0.f, 0.f), FRotator::ZeroRotator));
+		Setup.Arrival->DisembarkRoutes.Add(Route);
+		Setup.Arrival->DisembarkStartDelay = 0.f;
+		Setup.Arrival->ReleaseInterval = 0.f;
+		Setup.Arrival->DisembarkTimeout = 0.f;
+		Setup.Arrival->RouteSpread = 0.f;
+		Setup.Arrival->WalkStuckTimeout = 0.f;
+		return Setup;
+	}
+
+	// 문 하나의 경로(열차 안 문 앞 -> 문밖)를 Base 기준 상대 위치로 추가한다.
+	void AddDoorRoute(FMetropiaEnemySpawnerTestWorld& Fixture, AMetropiaTrainAutoArrivalActor* Arrival, const FVector& Base,
+		const FVector& Inside, const FVector& Outside)
+	{
+		FMetropiaTrainDisembarkRoute Route;
+		Route.Waypoints.Add(Fixture.World->SpawnActor<ATargetPoint>(Base + Inside, FRotator::ZeroRotator));
+		Route.Waypoints.Add(Fixture.World->SpawnActor<ATargetPoint>(Base + Outside, FRotator::ZeroRotator));
+		Arrival->DisembarkRoutes.Add(Route);
+	}
+
+	// 몬스터를 바로 한꺼번에 하차시키도록 지연과 간격을 없앤다.
+	void MakeImmediateDisembark(AMetropiaTrainAutoArrivalActor* Arrival)
+	{
+		Arrival->DisembarkStartDelay = 0.f;
+		Arrival->ReleaseInterval = 0.f;
+		Arrival->DisembarkTimeout = 0.f;
+		Arrival->WalkStuckTimeout = 0.f;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainAutoArrivalRouteTest,
+	"Metropia.TrainAutoArrival.DisembarkRouteWalksThenReleases",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainAutoArrivalRouteTest::RunTest(const FString& Parameters)
+{
+	FMetropiaEnemySpawnerTestWorld Fixture;
+
+	// 하차 경로가 있으면 BT는 정지한 채 웨이포인트를 순서대로 지나고, 마지막 웨이포인트에서만 BT 추격이 시작된다.
+	{
+		const FVector Base(1000.f, 0.f, 100.f);
+		FTrainAutoArrivalSetup Setup = CreateRouteSetup(Fixture, Base);
+		AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+
+		TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+		if (!TestEqual(TEXT("One passenger"), Arrival->PassengerList.Num(), 1)) return false;
+		auto& Passenger = Arrival->PassengerList[0];
+		AMetropiaEnemyCharacterBase* Enemy = Passenger.Enemy.Get();
+		AMetropiaEnemyAIControllerBase* AI = GetPassengerAI(Enemy);
+		if (!TestNotNull(TEXT("Passenger has AI controller"), AI)) return false;
+
+		Setup.Train->OnTrainArrived.Broadcast();
+		if (!TestEqual(TEXT("One route is captured on arrival"), Arrival->RouteSets.Num(), 1)) return false;
+		TestEqual(TEXT("The route has both waypoints"), Arrival->RouteSets[0].Num(), 2);
+		TestEqual(TEXT("Passenger took the only route"), Passenger.RouteIndex, 0);
+		TestTrue(TEXT("Passenger starts walking"), Passenger.bWalking);
+		TestFalse(TEXT("Walking passenger is not released yet"), Passenger.bReleased);
+		TestTrue(TEXT("Chase stays blocked while walking"), Enemy->IsChaseBlocked());
+		TestTrue(TEXT("Behavior tree stays paused while walking"), AI->GetBrainComponent() && AI->GetBrainComponent()->IsPaused());
+		TestTrue(TEXT("Tick is enabled while someone walks"), Arrival->IsActorTickEnabled());
+		TestEqual(TEXT("Walk speed applied"), Enemy->GetCharacterMovement()->MaxWalkSpeed, Arrival->DisembarkWalkSpeed);
+
+		Arrival->Tick(0.1f);
+		TestEqual(TEXT("Far from the first waypoint"), Passenger.WaypointIndex, 0);
+
+		Enemy->SetActorLocation(Base + FVector(300.f, 0.f, 0.f));
+		Arrival->Tick(0.1f);
+		TestEqual(TEXT("First waypoint reached"), Passenger.WaypointIndex, 1);
+		TestTrue(TEXT("Still walking after the first waypoint"), Passenger.bWalking && Enemy->IsChaseBlocked());
+
+		Arrival->Tick(0.1f);
+		TestEqual(TEXT("Second waypoint is still far"), Passenger.WaypointIndex, 1);
+
+		Enemy->SetActorLocation(Base + FVector(900.f, 0.f, 0.f));
+		Arrival->Tick(0.1f);
+		TestFalse(TEXT("Walk ends at the last waypoint"), Passenger.bWalking);
+		TestTrue(TEXT("Passenger is released at the last waypoint"), Passenger.bReleased);
+		TestFalse(TEXT("Chase block is lifted"), Enemy->IsChaseBlocked());
+		TestEqual(TEXT("Passenger chases"), Enemy->GetState(), EEnemyState::Chase);
+		TestTrue(TEXT("Behavior tree resumes"), AI->GetBrainComponent() && !AI->GetBrainComponent()->IsPaused());
+		TestTrue(TEXT("Passenger targets the player"), AI->GetBlackboardComponent()->GetValueAsObject(AI->GetPlayerKeyName()) == Fixture.Player);
+		TestFalse(TEXT("Tick is disabled when nobody walks"), Arrival->IsActorTickEnabled());
+
+		// 승강장에 도착했으니 열차 영역 밖이다. 하차 완료로 끝나야 한다.
+		Fixture.AdvanceTime(0.3f);
+		TestFalse(TEXT("Disembark finishes once the passenger is outside the train"), Arrival->IsRunning());
+	}
+
+	// 웨이포인트로 나아가지 못하면 WalkStuckTimeout 뒤에 건너뛰고, 마지막에서 막히면 그 자리에서 해제한다.
+	{
+		const FVector Base(30000.f, 0.f, 100.f);
+		FTrainAutoArrivalSetup Setup = CreateRouteSetup(Fixture, Base);
+		AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+		Arrival->WalkStuckTimeout = 1.f;
+
+		TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+		if (!TestEqual(TEXT("One passenger"), Arrival->PassengerList.Num(), 1)) return false;
+		auto& Passenger = Arrival->PassengerList[0];
+		AMetropiaEnemyCharacterBase* Enemy = Passenger.Enemy.Get();
+		Setup.Train->OnTrainArrived.Broadcast();
+
+		Arrival->Tick(0.5f); // 첫 틱은 기준 거리만 잡는다.
+		Arrival->Tick(0.6f);
+		TestEqual(TEXT("Not stuck long enough yet"), Passenger.WaypointIndex, 0);
+		Arrival->Tick(0.6f);
+		TestEqual(TEXT("Stuck waypoint is skipped"), Passenger.WaypointIndex, 1);
+		TestTrue(TEXT("Still walking after the skip"), Passenger.bWalking && Enemy->IsChaseBlocked());
+
+		Arrival->Tick(0.5f);
+		Arrival->Tick(0.6f);
+		Arrival->Tick(0.6f);
+		TestTrue(TEXT("Stuck at the last waypoint releases in place"), Passenger.bReleased && !Passenger.bWalking);
+		TestFalse(TEXT("Chase block is lifted"), Enemy->IsChaseBlocked());
+	}
+
+	// 시간 초과로 끝나면 걷는 중인 몬스터도 해제한다.
+	{
+		const FVector Base(60000.f, 0.f, 100.f);
+		FTrainAutoArrivalSetup Setup = CreateRouteSetup(Fixture, Base);
+		AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+		Arrival->DisembarkTimeout = 1.f;
+
+		TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+		if (!TestEqual(TEXT("One passenger"), Arrival->PassengerList.Num(), 1)) return false;
+		auto& Passenger = Arrival->PassengerList[0];
+		AMetropiaEnemyCharacterBase* Enemy = Passenger.Enemy.Get();
+		Setup.Train->OnTrainArrived.Broadcast();
+		TestTrue(TEXT("Passenger starts walking"), Passenger.bWalking);
+
+		Fixture.AdvanceTime(1.5f);
+		TestFalse(TEXT("Timeout finishes the disembark"), Arrival->IsRunning());
+		TestTrue(TEXT("Walking passenger is released by the timeout"), Passenger.bReleased && !Passenger.bWalking);
+		TestFalse(TEXT("Chase block is lifted"), Enemy->IsChaseBlocked());
+		TestFalse(TEXT("Tick is disabled after the disembark"), Arrival->IsActorTickEnabled());
+	}
+
+	// 걷던 몬스터가 사라지면 걷기에서 빠지고 틱이 꺼진다.
+	{
+		const FVector Base(90000.f, 0.f, 100.f);
+		FTrainAutoArrivalSetup Setup = CreateRouteSetup(Fixture, Base);
+		AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+
+		TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+		if (!TestEqual(TEXT("One passenger"), Arrival->PassengerList.Num(), 1)) return false;
+		auto& Passenger = Arrival->PassengerList[0];
+		Setup.Train->OnTrainArrived.Broadcast();
+		TestTrue(TEXT("Passenger starts walking"), Passenger.bWalking);
+
+		Passenger.Enemy->Destroy();
+		Arrival->Tick(0.1f);
+		TestFalse(TEXT("Destroyed walker leaves the walk"), Passenger.bWalking);
+		TestFalse(TEXT("Tick is disabled when nobody walks"), Arrival->IsActorTickEnabled());
+	}
+
+	// 문이 여러 개면 몬스터는 자기 위치에서 가장 가까운 문의 경로를 고른다.
+	// 승객은 열차 중심(0,0)과 (0,+100)에서 소환된다. 문 A 앞은 (300,-100), 문 B 앞은 (300,+200)이다.
+	{
+		const FVector Base(120000.f, 0.f, 100.f);
+		FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 2, Base);
+		AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+		MakeImmediateDisembark(Arrival);
+		Arrival->RouteSpread = 60.f;
+		AddDoorRoute(Fixture, Arrival, Base, FVector(300.f, -100.f, 0.f), FVector(900.f, -100.f, 0.f));
+		AddDoorRoute(Fixture, Arrival, Base, FVector(300.f, 200.f, 0.f), FVector(900.f, 200.f, 0.f));
+
+		TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+		if (!TestEqual(TEXT("Two passengers"), Arrival->PassengerList.Num(), 2)) return false;
+		Setup.Train->OnTrainArrived.Broadcast();
+
+		TestEqual(TEXT("Both doors are usable"), Arrival->RouteSets.Num(), 2);
+		TestEqual(TEXT("First passenger takes the nearer door A"), Arrival->PassengerList[0].RouteIndex, 0);
+		TestEqual(TEXT("Second passenger takes the nearer door B"), Arrival->PassengerList[1].RouteIndex, 1);
+		// 각 문의 첫 번째 사용자이므로 둘 다 같은 쪽으로 벌려진다. 문이 달라서 서로 영향을 주지 않는다.
+		TestEqual(TEXT("First user of door A is spread to one side"), Arrival->PassengerList[0].SpreadOffset, -60.f);
+		TestEqual(TEXT("First user of door B is spread to one side"), Arrival->PassengerList[1].SpreadOffset, -60.f);
+	}
+
+	// 같은 문을 고른 몬스터끼리만 순서대로 벌려진다.
+	{
+		const FVector Base(150000.f, 0.f, 100.f);
+		FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 2, Base);
+		AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+		MakeImmediateDisembark(Arrival);
+		Arrival->RouteSpread = 60.f;
+		AddDoorRoute(Fixture, Arrival, Base, FVector(300.f, 0.f, 0.f), FVector(900.f, 0.f, 0.f));
+
+		TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+		if (!TestEqual(TEXT("Two passengers"), Arrival->PassengerList.Num(), 2)) return false;
+		Setup.Train->OnTrainArrived.Broadcast();
+
+		TestEqual(TEXT("First passenger uses the only door"), Arrival->PassengerList[0].RouteIndex, 0);
+		TestEqual(TEXT("Second passenger uses the only door"), Arrival->PassengerList[1].RouteIndex, 0);
+		TestEqual(TEXT("First user is spread to the left"), Arrival->PassengerList[0].SpreadOffset, -60.f);
+		TestEqual(TEXT("Second user stays on the line"), Arrival->PassengerList[1].SpreadOffset, 0.f);
+	}
+
+	// 유효한 웨이포인트가 없는 경로는 건너뛰고, 남은 경로의 번호로 걷는다.
+	{
+		const FVector Base(180000.f, 0.f, 100.f);
+		FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 1, Base);
+		AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+		MakeImmediateDisembark(Arrival);
+
+		FMetropiaTrainDisembarkRoute EmptyRoute;
+		EmptyRoute.Waypoints.AddDefaulted(); // null 웨이포인트 하나
+		Arrival->DisembarkRoutes.Add(FMetropiaTrainDisembarkRoute()); // 웨이포인트가 하나도 없는 경로
+		Arrival->DisembarkRoutes.Add(EmptyRoute);                     // null 웨이포인트만 있는 경로
+		AddDoorRoute(Fixture, Arrival, Base, FVector(300.f, 0.f, 0.f), FVector(900.f, 0.f, 0.f));
+
+		TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+		if (!TestEqual(TEXT("One passenger"), Arrival->PassengerList.Num(), 1)) return false;
+		Setup.Train->OnTrainArrived.Broadcast();
+
+		TestEqual(TEXT("Only the valid route is kept"), Arrival->RouteSets.Num(), 1);
+		TestTrue(TEXT("Passenger walks the valid route"), Arrival->PassengerList[0].bWalking && Arrival->PassengerList[0].RouteIndex == 0);
+	}
+
+	// 쓸 수 있는 경로가 하나도 없으면 걷지 않고 바로 해제한다.
+	{
+		const FVector Base(210000.f, 0.f, 100.f);
+		FTrainAutoArrivalSetup Setup = CreateTrainAutoArrival(Fixture, 1, Base);
+		AMetropiaTrainAutoArrivalActor* Arrival = Setup.Arrival;
+		MakeImmediateDisembark(Arrival);
+		Arrival->DisembarkRoutes.Add(FMetropiaTrainDisembarkRoute());
+
+		TestTrue(TEXT("Auto arrival starts"), Arrival->StartAutoArrival());
+		if (!TestEqual(TEXT("One passenger"), Arrival->PassengerList.Num(), 1)) return false;
+		Setup.Train->OnTrainArrived.Broadcast();
+
+		TestEqual(TEXT("No usable route"), Arrival->RouteSets.Num(), 0);
+		TestFalse(TEXT("Passenger does not walk"), Arrival->PassengerList[0].bWalking);
+		TestTrue(TEXT("Passenger is released right away"), Arrival->PassengerList[0].bReleased);
+		TestFalse(TEXT("Tick stays disabled"), Arrival->IsActorTickEnabled());
+	}
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainAreaIgnorePlayerTest,
+	"Metropia.TrainArea.IgnorePlayerTriggers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainAreaIgnorePlayerTest::RunTest(const FString& Parameters)
+{
+	FMetropiaEnemySpawnerTestWorld Fixture;
+
+	// IsPlayerActor는 플레이어가 조종하는 폰만 플레이어로 본다. 테스트 월드에는 게임 모드가 없어 PlayerState가 자동으로 생기지 않으므로 직접 붙인다.
+	// 점유 판정은 월드의 플레이어 컨트롤러 목록을 도므로 컨트롤러도 월드에 등록한다.
+	APlayerController* Controller = Fixture.World->SpawnActor<APlayerController>();
+	Fixture.World->AddController(Controller);
+	Controller->PlayerState = Fixture.World->SpawnActor<APlayerState>();
+	Controller->Possess(Fixture.Player);
+	if (!TestTrue(TEXT("Player pawn is player controlled"), Fixture.Player->IsPlayerControlled())) return false;
+
+	FHitResult Hit;
+
+	// 플래그가 꺼져 있으면 감지하고, 켜면 쌓인 감지 상태와 문 타이머를 지우며, 다시 끄면 지금 안에 있는 플레이어를 반영한다.
+	{
+		const FVector TrainLocation(1000.f, 0.f, 100.f);
+		Fixture.Player->SetActorLocation(TrainLocation); // 열차 점유 볼륨 안
+		AMetropiaTrainArea* Train = Fixture.World->SpawnActor<AMetropiaTrainArea>(TrainLocation, FRotator::ZeroRotator);
+		TestFalse(TEXT("Detection is on by default"), Train->bIgnorePlayerTriggers);
+
+		Train->OnBackCharacterTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		TestTrue(TEXT("Back entry trigger detects the player"), Train->bInBackEntry);
+
+		Train->Tick(0.f);
+		TestTrue(TEXT("Occupancy detects the player"), Train->bInsideTrain);
+		TestTrue(TEXT("Boarding timer starts"), Fixture.World->GetTimerManager().IsTimerActive(Train->BackEntryTimer));
+
+		Train->OnFrontCharacterTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		Train->OnBackExitTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		Train->OnFrontExitTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		TestTrue(TEXT("Front entry trigger detects the player"), Train->bInFrontEntry);
+		TestTrue(TEXT("Back exit trigger detects the player"), Train->bInBackExit);
+		TestTrue(TEXT("Front exit trigger detects the player"), Train->bInFrontExit);
+
+		Train->bInBackExit = false; // 문 타이머 확인을 위해 Exit 상태만 되돌리고 다시 평가한다.
+		Train->RefreshDoorTimers();
+		TestTrue(TEXT("Boarding timer runs again"), Fixture.World->GetTimerManager().IsTimerActive(Train->BackEntryTimer));
+
+		Train->SetIgnorePlayerTriggers(true);
+		TestTrue(TEXT("Flag is on"), Train->bIgnorePlayerTriggers);
+		TestFalse(TEXT("Back entry state is cleared"), Train->bInBackEntry);
+		TestFalse(TEXT("Back exit state is cleared"), Train->bInBackExit);
+		TestFalse(TEXT("Front entry state is cleared"), Train->bInFrontEntry);
+		TestFalse(TEXT("Front exit state is cleared"), Train->bInFrontExit);
+		TestFalse(TEXT("Occupancy is cleared"), Train->bInsideTrain);
+		TestFalse(TEXT("Pending boarding timer is cancelled"), Fixture.World->GetTimerManager().IsTimerActive(Train->BackEntryTimer));
+
+		Train->OnBackCharacterTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		Train->OnFrontCharacterTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		Train->OnBackExitTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		Train->OnFrontExitTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		Train->Tick(0.f);
+		TestFalse(TEXT("Ignored back entry"), Train->bInBackEntry);
+		TestFalse(TEXT("Ignored front entry"), Train->bInFrontEntry);
+		TestFalse(TEXT("Ignored back exit"), Train->bInBackExit);
+		TestFalse(TEXT("Ignored front exit"), Train->bInFrontExit);
+		TestFalse(TEXT("Ignored occupancy"), Train->bInsideTrain);
+		TestFalse(TEXT("No boarding timer while ignoring"), Fixture.World->GetTimerManager().IsTimerActive(Train->BackEntryTimer));
+
+		Train->SetIgnorePlayerTriggers(false);
+		TestFalse(TEXT("Flag is off again"), Train->bIgnorePlayerTriggers);
+		TestTrue(TEXT("Player already inside is picked up again"), Train->bInsideTrain);
+	}
+
+	// 처음부터 플래그가 켜져 있는 열차는 플레이어가 지나가도 아무 상태도 바뀌지 않는다.
+	{
+		const FVector TrainLocation(50000.f, 0.f, 100.f);
+		Fixture.Player->SetActorLocation(TrainLocation);
+		AMetropiaTrainArea* Train = Fixture.World->SpawnActor<AMetropiaTrainArea>(TrainLocation, FRotator::ZeroRotator);
+		Train->bIgnorePlayerTriggers = true;
+
+		Train->OnBackCharacterTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		Train->OnFrontCharacterTriggerBeginOverlap(nullptr, Fixture.Player, nullptr, 0, false, Hit);
+		Train->Tick(0.f);
+		TestFalse(TEXT("Initially ignored back entry"), Train->bInBackEntry);
+		TestFalse(TEXT("Initially ignored front entry"), Train->bInFrontEntry);
+		TestFalse(TEXT("Initially ignored occupancy"), Train->bInsideTrain);
+		TestFalse(TEXT("Initially no boarding timer"), Fixture.World->GetTimerManager().IsTimerActive(Train->BackEntryTimer));
+		TestFalse(TEXT("Initially no alighting timer"), Fixture.World->GetTimerManager().IsTimerActive(Train->FrontEntryTimer));
+	}
 	return true;
 }
 

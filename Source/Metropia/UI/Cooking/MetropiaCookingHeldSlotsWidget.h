@@ -1,3 +1,8 @@
+﻿/*
+* [261028] 아이템 GameplayTag와 공통 DataAsset으로 주문·소지 슬롯 배경색 통일
+* @date 2026-10-28
+*/
+
 /*
 * [261026] 패널 크기를 74%로 축소(LayoutScale 0.6085 -> 0.45) (KAN-1064)
 * [261021] 머리 위 재료 소지 패널(3칸) 칸 채움 애니메이션 (KAN-1021, KAN-1022, KAN-1023)
@@ -13,6 +18,7 @@
 #include "MetropiaCookingHeldSlotsWidget.generated.h"
 
 class UTexture2D;
+class UMetropiaItemBackgroundColorDataAsset;
 
 // 패널에 넘기는 소지 아이템 하나. 소지 순서(먼저 집은 것부터)대로 넘긴다.
 struct FMetropiaHeldSlotItem
@@ -39,6 +45,8 @@ class METROPIA_API UMetropiaCookingHeldSlotsWidget : public UUserWidget
 public:
 	// 소지 목록이 바뀔 때마다 부른다. 칸 상태를 다시 계산하고, 바뀐 칸에서만 연출을 시작한다.
 	void SetHeldItems(const TArray<FMetropiaHeldSlotItem>& Items);
+
+	void SetItemBackgroundColors(UMetropiaItemBackgroundColorDataAsset* InColors);
 
 	// 위젯 컴포넌트 DrawSize로 쓸 패널 크기(LayoutScale 적용).
 	FVector2D GetPanelSize() const;
@@ -150,7 +158,7 @@ protected:
 	FLinearColor PanelInnerColor = FLinearColor(FColor(190, 190, 190));
 
 	UPROPERTY(EditDefaultsOnly, Category="HeldSlots|Color")
-	FLinearColor FilledSlotColor = FLinearColor(FColor(206, 206, 206));
+	TObjectPtr<UMetropiaItemBackgroundColorDataAsset> ItemBackgroundColors;
 
 	UPROPERTY(EditDefaultsOnly, Category="HeldSlots|Color")
 	FLinearColor DashColor = FLinearColor(FColor(20, 20, 20));
@@ -169,6 +177,8 @@ private:
 	struct FSlotState
 	{
 		TWeakObjectPtr<const UObject> Key;
+		FGameplayTag ItemType;
+		FGameplayTag RemovedItemType;
 		TObjectPtr<UTexture2D> Icon = nullptr;
 		bool bNori = false;
 		double FillTime = -1000.0;
@@ -181,6 +191,7 @@ private:
 	};
 
 	double GetNow() const;
+	FLinearColor GetItemBackgroundColor(FGameplayTag ItemType) const;
 	void RefreshActive(double Now, bool bDelay);
 	void PaintSlot(int32 Index, const FGeometry& Geometry, FSlateWindowElementList& Out, int32 LayerId, double Now) const;
 	void PaintDashedRect(const FGeometry& Geometry, FSlateWindowElementList& Out, int32 LayerId, const FVector2D& Pos,

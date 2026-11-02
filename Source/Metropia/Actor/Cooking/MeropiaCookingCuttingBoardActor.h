@@ -1,4 +1,12 @@
 /*
+* [261029] 영업 종료 시 도마 아이템과 썰기 진행도 및 완료 지연 초기화
+* @date 2026-10-29
+*/
+/*
+* [261028] 도마 포커스 하이라이트를 후처리 외곽선으로 교체하고 기존 스텐실 복원
+* @date 2026-10-28
+*/
+/*
 * [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
 * [261023] 컴포넌트 참조 카테고리를 Components로 정리
 * [261023] 도마 위에 놓이는 아이템 크기(PlacedItemScale) 설정 추가
@@ -220,6 +228,7 @@ private:
 	void HandleCustomerSpawnStart(float Duration);
 
 	// 영업이 끝나면 F 입력이 막히므로, 썰기 중이던 플레이어의 이동 잠금을 풀어 둔다. 도마 위 재료와 진행도는 그대로 둔다.
+	// [261029] 재료/진행도 보존을 종료 정리로 변경: 아이템 제거, Empty 전환, 완료 지연 취소 및 진행도 위젯 갱신.
 	UFUNCTION()
 	void HandleCustomerSpawnEnd();
 
@@ -234,6 +243,15 @@ private:
 	UFUNCTION()
 	void RefreshFocusHighlight();
 	void UnbindFocusedHeldComponent();
+	// [261028] FocusOverlayMaterial에는 스포너와 같은 후처리 MI를 지정한다.
+	void ClearFocusOutline();
+	struct FFocusDepthState
+	{
+		bool bRenderCustomDepth = false;
+		int32 StencilValue = 0;
+		uint8 StencilWriteMask = 0;
+	};
+	TMap<TWeakObjectPtr<UStaticMeshComponent>, FFocusDepthState> FocusDepthStates;
 
 	// 현재 이 도마를 포커스 중인 플레이어의 HeldComponent.
 	TWeakObjectPtr<UMeropiaCookingHeldItemComponent> FocusedHeldComponent;
@@ -258,6 +276,8 @@ private:
 	void SetState(EMeropiaCookingCuttingBoardState NewState);
 	void UpdateGuideIconVisibility();
 	void UpdateCuttingBoardGuideVisibility();
+	// 연타 안내가 떠 있는 동안 칼질하는 플레이어의 머리 위 재료 소지 패널을 숨긴다(KAN-1093).
+	void UpdateChopperHeldPanel();
 	void FlashCuttingBoardGuide();
 
 	// 안내 위젯에 키와 문장을 전달한다. WidgetClass가 지정되지 않았으면 아무것도 하지 않는다.

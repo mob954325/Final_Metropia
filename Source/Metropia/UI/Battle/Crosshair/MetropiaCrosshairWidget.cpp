@@ -1,4 +1,11 @@
 /*
+* [261029] 같은 명중 위젯은 중단하지 않고 애니메이션을 처음부터 재생
+* [261029] 정조준 상태에서 명중 위젯을 추가 회전
+* [261029] 새 명중마다 풀 위젯 연출을 처음부터 재생
+* [261029] 명중 위젯을 종류별로 풀링하고 하나만 표시
+* @date 2026-10-29
+*/
+/*
 * [260812] 장전 등 외부에서 조준선 아트를 강제하는 SetArtWidgetOverrideClass/GetCurrentArtWidget 추가
 */
 
@@ -41,23 +48,34 @@ void UMetropiaCrosshairWidget::PlayHitEffect(TSubclassOf<UUserWidget> InWidgetCl
 		return;
 	}
 
-	UMetropiaHitEffectWidget* HitEffectWidget = CreateWidget<UMetropiaHitEffectWidget>(GetOwningPlayer(), InWidgetClass);
+	for (const auto& Entry : HitEffectPool)
+	{
+		if (Entry.Key != InWidgetClass && IsValid(Entry.Value))
+		{
+			Entry.Value->StopPooledHitEffect();
+		}
+	}
+
+	TObjectPtr<UMetropiaHitEffectWidget>& HitEffectWidget = HitEffectPool.FindOrAdd(InWidgetClass);
 	if (!IsValid(HitEffectWidget))
 	{
-		return;
+		HitEffectWidget = CreateWidget<UMetropiaHitEffectWidget>(GetOwningPlayer(), InWidgetClass);
+		if (!IsValid(HitEffectWidget))
+		{
+			return;
+		}
+		HitEffectWidget->SetPooled(true);
+		if (UCanvasPanelSlot* HitEffectSlot = MainCanvas->AddChildToCanvas(HitEffectWidget))
+		{
+			HitEffectSlot->SetAnchors(FAnchors(0.5f, 0.5f, 0.5f, 0.5f));
+			HitEffectSlot->SetAlignment(FVector2D(0.5f, 0.5f));
+			HitEffectSlot->SetAutoSize(true);
+			HitEffectSlot->SetPosition(FVector2D::ZeroVector);
+		}
 	}
-
-	// 소유 액터 미주입 → 애니 종료 시 위젯이 스스로 RemoveFromParent 한다.
-	HitEffectWidget->SetHitAnimationName(InAnimationName);
-
-	// 메인 캔버스 중앙 정렬: 앵커·정렬 중앙, 위치 0, 자동 크기.
-	if (UCanvasPanelSlot* HitEffectSlot = MainCanvas->AddChildToCanvas(HitEffectWidget))
-	{
-		HitEffectSlot->SetAnchors(FAnchors(0.5f, 0.5f, 0.5f, 0.5f));
-		HitEffectSlot->SetAlignment(FVector2D(0.5f, 0.5f));
-		HitEffectSlot->SetAutoSize(true);
-		HitEffectSlot->SetPosition(FVector2D::ZeroVector);
-	}
+	const UAbilitySystemComponent* AimASC = AimTagAbilitySystemComponent.Get();
+	HitEffectWidget->SetRenderTransformAngle(AimASC && AimASC->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Aiming) ? 45.0f : 0.0f);
+	HitEffectWidget->PlayPooledHitEffect();
 }
 
 void UMetropiaCrosshairWidget::SetArtWidgetOverrideClass(TSubclassOf<UUserWidget> InOverrideClass)
@@ -393,10 +411,23 @@ void UMetropiaCrosshairWidget::UnregisterAimTagEvent()
 
 	AimTagAbilitySystemComponent.Reset();
 	AimTagDelegateHandle.Reset();
+	ApplyHitEffectAimRotation(false);
+}
+
+void UMetropiaCrosshairWidget::ApplyHitEffectAimRotation(bool bIsAiming)
+{
+	for (const auto& Entry : HitEffectPool)
+	{
+		if (IsValid(Entry.Value))
+		{
+			Entry.Value->SetRenderTransformAngle(bIsAiming ? 45.0f : 0.0f);
+		}
+	}
 }
 
 void UMetropiaCrosshairWidget::OnAimingTagChanged(const FGameplayTag Tag, int32 NewCount)
 {
+	ApplyHitEffectAimRotation(NewCount > 0);
 	if (!Animation_Aim)
 	{
 		return;

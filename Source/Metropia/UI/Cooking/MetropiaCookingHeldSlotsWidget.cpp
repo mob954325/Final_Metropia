@@ -1,3 +1,8 @@
+﻿/*
+* [261028] 아이템 GameplayTag와 공통 DataAsset으로 주문·소지 슬롯 배경색 통일
+* @date 2026-10-28
+*/
+
 /*
 * [261021] 머리 위 재료 소지 패널(3칸) 칸 채움 애니메이션 (KAN-1021, KAN-1022, KAN-1023)
 * @date 2026-10-21
@@ -9,6 +14,7 @@
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "MetropiaItemBackgroundColorDataAsset.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/AppStyle.h"
 
@@ -46,6 +52,17 @@ void UMetropiaCookingHeldSlotsWidget::NativeConstruct()
 	{
 		RefreshActive(GetNow(), false);
 	}
+}
+
+void UMetropiaCookingHeldSlotsWidget::SetItemBackgroundColors(UMetropiaItemBackgroundColorDataAsset* InColors)
+{
+	ItemBackgroundColors = InColors;
+	InvalidateLayoutAndVolatility();
+}
+
+FLinearColor UMetropiaCookingHeldSlotsWidget::GetItemBackgroundColor(const FGameplayTag ItemType) const
+{
+	return IsValid(ItemBackgroundColors) ? ItemBackgroundColors->GetBackgroundColor(ItemType) : FLinearColor::White;
 }
 
 FVector2D UMetropiaCookingHeldSlotsWidget::GetPanelSize() const
@@ -100,6 +117,8 @@ void UMetropiaCookingHeldSlotsWidget::SetHeldItems(const TArray<FMetropiaHeldSlo
 		if (!bStillHeld)
 		{
 			SlotState.RemovedIcon = bAnimate ? SlotState.Icon : nullptr;
+			SlotState.RemovedItemType = SlotState.ItemType;
+			SlotState.ItemType = FGameplayTag();
 			SlotState.RemoveTime = Now;
 			SlotState.Key.Reset();
 			SlotState.Icon = nullptr;
@@ -141,10 +160,12 @@ void UMetropiaCookingHeldSlotsWidget::SetHeldItems(const TArray<FMetropiaHeldSlo
 
 		FSlotState& SlotState = Slots[Target];
 		SlotState.Key = Item.Key;
+		SlotState.ItemType = Item.ItemType;
 		SlotState.Icon = Item.Icon;
 		SlotState.bNori = bNori;
 		SlotState.FillTime = bAnimate ? Now : -1000.0;
 		SlotState.RemovedIcon = nullptr;
+		SlotState.RemovedItemType = FGameplayTag();
 		SlotState.bActive = false; // 채워지는 순간 회전은 즉시 꺼진다
 		bFilledAny = true;
 	}
@@ -231,7 +252,7 @@ void UMetropiaCookingHeldSlotsWidget::PaintSlot(const int32 Index, const FGeomet
 	{
 		const double Elapsed = Now - SlotState.FillTime;
 		const float Flash = FMath::Clamp(1.f - static_cast<float>(Elapsed / FMath::Max(FillFlashTime, KINDA_SMALL_NUMBER)), 0.f, 1.f);
-		PaintBox(Geometry, Out, LayerId, Pos, Size, FilledSlotColor);
+		PaintBox(Geometry, Out, LayerId, Pos, Size, GetItemBackgroundColor(SlotState.ItemType));
 		PaintSolidRect(Geometry, Out, LayerId + 2, Pos, Size, (FilledBorderWidth + 2.f * Flash) * S,
 			FMath::Lerp(FilledBorderColor, FlashColor, Flash));
 
@@ -261,7 +282,7 @@ void UMetropiaCookingHeldSlotsWidget::PaintSlot(const int32 Index, const FGeomet
 	const float RemoveFade = FMath::Clamp(1.f - static_cast<float>((Now - SlotState.RemoveTime) / FMath::Max(RemoveFadeTime, KINDA_SMALL_NUMBER)), 0.f, 1.f);
 	if (SlotState.RemovedIcon && RemoveFade > 0.f)
 	{
-		FLinearColor Fill = FilledSlotColor;
+		FLinearColor Fill = GetItemBackgroundColor(SlotState.RemovedItemType);
 		Fill.A *= RemoveFade;
 		PaintBox(Geometry, Out, LayerId, Pos, Size, Fill);
 		PaintIcon(Geometry, Out, LayerId + 1, SlotState.RemovedIcon, Center, IconSize, RemoveFade);

@@ -3,6 +3,7 @@
 * [260915] 런타임 모듈의 Animation Modifier 의존성 분리
 * [261002] 결과창 영상 재생용 MediaAssets 의존성 추가
 * [261027] 배경 손님 Detour Crowd용 AIModule 의존성 명시
+* [261030] 손님 리타게팅 테스트용 IKRig 의존성 추가
 * @date 2026-10-02
 */
 
@@ -55,6 +56,7 @@ public class Metropia : ModuleRules
 			"Niagara",
 			"RenderCore",
 			"AnimGraphRuntime",
+			"IKRig", // 손님 리타게팅 테스트 액터가 IK Retargeter를 런타임에 실행 ( 261030 )
 			"NakamaUnreal",
 			"Json",
 			"JsonUtilities",

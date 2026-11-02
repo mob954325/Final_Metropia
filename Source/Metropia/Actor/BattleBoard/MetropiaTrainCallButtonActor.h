@@ -1,4 +1,6 @@
 /*
+* [261029] 자동 도착 액터(AutoArrival)를 지정하면 호출과 동시에 몬스터 열차를 움직이고, 웨이브와 열차 몬스터를 모두 처치해야 TargetTrain이 도착
+* [261029] TargetTrain 도착 시점에 스크린도어를 여는 옵션(bOpenScreenDoorOnArrival) 추가
 * [261026] 지하철 호출 안내를 엘리베이터와 같은 탈출 타이머 박스에 표시(KAN-1057)
 * [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
 * [261023] 컴포넌트 참조 카테고리를 Components로 정리
@@ -30,6 +32,7 @@ class ALevelSequenceActor;
 class ULevelSequencePlayer;
 class AMetropiaEnemySpawnerActor;
 class AMetropiaTrainArea;
+class AMetropiaTrainAutoArrivalActor;
 class UMetropiaEscapeTimerWidget;
 /**
  * @brief TrainArea 엑터를 부르는 함수로 일정 시간 후 TrainArea가 온다.
@@ -56,6 +59,22 @@ public:
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Train")
 	TObjectPtr<AMetropiaEnemySpawnerActor> WaveSpawner;
+
+	// 지정하면 호출하는 순간 AutoArrival->StartAutoArrival()을 함께 실행한다. (몬스터 열차가 바로 움직이고 열차 안 몬스터가 소환된다.)
+	// 이 버튼의 열차(TargetTrain)는 웨이브 전멸과 AutoArrival 몬스터 처치(OnPassengersCleared)를 모두 기다린 뒤 도착한다.
+	// AutoArrival의 TargetTrain은 이 버튼의 TargetTrain과 다른 열차여야 한다. 비어 있거나 같으면 경고 후 AutoArrival을 무시한다.
+	// 비우면 기존처럼 웨이브 전멸만 기다린다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Train")
+	TObjectPtr<AMetropiaTrainAutoArrivalActor> AutoArrival;
+
+	// 호출 후 이 시간(초)이 지나도 AutoArrival 몬스터를 다 처치하지 못하면 처치한 것으로 보고 열차를 부른다.
+	// 몬스터가 닿지 못하는 곳에 갇혀 호출이 끝나지 않는 상황을 막는다. 0이면 제한 없이 기다린다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Train|Wave", meta = (ClampMin = "0.0", Units = "s"))
+	float PassengerClearTimeout = 0.f;
+
+	// true면 스크린도어를 DoorOpenDelay 타이머가 아니라 TargetTrain이 승강장에 도착해 문이 열리는 순간에 연다. (PlayTrainLight(false) + PlayTrainOpen(false))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Train|Wave")
+	bool bOpenScreenDoorOnArrival = false;
 
 	// 레벨에 배치한 대기 연출 시퀀스를 지정한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "Train|Sequence")
@@ -130,12 +149,37 @@ private:
 	TObjectPtr<AMetropiaEnemySpawnerActor> BoundWaveSpawner;
 
 	bool bCallStarted = false;
-	bool bWaveCompleted = false;
+	bool bWaveCompleted = false; // 웨이브와 몬스터 열차 조건이 모두 충족돼 열차를 부르는 절차를 시작했는지
 	bool bCallFailed = false;
+
+	// 열차를 부르는 조건. 둘 다 참이 되면 TryCompleteCall이 열차를 부르는 절차를 시작한다.
+	bool bWaveCleared = false;
+	bool bPassengersCleared = false;
+
+	// AutoArrival이 지정돼 있고 쓸 수 있으면(TargetTrain이 있고 이 버튼의 열차와 다르면) 돌려준다. 아니면 경고 후 nullptr
+	AMetropiaTrainAutoArrivalActor* GetUsableAutoArrival();
+	void StartPassengerTrain(AMetropiaTrainAutoArrivalActor* PassengerTrain);
+	void UnbindAutoArrival();
+	void TryCompleteCall();
+
+	UFUNCTION()
+	void OnPassengersCleared();
+
+	UFUNCTION()
+	void OnPassengerClearTimeout();
+
+	// bOpenScreenDoorOnArrival: TargetTrain 도착 시 스크린도어를 연다.
+	UFUNCTION()
+	void OnTargetTrainArrived();
+	void UnbindTrainArrival();
+
+	UPROPERTY(Transient)
+	TObjectPtr<AMetropiaTrainAutoArrivalActor> BoundAutoArrival;
 
 	void DoorSequenceTimerEnd();
 	void OnWaveCompleteTimerEnd();
 
 	FTimerHandle WaveCompleteTimerHandle;
 	FTimerHandle DoorSequenceTimerHandle;
+	FTimerHandle PassengerClearTimerHandle;
 };

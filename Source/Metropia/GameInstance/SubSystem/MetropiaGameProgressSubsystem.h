@@ -1,7 +1,9 @@
 /*
+* [261028] 소지금 변경 시 공통 알림 추가
 * [261014] 튜토리얼 서브시스템의 완료 ID 기록 기능(Is/Mark/Reset…ProgressCompleted)을 이관
 */
 // @date 2026-10-14
+// @date 2026-10-28
 #pragma once
 
 #include "CoreMinimal.h"
@@ -19,6 +21,10 @@ class METROPIA_API UMetropiaGameProgressSubsystem : public UGameInstanceSubsyste
 	GENERATED_BODY()
 
 public:
+	// 레벨과 관계없이 소지금이 실제로 바뀌면 UI에 알린다.
+	DECLARE_MULTICAST_DELEGATE(FOnMoneyChanged);
+	FOnMoneyChanged OnMoneyChanged;
+
 	UFUNCTION(BlueprintPure, Category="Metropia|Progress")
 	int32 GetMoney() const { return Money; }
 
@@ -31,6 +37,19 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Metropia|Progress")
 	bool IsGameCompleted() const { return bGameCompleted; }
+
+	UFUNCTION(BlueprintPure, Category="Metropia|Progress")
+	bool IsAdditionalGoalProcessed() const { return bAdditionalGoalProcessed; }
+
+	UFUNCTION(BlueprintPure, Category="Metropia|Progress")
+	bool IsAdditionalGoalPending() const { return bAdditionalGoalPending; }
+
+	void MarkAdditionalGoalPending() { if (!bAdditionalGoalProcessed) { bAdditionalGoalPending = true; } }
+	void MarkAdditionalGoalProcessed() { bAdditionalGoalPending = false; bAdditionalGoalProcessed = true; }
+
+	// 같은 레벨에서 새 게임을 시작할 때 가게 외형도 초기화하도록 알린다.
+	DECLARE_MULTICAST_DELEGATE(FOnProgressReset);
+	FOnProgressReset OnProgressReset;
 
 	// 새 게임을 시작할 때만 호출하며 일반 레벨 전환에서는 초기화하지 않는다.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Progress")
@@ -74,4 +93,11 @@ private:
 
 	UPROPERTY(Transient)
 	int32 CookingLevelVisitCount = 0;
+
+	// 추가 목표 연출 처리 기록은 레벨 이동 동안 유지하고 새 게임에서 초기화한다.
+	UPROPERTY(Transient)
+	bool bAdditionalGoalProcessed = false;
+
+	UPROPERTY(Transient)
+	bool bAdditionalGoalPending = false;
 };
