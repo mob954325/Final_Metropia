@@ -51,7 +51,6 @@
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
 #include "Metropia/Components/Cooking/MeropiaCookingProgressWidgetComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
-#include "Metropia/Player/Cooking/MeropiaCookingPlayerController.h"
 #include "Metropia/Audio/MetropiaCookingSoundIds.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/UI/Cooking/WorldIconWidget.h"
@@ -179,8 +178,10 @@ void AMeropiaCookingCuttingBoardActor::UpdateChopperHeldPanel()
 	// 조건은 연타 안내 표시와 같다. 장사가 끝나 안내가 꺼지면 패널도 돌아온다.
 	if (AMeropiaCookingLevelCharacter* Chopper = LockedChopper.Get())
 	{
-		Chopper->SetHeldPanelHiddenForChopping(State == EMeropiaCookingCuttingBoardState::IngredientPlaced
-			&& IsValid(PlacedItemActor) && IsInteractionAllowed());
+		// 마지막 타격 뒤 지연(Finishing) 동안에도 손은 비어 있고 이동 잠금이 유지되므로, 빈 패널이 잠깐 뜨지 않게 계속 숨긴다.
+		const bool bChopping = State == EMeropiaCookingCuttingBoardState::IngredientPlaced
+			|| State == EMeropiaCookingCuttingBoardState::Finishing;
+		Chopper->SetHeldPanelHiddenForChopping(bChopping && IsValid(PlacedItemActor) && IsInteractionAllowed());
 	}
 }
 

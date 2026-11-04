@@ -1,4 +1,11 @@
 /*
+* [261029] 조준점이 MinAimDistance 원 안이어도 몸이 커서 쪽으로 돌도록 방향 유지를 몸 중심 바로 위(ScreenAimHoldDistance)로 한정
+* @date 2026-10-29
+* [261028] 조준점과 탄 방향 불일치로 고정 조준 기준 변경 취소, 기존 실제 총구 기준 복원
+* [261028] 실제 총구 대신 캐릭터 고정 기준으로 조준 방향을 계산하여 팔 IK 결과의 되먹임 차단
+* [261028] 근접 조준 각도 블렌드가 떨림 범위를 넓혀 해당 변경을 취소하고 기존 25도 전환 복원
+* [261028] 근접 조준의 25도 방향 전환을 15~25도 연속 블렌드로 변경해 팔과 총의 경계 튐 완화
+* @date 2026-10-28
 * [261027] 조준 카메라 밀기 제거, 조준과 무관하게 커서 쪽으로 따라가는 카메라와 조준 FOV 줌 추가(KAN-1086)
 * [261027] 조준점 밀어내기 원(MinAimDistance) 안에서는 마지막 방향 조준을 유지하고, 원 밖으로 나가면 바로 그쪽으로 조준(KAN-1074)
 * [260929] 사망 연출 컨트롤러 타입을 CombatDeathEffectController로 변경
@@ -1403,9 +1410,9 @@ bool AMetropiaCharacter::GetScreenAimDirection(const FVector& MuzzleLocation, co
 	FVector BodyDirection = ScreenPoint - GetActorLocation();
 	BodyDirection.Z = 0.f;
 	const float HoldRadius = ScreenAimHoldDistance;
-	// 커서가 MinAimDistance 원 안이면 방향을 정할 수 있어도 마지막 방향을 붙잡는다. 원 안에서 커서가 몸을 지나도
-	// 조준이 반대로 획 돌지 않는다. 호출 직전에 GetMouseAimTargetLocation이 원 안 여부를 갱신한다. ( 261027 : KAN-1074 )
-	const bool bHold = BodyDirection.Size() < HoldRadius || bCursorInsideMinAim;
+	// MinAimDistance 원 안이어도 몸은 커서 쪽으로 돈다. 커서가 몸 중심 바로 위(HoldRadius 안)일 때만 붙잡는다.
+	// 원 안 전체를 붙잡으면 커서가 가까울 때 몸이 전혀 돌지 않았다. 몸을 지날 때는 아래 초당 540도 회전으로 넘어간다. ( 261029 )
+	const bool bHold = BodyDirection.Size() < HoldRadius;
 	if (bHold)
 	{
 		// 조준 중이 아니면 지금 정면을 붙잡는다. 원 안에서 우클릭해도 몸이 돌지 않는다. ( 261027 : KAN-1074 )
@@ -1935,10 +1942,10 @@ bool AMetropiaCharacter::GetMouseAimTargetLocation(
 	const float EnterRadius = FMath::Max(MinAimDistance - FMath::Max(MinAimDistanceHysteresis, 0.f), 0.f);
 	bCursorInsideMinAim = MinAimDistance > 0.f && UnpushedCursorDistance < (bWasInsideMinAim ? MinAimDistance : EnterRadius);
 
-	// 원 안에서 붙잡을 방향 ( 261027 : KAN-1074 )
-	// - 조준 중에 밖에서 들어오면: 원 밖에서 마지막으로 겨누던 커서 방향. 몸 정면은 아직 돌아오는 중일 수 있어 쓰지 않는다.
-	// - 조준 중이 아니면: 지금 캐릭터 정면. 이동 방향을 보던 몸이 원 안에서 우클릭(조준)해도 돌지 않는다.
-	if (!bCursorInsideMinAim)
+	// 원 안에서 밀어낼 방향 ( 261027 : KAN-1074 )
+	// - 커서가 몸 중심 바로 위(ScreenAimHoldDistance 안)가 아니면: 원 안이어도 지금 커서 방향. 몸이 커서 쪽으로 돈다. ( 261029 )
+	// - 몸 중심 바로 위이고 조준 중이 아니면: 지금 캐릭터 정면. 조준 중이면 마지막 커서 방향을 유지한다.
+	if (!bCursorInsideMinAim || UnpushedCursorDistance >= ScreenAimHoldDistance)
 	{
 		const FVector OutsideDirection = FVector(CursorLocation.X - GetActorLocation().X, CursorLocation.Y - GetActorLocation().Y, 0.f).GetSafeNormal();
 		if (!OutsideDirection.IsNearlyZero())

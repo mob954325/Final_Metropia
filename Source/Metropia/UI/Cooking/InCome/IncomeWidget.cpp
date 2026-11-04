@@ -1,4 +1,7 @@
 /*
+* [261103] 소지금 감소 시 증가와 같은 연출을 LossColor(빨강)/"-N" 문구/LossSoundId로 재생
+*/
+/*
 * [261001] 미니게임 시작 상태에 따라 편집 가능한 라벨 문구 적용
 * @date 2026-10-01
 * [260922] WBP_IncomeWidget C++ 부모 클래스 신규 작성: Is Variable 컴포넌트 BindWidget 노출
@@ -183,10 +186,12 @@ void UIncomeWidget::DisplayAmount()
 	}
 }
 
-void UIncomeWidget::SetMoneyAmount(int32 Amount, bool bInMiniGameStarted, int32 PositiveGain)
+void UIncomeWidget::SetMoneyAmount(int32 Amount, bool bInMiniGameStarted, int32 Delta)
 {
 	EnsureFeedbackWidgets();
-	const bool bReward = bHasMoney && bMiniGameStarted && bInMiniGameStarted && PositiveGain > 0 && Amount > TargetMoney;
+	const bool bReward = bHasMoney && bMiniGameStarted && bInMiniGameStarted && Delta > 0 && Amount > TargetMoney;
+	// A deduction (e.g. the shop wall change) happens outside a round, so it ignores the mini-game state.
+	const bool bDeduction = bHasMoney && Delta < 0 && Amount < TargetMoney;
 	if (bHasMoney && bMiniGameStarted == bInMiniGameStarted && Amount == TargetMoney)
 	{
 		return; // Repeated refreshes must not restart or cancel an in-flight reward.
@@ -195,12 +200,14 @@ void UIncomeWidget::SetMoneyAmount(int32 Amount, bool bInMiniGameStarted, int32 
 	bHasMoney = true;
 	TargetMoney = Amount;
 	UpdateLabel();
-	if (!bReward || !Text_Gain)
+	if (!(bReward || bDeduction) || !Text_Gain)
 	{
 		FinishFeedback();
 		return;
 	}
 	// This is display-only: never add Delta to a balance, or to the interpolation target.
+	bDeductionFeedback = bDeduction;
+	ActiveFeedbackColor = bDeduction ? LossColor : GainColor;
 	CountStartMoney = DisplayedMoney;
 	FeedbackElapsed = 0.f;
 	bCountCompleted = false;
@@ -211,8 +218,13 @@ void UIncomeWidget::SetMoneyAmount(int32 Amount, bool bInMiniGameStarted, int32 
 	FlushAnimations();
 	RestoreValueAppearance();
 	Text_Value->SetRenderTransformPivot(FVector2D(.5f));
-	Text_Value->SetColorAndOpacity(GainColor);
-	Text_Gain->SetText(FText::Format(NSLOCTEXT("CookingIncome", "GainFormat", "+{0}"), FText::AsNumber(PositiveGain)));
+	Text_Value->SetColorAndOpacity(ActiveFeedbackColor);
+	Text_Gain->SetColorAndOpacity(ActiveFeedbackColor);
+	Text_Sparkle->SetColorAndOpacity(ActiveFeedbackColor);
+	const int64 AbsDelta = FMath::Abs(static_cast<int64>(Delta));
+	Text_Gain->SetText(bDeduction
+		? FText::Format(NSLOCTEXT("CookingIncome", "LossFormat", "-{0}"), FText::AsNumber(AbsDelta))
+		: FText::Format(NSLOCTEXT("CookingIncome", "GainFormat", "+{0}"), FText::AsNumber(AbsDelta)));
 	Text_Gain->SetRenderOpacity(0.f);
 	Text_Gain->SetRenderTransform(FWidgetTransform());
 	UpdateFeedbackPosition();
@@ -239,15 +251,16 @@ void UIncomeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		DisplayedMoney = TargetMoney;
 		DisplayAmount();
 		PlayAnimation(Animation_ValuePulse);
-		if (!CompletionSoundId.IsNone() && GetWorld() && !IsDesignTime())
+		const FName SoundId = bDeductionFeedback ? LossSoundId : CompletionSoundId;
+		if (!SoundId.IsNone() && GetWorld() && !IsDesignTime())
 		{
-			UMetropiaSoundFunctionLibrary::PlaySFX(this, CompletionSoundId, FVector::ZeroVector, .55f);
+			UMetropiaSoundFunctionLibrary::PlaySFX(this, SoundId, FVector::ZeroVector, .55f);
 		}
 	}
 	if (bCountCompleted)
 	{
 		const float Fade = FMath::Clamp((FeedbackElapsed - CountDelay - CountDuration) / PulseDuration, 0.f, 1.f);
-		Text_Value->SetColorAndOpacity(FMath::Lerp(GainColor, DefaultValueColor.GetSpecifiedColor(), Fade));
+		Text_Value->SetColorAndOpacity(FMath::Lerp(ActiveFeedbackColor, DefaultValueColor.GetSpecifiedColor(), Fade));
 	}
 	if (FeedbackElapsed >= Lifetime)
 	{

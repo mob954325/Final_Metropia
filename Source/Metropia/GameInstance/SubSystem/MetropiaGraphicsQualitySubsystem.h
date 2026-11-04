@@ -1,3 +1,11 @@
+﻿/*
+* [261102] 시야거리·식생 제거, AA 방식 선택 및 아이콘 탭 지원
+* @date 2026-11-02
+*/
+/*
+* [261030] 고급 그래픽 옵션 및 일반/고급 탭 연결
+* @date 2026-10-30
+*/
 /*
 * [261019] 내장 그래픽에서 60fps가 나오도록 그래픽 품질을 자동으로 맞추는 서브시스템
 */
@@ -29,6 +37,10 @@ class METROPIA_API UMetropiaGraphicsQualitySubsystem : public UGameInstanceSubsy
 public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
+	void UseManualGraphicsSettings();
+	static int32 GetAntiAliasingMethod();
+	static bool IsAntiAliasingMethodSupported(int32 Method);
+	void SetAntiAliasingMethod(int32 Method);
 
 	// 내장 그래픽 프리셋을 적용할지. 월드 없이 테스트한다.
 	static bool ShouldApplyIntegratedPreset(bool bIsIntegratedGPU, bool bEnabledByCVar);

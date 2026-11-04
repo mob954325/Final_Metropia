@@ -1,4 +1,8 @@
 /*
+* [261103] 추가 목표 연출(벽 교체) 처리 시 소지금에서 AdditionalTargetMoney를 한 번 차감(ChargeAdditionalGoalCost)
+* [261103] 두 번째 방문부터 영업 종료 전까지 RevisitExitBlockingVolume으로 엘리베이터 진입 차단(UpdateRevisitExitBlocking)
+*/
+/*
 * [261027] 결과창·종료 연출 중 영업 안내 표시를 차단하고 포커스 해제 반영
 * [261027] 영업 안내 숨김 전에 애니메이션 정지·복원 처리
 * @date 2026-10-27
@@ -122,6 +126,7 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 	const bool bLaterVisit = IsValid(ProgressSubsystem) && ProgressSubsystem->GetCookingLevelVisitCount() > 1;
 	// 셔터가 활성화된 채 시작하면 플레이어를 셔터 지점으로 옮긴다. 폰이 아직 없을 수 있어 다음 프레임에 옮긴다.
 	const bool bShuttersActiveAtStart = !bGameClearPending && !bAdditionalGoalPending && !bSkipFirstVisitRestriction && !bLaterVisit;
+	UpdateRevisitExitBlocking();
 	SetShuttersActive(bShuttersActiveAtStart);
 	if (bShuttersActiveAtStart)
 	{
@@ -157,6 +162,10 @@ void AMetropiaCookingCustomerSpawner::EndPlay(const EEndPlayReason::Type EndPlay
 	if (IsValid(GoalBlockingActor))
 	{
 		GoalBlockingActor->SetActorEnableCollision(false);
+	}
+	if (IsValid(RevisitExitBlockingVolume))
+	{
+		RevisitExitBlockingVolume->SetActorEnableCollision(false);
 	}
 	StopExitSequence();
 	Super::EndPlay(EndPlayReason);
@@ -259,6 +268,23 @@ void AMetropiaCookingCustomerSpawner::UpdateGoalBlocking()
 		// 일반 종료 연출은 차단하지 않고, 두 목표를 연속 재생할 때는 마지막까지 유지한다.
 		GoalBlockingActor->SetActorEnableCollision(bAdditionalGoalPending || bGameClearPending || bAdditionalGoalSequencePlaying);
 	}
+}
+
+void AMetropiaCookingCustomerSpawner::UpdateRevisitExitBlocking()
+{
+	if (!IsValid(RevisitExitBlockingVolume))
+	{
+		return;
+	}
+
+	// GameInstance가 없는 월드(자동화 테스트 등)나 방문 기록 전에는 첫 방문처럼 막지 않는다.
+	UGameInstance* OwningGameInstance = GetGameInstance();
+	const UMetropiaGameProgressSubsystem* ProgressSubsystem = IsValid(OwningGameInstance)
+		? OwningGameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>() : nullptr;
+	const bool bLaterVisit = IsValid(ProgressSubsystem) && ProgressSubsystem->GetCookingLevelVisitCount() > 1;
+
+	// 볼륨의 기존 충돌 프로필은 유지하고 액터 충돌만 켜고 끈다.
+	RevisitExitBlockingVolume->SetActorEnableCollision(bLaterVisit && !bCookingEndedThisVisit);
 }
 
 void AMetropiaCookingCustomerSpawner::SetRoundBlockingEnabled(bool bEnabled)
@@ -977,6 +1003,7 @@ void AMetropiaCookingCustomerSpawner::HandleProgressReset()
 	bAdditionalGoalPending = false;
 	bCookingEndedThisVisit = false;
 	UpdateGoalBlocking();
+	UpdateRevisitExitBlocking();
 	for (const FMetropiaGoalMaterialState& State : OriginalGoalMaterials)
 	{
 		if (IsValid(State.Mesh))
@@ -997,9 +1024,28 @@ void AMetropiaCookingCustomerSpawner::MarkAdditionalGoalProcessed()
 	{
 		if (UMetropiaGameProgressSubsystem* Progress = Instance->GetSubsystem<UMetropiaGameProgressSubsystem>())
 		{
+			// 벽 교체 비용은 게임당 한 번만 낸다. 처리 완료 기록이 있으면 중복 호출이므로 차감하지 않는다.
+			if (!Progress->IsAdditionalGoalProcessed())
+			{
+				ChargeAdditionalGoalCost();
+			}
 			Progress->MarkAdditionalGoalProcessed();
 		}
 	}
+}
+
+void AMetropiaCookingCustomerSpawner::ChargeAdditionalGoalCost()
+{
+	UWorld* World = GetWorld();
+	AMeropiaCookingGameMode* GameMode = World ? World->GetAuthGameMode<AMeropiaCookingGameMode>() : nullptr;
+	if (!IsValid(GameMode))
+	{
+		return;
+	}
+
+	// 연출을 기다리는 동안 소지금을 써서 부족해졌어도 이미 달성한 목표이므로 0원까지만 차감한다.
+	// SetMoney로 바꿔야 OnMoneyChanged가 방송되어 소지금 UI가 갱신된다.
+	GameMode->SetMoney(FMath::Max(0, GameMode->GetMoney() - GameMode->GetAdditionalTargetMoney()));
 }
 
 void AMetropiaCookingCustomerSpawner::PlayNextExitSequence()
@@ -1112,6 +1158,7 @@ void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 	// 남은 손님을 제거할 때 스폰이 다시 예약되지 않도록 먼저 라운드를 종료한다.
 	bRoundActive = false;
 	bCookingEndedThisVisit = true;
+	UpdateRevisitExitBlocking();
 	NotifyLaneMove(false);
 	DespawnAll();
 	ClearTable();

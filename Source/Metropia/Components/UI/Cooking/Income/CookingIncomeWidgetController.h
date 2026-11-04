@@ -1,4 +1,5 @@
 /*
+* [261103] UpdateMoneyText 인자를 부호 있는 Delta로 변경(감소 연출 전달)
 * [260922] GameMode Money 구독 후 IncomeWidget에 반영하는 로직 구현
 * [260922] 캐싱 오브젝트를 TWeakObjectPtr로 변경
 * [260922] 별도 위젯 생성 대신 CookingMainWidget BindWidget 제어로 변경
@@ -54,7 +55,7 @@ private:
 	void HandleCustomerSpawnEnd();
 
 	void TryBindCustomerSpawner();
-	void UpdateMoneyText(int32 NewMoney, int32 PositiveGain = 0);
+	void UpdateMoneyText(int32 NewMoney, int32 Delta = 0);
 	void ApplyCurrentMoney();
 	int32 GetTotalMoney() const;
 	UCookingMainWidget* GetCookingMainWidget();

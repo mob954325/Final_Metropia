@@ -1,9 +1,11 @@
 /*
+* [261103] 완료 ID까지 모두 초기화하는 ResetAllProgress 추가
 * [261028] 소지금 변경 시 공통 알림 추가
 * [261014] 튜토리얼 서브시스템의 완료 ID 기록 기능(Is/Mark/Reset…ProgressCompleted)을 이관
 */
 // @date 2026-10-14
 // @date 2026-10-28
+// @date 2026-11-03
 #pragma once
 
 #include "CoreMinimal.h"
@@ -54,6 +56,10 @@ public:
 	// 새 게임을 시작할 때만 호출하며 일반 레벨 전환에서는 초기화하지 않는다.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Progress")
 	void ResetProgress();
+
+	// [261103] ResetProgress에 더해 완료한 진행 ID까지 비운다. 인트로 메뉴 진입처럼 모든 진행 정보를 처음으로 되돌릴 때 사용한다.
+	UFUNCTION(BlueprintCallable, Category="Metropia|Progress")
+	void ResetAllProgress();
 
 	// 요리 게임모드가 시작될 때 방문을 기록한다.
 	void RegisterCookingLevelVisit();

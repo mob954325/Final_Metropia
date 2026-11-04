@@ -28,6 +28,7 @@
 #include "Widgets/Composite/Inv_Leaf_LabeledValue.h"
 #include "Widgets/Composite/Inv_Leaf_Text.h"
 #include "Widgets/ItemDescription/Inv_ItemDescription.h"
+#include "Widgets/ItemDescription/Inv_TooltipViewport.h"
 #include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
 #include "Metropia/UI/Battle/BattleMainWidget.h"
@@ -948,42 +949,13 @@ void UMetropiaUpgradeSpatial::SetHoveredItemDescriptionSizeAndPosition(UInv_Item
 		return;
 	}
 
-	FVector2D DescriptionSize = Description->GetBoxSize();
-	if (DescriptionSize.X <= 1.0f || DescriptionSize.Y <= 1.0f)
-	{
-		DescriptionSize = Description->GetDesiredSize();
-	}
-
-	if (DescriptionSize.X <= 1.0f || DescriptionSize.Y <= 1.0f)
-	{
-		DescriptionSize = FVector2D(420.0f, 260.0f);
-	}
-
-	const FVector2D ViewportSize = UWidgetLayoutLibrary::GetViewportSize(this);
-	const FVector2D MousePosition = UWidgetLayoutLibrary::GetMousePositionOnViewport(this);
-	const float PaddingValue = HoveredItemDescriptionViewportPadding;
-
-	FVector2D DesiredPosition = MousePosition + HoveredItemDescriptionRightSideOffset;
-
-	if (bFlipHoveredItemDescriptionVertically &&
-		DesiredPosition.Y + DescriptionSize.Y + PaddingValue > ViewportSize.Y)
-	{
-		DesiredPosition.Y = MousePosition.Y - DescriptionSize.Y - HoveredItemDescriptionRightSideOffset.Y;
-	}
-
-	if (bFlipHoveredItemDescriptionHorizontally &&
-		DesiredPosition.X + DescriptionSize.X + PaddingValue > ViewportSize.X)
-	{
-		DesiredPosition.X = MousePosition.X - DescriptionSize.X - HoveredItemDescriptionRightSideOffset.X;
-	}
-
-	const float MaxX = FMath::Max(PaddingValue, ViewportSize.X - DescriptionSize.X - PaddingValue);
-	const float MaxY = FMath::Max(PaddingValue, ViewportSize.Y - DescriptionSize.Y - PaddingValue);
-	DesiredPosition.X = FMath::Clamp(DesiredPosition.X, PaddingValue, MaxX);
-	DesiredPosition.Y = FMath::Clamp(DesiredPosition.Y, PaddingValue, MaxY);
-
+	const FVector2D DescriptionSize = Description->GetBoxSize();
+	const InvTooltip::Placement Placement = InvTooltip::GetViewportPlacement(this, DescriptionSize,
+		HoveredItemDescriptionViewportPadding);
+	Description->SetRenderTransformPivot(FVector2D::ZeroVector);
+	Description->SetRenderScale(FVector2D(Placement.Scale));
 	Description->SetDesiredSizeInViewport(DescriptionSize);
-	Description->SetPositionInViewport(DesiredPosition, false);
+	Description->SetPositionInViewport(FVector2D(Placement.Position.X, Placement.Position.Y), false);
 }
 
 bool UMetropiaUpgradeSpatial::TryAssimilateDescriptionFromManifest(FName ItemId, UInv_ItemDescription* Description) const

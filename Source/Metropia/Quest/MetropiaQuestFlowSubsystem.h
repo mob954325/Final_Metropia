@@ -1,9 +1,11 @@
 /*
+* [261103] 카테고리별 진행 상태를 처음으로 되돌리는 ResetFlow 추가
 * [261015] 레벨별 자동 발급·완료 3초 유지·금액 반복 분기 플로우 추가
 * [261015] 지정 레벨 진입 시 퀘스트 무조건 재발급 추가
 * [261016] 완료 퀘스트 제거 전 UI FadeOut 종료까지 대기(제한 시간 후 강제 제거)
 */
 // @date 2026-10-15
+// @date 2026-11-03
 #pragma once
 
 #include "CoreMinimal.h"
@@ -54,6 +56,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Metropia|Quest|Flow")
 	bool IsFlowFinished(EMetropiaQuestDisplayLevel DisplayLevel) const;
+
+	// [261103] 새 게임 시작 시 두 카테고리의 진행 상태와 완료 대기 타이머를 처음으로 되돌린다. 퀘스트 목록은 QuestSubsystem이 따로 비운다.
+	void ResetFlow();
 
 private:
 	bool ValidateFlow() const;

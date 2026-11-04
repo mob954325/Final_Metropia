@@ -65,21 +65,22 @@ void UMetropiaWidgetFunctionLibrary::UBattleMainWidget_SetImage_Image_MapIcon(UO
 
 void UMetropiaWidgetFunctionLibrary::PrintStringWithClass(const UObject* CallerObject, const FString& Message)
 {
-	if (!IsValid(CallerObject))
-	{
-		return;
-	}
-
-	const FString ClassName = CallerObject->GetClass()->GetName();
-	const FString PrintMessage = FString::Printf(TEXT("%s::%s"), *ClassName, *Message);
-	if (!ClassName.IsEmpty())
-	{
-		UKismetSystemLibrary::PrintString(
-			CallerObject,
-			PrintMessage,
-			true,
-			true);
-	}
+	// 개발 막바지 기능제거
+	// if (!IsValid(CallerObject))
+	// {
+	// 	return;
+	// }
+	//
+	// const FString ClassName = CallerObject->GetClass()->GetName();
+	// const FString PrintMessage = FString::Printf(TEXT("%s::%s"), *ClassName, *Message);
+	// if (!ClassName.IsEmpty())
+	// {
+	// 	UKismetSystemLibrary::PrintString(
+	// 		CallerObject,
+	// 		PrintMessage,
+	// 		true,
+	// 		true);
+	// }
 }
 
 bool UMetropiaWidgetFunctionLibrary::PlayConversation(FName SceneId, APlayerController* PC)

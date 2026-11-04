@@ -516,6 +516,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
 	FName TrainArrivedSoundID;
 
+	// 플레이어 진입 소리 ID. 시야각 덮어쓰기가 처음 적용될 때(승차 확정) 한 번 재생한다. 비워두면 재생하지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	FName PlayerEnterSoundID;
+
+	// 플레이어 이탈 소리 ID. 시야각 덮어쓰기를 풀 때(종점에서 열차 볼륨을 벗어남) 한 번 재생한다. 비워두면 재생하지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Audio")
+	FName PlayerExitSoundID;
+
 	// 열차 진입 시 카메라 쉐이크
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "TrainArea|Camera Shake")
 	TSubclassOf<UCameraShakeBase> TrainEnterCameraShakeClass;

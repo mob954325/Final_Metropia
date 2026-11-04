@@ -1,9 +1,11 @@
 /*
+* [261103] 완료 ID까지 모두 초기화하는 ResetAllProgress 추가
 * [261028] 소지금 변경과 새 게임 초기화 시 변경 알림 전송
 * [261014] 튜토리얼 서브시스템의 완료 ID 기록 기능(Is/Mark/Reset…ProgressCompleted)을 이관
 */
 // @date 2026-10-14
 // @date 2026-10-28
+// @date 2026-11-03
 #include "MetropiaGameProgressSubsystem.h"
 
 void UMetropiaGameProgressSubsystem::SetMoney(int32 NewMoney)
@@ -51,6 +53,13 @@ void UMetropiaGameProgressSubsystem::ResetProgress()
 	CookingLevelVisitCount = 0;
 	SetMoney(0);
 	OnProgressReset.Broadcast();
+}
+
+void UMetropiaGameProgressSubsystem::ResetAllProgress()
+{
+	// 완료 ID를 먼저 비워야 OnProgressReset을 받는 쪽이 초기화된 상태를 본다.
+	ResetAllProgressCompleted();
+	ResetProgress();
 }
 
 bool UMetropiaGameProgressSubsystem::IsProgressCompleted(FName ProgressId) const

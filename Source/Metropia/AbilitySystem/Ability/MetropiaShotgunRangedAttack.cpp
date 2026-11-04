@@ -21,6 +21,8 @@
 #include "Items/Inv_InventoryItem.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Metropia/AbilitySystem/MetropiaShotDamageState.h"
+#include "Metropia/Actor/Item/MetropiaProjectile.h"
+#include "HAL/IConsoleManager.h"
 
 UMetropiaShotgunRangedAttack::UMetropiaShotgunRangedAttack()
 {
@@ -66,14 +68,28 @@ void UMetropiaShotgunRangedAttack::HandleProjectileSpawnNotify()
 	const float HalfAngle = GetEffectivePelletSpreadAngle();
 	const float SectorWidth = (2.0f * HalfAngle) / static_cast<float>(PelletCount);
 	const float RandomRadius = 0.5f * SectorWidth * FMath::Clamp(PelletSpreadRandomOffset, 0.0f, 1.0f);
+	const IConsoleVariable* TraceVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("Metropia.DebugShotgunDamage"));
+	const bool bTraceShot = TraceVariable && TraceVariable->GetInt() != 0;
+	if (bTraceShot)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[SGTrace][Fire] Shot=%s Ability=%s Pellets=%d Base=%.2f Spread=%.2f"),
+			*DamageNumberSplit.ShotPresentationId.ToString(), *GetClass()->GetPathName(), PelletCount, GetResolvedDamage(), HalfAngle);
+	}
 	for (int32 PelletIndex = 0; PelletIndex < PelletCount; ++PelletIndex)
 	{
 		const float SectorCenter = -HalfAngle + (static_cast<float>(PelletIndex) + 0.5f) * SectorWidth;
 		CurrentPelletSpreadYaw = SectorCenter + (RandomRadius > 0.0f ? FMath::FRandRange(-RandomRadius, RandomRadius) : 0.0f);
-		if (SpawnProjectileInternal(CachedTargetLocation, SocketTag))
+		if (AMetropiaProjectile* Pellet = SpawnProjectileInternal(CachedTargetLocation, SocketTag))
 		{
 			bSpawnedAny = true;
+			if (bTraceShot)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[SGTrace][Spawn] Shot=%s Pellet=%s Base=%.2f Position=%s Direction=%s"),
+					*DamageNumberSplit.ShotPresentationId.ToString(), *Pellet->GetName(), Pellet->DamageEffectParams.BaseDamage,
+					*Pellet->GetActorLocation().ToCompactString(), *Pellet->GetActorForwardVector().ToCompactString());
+			}
 		}
+		else if (bTraceShot) { UE_LOG(LogTemp, Display, TEXT("[SGTrace][SpawnFailed] Shot=%s Index=%d"), *DamageNumberSplit.ShotPresentationId.ToString(), PelletIndex); }
 	}
 	CurrentPelletSpreadYaw = 0.0f;
 

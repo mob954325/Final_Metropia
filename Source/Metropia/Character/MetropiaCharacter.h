@@ -1,4 +1,9 @@
 /*
+* [261029] 마지막 방향 유지 변수 설명에 몸 중심 바로 위에서만 유지하는 조건 추가
+* @date 2026-10-29
+* [261028] 조준점과 탄 방향 불일치로 고정 조준 기준 변경 취소, 기존 실제 총구 기준 복원
+* [261028] IK 결과와 분리된 캐릭터 기준 조준 위치를 리그·몸통·레이저·탄에 공통 제공
+* @date 2026-10-28
 * [261027] 조준 카메라 밀기 제거, 조준과 무관한 커서 따라가는 카메라와 조준 FOV 추가(KAN-1086)
 * [260929] 사망 흑백 연출 컴포넌트 추가
 * @date 2026-09-29
@@ -693,6 +698,7 @@ protected:
 
 	// 커서가 MinAimDistance 원 밖에 있던 마지막 방향(수평). 원 안에서는 이 방향 조준을 유지한다. ( 261027 : KAN-1074 )
 	// 예전에는 원 안에서도 커서 방향으로 밀어내, 커서가 몸을 지나면 조준이 반대쪽으로 획 돌았다.
+	// 원 안이어도 커서가 몸 중심 바로 위(ScreenAimHoldDistance)가 아니면 지금 커서 방향으로 갱신한다. ( 261029 )
 	mutable FVector LastOutsideMinAimDirection = FVector::ZeroVector;
 	// 마지막으로 읽은 커서가 MinAimDistance 원 안이었는지. GetScreenAimDirection이 같은 원으로 방향을 붙잡는 데 쓴다.
 	mutable bool bCursorInsideMinAim = false;

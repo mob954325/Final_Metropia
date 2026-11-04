@@ -1,4 +1,5 @@
 /*
+* [261103] 다 채운 장전도 끝나면 장전 쿨다운을 지워 사격 직후 R이 바로 들어가게 함(KAN-1123)
 * [261027] 탄을 채우지 못하고 끊긴 장전은 장전 쿨다운도 지워 바로 다시 장전할 수 있게 함(KAN-1076)
 * [261026] HUD 위 장전 진행 표시(장전 중... N초) 제거, 조준선 게이지용 진행 정보만 기록(KAN-1057)
 * [260812] 장전 위젯 컨트롤러가 읽어갈 진행 정보 getter 추가
@@ -101,17 +102,15 @@ void UMetropiaReloadAbility::EndAbility(
 {
 	StopReloadProcessHUD();
 
-	// 탄을 채우지 못하고 끊긴 장전(구르기·수류탄 몽타주가 끊음 등)은 장전 쿨다운도 지운다. ( 261027 : KAN-1076 )
-	// 쿨다운(GA BP의 GE_ReloadAbilityCoolDown, 3초)은 시작할 때 걸리므로, 지우지 않으면 끊긴 뒤에도
-	// 시작부터 3초가 지날 때까지 R이 막혔다. 다 채운 장전의 쿨다운은 그대로 둔다.
-	if (bWasCancelled && !bReloadAppliedForCurrentActivation)
+	// 장전이 끝나면(다 채웠든 끊겼든) 장전 쿨다운을 지운다. ( 261027 : KAN-1076, 261103 : KAN-1123 )
+	// 쿨다운(GA BP의 GE_ReloadAbilityCoolDown, 3초)은 시작할 때 걸리므로, 지우지 않으면 장전이 끝난 뒤에도
+	// 시작부터 3초가 지날 때까지 R이 막혔다. 다 채운 뒤 한 발 쏘고 R을 누르면 늦게 들어가던 원인이다.
+	// 장전 중 재진입은 State.Reloading이 막고, 탄창이 가득 차 있으면 CanReloadEquippedWeapon이 막으므로 쿨다운이 없어도 된다.
+	const FGameplayTagContainer* CooldownTags = GetCooldownTags();
+	UAbilitySystemComponent* AbilitySystemComponent = ActorInfo ? ActorInfo->AbilitySystemComponent.Get() : nullptr;
+	if (CooldownTags && !CooldownTags->IsEmpty() && AbilitySystemComponent)
 	{
-		const FGameplayTagContainer* CooldownTags = GetCooldownTags();
-		UAbilitySystemComponent* AbilitySystemComponent = ActorInfo ? ActorInfo->AbilitySystemComponent.Get() : nullptr;
-		if (CooldownTags && !CooldownTags->IsEmpty() && AbilitySystemComponent)
-		{
-			AbilitySystemComponent->RemoveActiveEffectsWithGrantedTags(*CooldownTags);
-		}
+		AbilitySystemComponent->RemoveActiveEffectsWithGrantedTags(*CooldownTags);
 	}
 
 	bReloadAppliedForCurrentActivation = false;

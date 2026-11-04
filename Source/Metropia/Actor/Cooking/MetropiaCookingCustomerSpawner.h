@@ -1,4 +1,8 @@
 /*
+* [261103] 추가 목표 연출(벽 교체) 처리 시 소지금을 차감하는 ChargeAdditionalGoalCost 추가
+* [261103] 두 번째 방문부터 이번 방문의 영업이 끝나기 전까지 엘리베이터 진입을 막는 RevisitExitBlockingVolume 추가
+*/
+/*
 * [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
 * [261023] 컴포넌트 참조 카테고리를 Components로 정리
 */
@@ -150,6 +154,11 @@ public:
 	// 목표 연출 대기 및 재생 중 엘리베이터 진입을 막는 액터. 충돌 설정이 있는 투명벽을 지정한다.
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Blocking")
 	TObjectPtr<AActor> GoalBlockingActor;
+
+	// 요리 레벨 두 번째 방문부터, 이번 방문의 영업이 끝나기 전까지 엘리베이터 진입을 막는 볼륨을 레벨에서 지정한다.
+	// 영업이 끝나면(bCookingEndedThisVisit) 풀리고, 첫 방문이나 진행 초기화 후에는 막지 않는다. 충돌 프로필은 유지하고 액터 충돌만 켜고 끈다.
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Cooking|Blocking")
+	TObjectPtr<ABlockingVolume> RevisitExitBlockingVolume;
 
 	// 영업 중에는 비활성화되고 영업 시작 전/종료 후에는 활성화되는 가게 셔터들을 레벨에서 지정한다.
 	// 요리 레벨 첫 방문이 아니면 레벨 시작 시에도 비활성화한다.
@@ -304,6 +313,8 @@ private:
 	void ClearScores();
 	void SetRoundBlockingEnabled(bool bEnabled);
 	void UpdateGoalBlocking();
+	// 두 번째 방문 이후이고 이번 방문의 영업이 끝나지 않았다면 RevisitExitBlockingVolume의 충돌을 켜고, 아니면 끈다.
+	void UpdateRevisitExitBlocking();
 	// 라운드 시작/종료를 플레이어 컨트롤러에 알려 A/D 레인 이동을 켜고 끈다.
 	void NotifyLaneMove(bool bBegin);
 
@@ -336,6 +347,8 @@ private:
 	void StopExitSequence();
 	void PlayNextExitSequence();
 	void MarkAdditionalGoalProcessed();
+	// 벽 교체 비용으로 소지금에서 AdditionalTargetMoney를 차감한다. 잔액이 부족하면 0원까지만 차감한다.
+	void ChargeAdditionalGoalCost();
 	UFUNCTION()
 	void RestoreGoalProgress();
 	UFUNCTION()

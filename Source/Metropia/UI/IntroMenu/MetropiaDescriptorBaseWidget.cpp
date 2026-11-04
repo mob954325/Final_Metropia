@@ -1,4 +1,6 @@
 /*
+* [261104] 설명 텍스트 설정을 콘텐츠 위젯의 SetDescriptionText로 위임하여 타자 연출 적용
+* @date 2026-11-04
 * [261016] 설명 이미지를 UImage로 갱신하고 텍스처 원본 크기를 ScaleBox 비율 기준으로 사용
 * @date 2026-10-16
 * [261002] 설명 문자열의 \n 표기를 실제 개행으로 변환하여 강제 줄바꿈 지원
@@ -76,7 +78,7 @@ void UMetropiaDescriptorBaseWidget::CreateDescriptionWidget(
 		{
 			DescriptionText = FText::FromString(DescriptionString);
 		}
-		CutSceneContent->TextBlock_Description->SetText(DescriptionText);
+		CutSceneContent->SetDescriptionText(DescriptionText);
 	}
 
 	// 설명이 비어있으면 자리까지 차지하지 않도록 Collapse한다

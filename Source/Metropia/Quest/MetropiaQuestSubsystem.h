@@ -1,4 +1,5 @@
 /*
+* [261103] 진행 중인 퀘스트를 모두 비우는 ResetQuestProgress 추가
 * [261023] 수동 완료 타입으로 외부 완료 API 적용 대상 변경
 * [261001] 퀘스트 발급·달성 카운트 관리 서브시스템 추가
 * [261006] 퀘스트 목록·카운트 변경 알림 델리게이트(OnQuestUpdated) 추가
@@ -13,6 +14,7 @@
 // @date 2026-10-06
 // @date 2026-10-15
 // @date 2026-10-23
+// @date 2026-11-03
 #pragma once
 
 #include "CoreMinimal.h"
@@ -129,6 +131,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category="Metropia|Quest")
 	TArray<FMetropiaActiveQuest> GetActiveQuests() const;
+
+	// [261103] 진행 중인 퀘스트를 완료 잠금과 관계없이 모두 제거한다. 새 게임 시작 시 사용하며, 제거된 항목이 있으면 갱신 알림을 보낸다.
+	void ResetQuestProgress();
 
 private:
 	friend class UMetropiaQuestFlowSubsystem;

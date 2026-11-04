@@ -1,4 +1,7 @@
 /*
+* [261103] 소지금 감소는 영업 여부와 관계없이 부호 있는 변화량으로 전달해 감소 연출을 재생
+*/
+/*
 * [261001] 금액 갱신 시 미니게임 시작 여부를 전달해 라벨도 함께 전환
 * [260922] GameMode Money 구독 후 IncomeWidget에 반영하는 로직 구현
 * [260922] 캐싱 오브젝트를 TWeakObjectPtr로 변경
@@ -93,7 +96,8 @@ void UCookingIncomeWidgetController::EndPlay(const EEndPlayReason::Type EndPlayR
 
 void UCookingIncomeWidgetController::HandleMoneyChanged(int32 NewMoney, int32 Delta)
 {
-	UpdateMoneyText(NewMoney, bRoundStarted ? FMath::Max(0, Delta) : 0);
+	// 증가 연출은 영업 중에만 보이고, 감소(벽 교체 비용 등)는 영업 밖에서 일어나므로 항상 전달한다.
+	UpdateMoneyText(NewMoney, (Delta < 0 || bRoundStarted) ? Delta : 0);
 }
 
 void UCookingIncomeWidgetController::HandleCustomerSpawnStart(float SpawnDuration)
@@ -135,13 +139,13 @@ void UCookingIncomeWidgetController::TryBindCustomerSpawner()
 	}
 }
 
-void UCookingIncomeWidgetController::UpdateMoneyText(int32 NewMoney, int32 PositiveGain)
+void UCookingIncomeWidgetController::UpdateMoneyText(int32 NewMoney, int32 Delta)
 {
 	if (UCookingMainWidget* MainWidget = GetCookingMainWidget())
 	{
 		// 시작 전·종료 후: 총 소지금 / 진행 중: 시작 시점 대비 매출
 		const int32 DisplayMoney = bRoundStarted ? FMath::Max(0, NewMoney - RoundStartMoney) : NewMoney;
-		MainWidget->SetIncomeAmount(DisplayMoney, bRoundStarted, PositiveGain);
+		MainWidget->SetIncomeAmount(DisplayMoney, bRoundStarted, Delta);
 		if (UWorld* World = GetWorld())
 		{
 			World->GetTimerManager().ClearTimer(MainWidgetResolveTimer);

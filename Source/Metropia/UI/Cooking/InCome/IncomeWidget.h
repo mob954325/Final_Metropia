@@ -1,4 +1,7 @@
 /*
+* [261103] 소지금 감소 연출용 LossColor/LossSoundId 추가, SetMoneyAmount 인자를 부호 있는 Delta로 변경
+*/
+/*
 * [261001] 미니게임 시작 전후 라벨 문구를 위젯 편집 속성으로 노출
 * @date 2026-10-01
 * [260922] WBP_IncomeWidget C++ 부모 클래스 신규 작성: Is Variable 컴포넌트 BindWidget 노출
@@ -33,8 +36,9 @@ class METROPIA_API UIncomeWidget : public UUserWidget
 public:
 	// 매출 텍스트를 표시한다. 값 조회·가공은 Controller가 담당하고, 이 위젯은 표시만 한다.
 	void SetMoneyText(const FText& InText, bool bInMiniGameStarted = false);
-	// Amount is the existing controller's authoritative display target; PositiveGain is event Delta.
-	void SetMoneyAmount(int32 Amount, bool bInMiniGameStarted, int32 PositiveGain = 0);
+	// Amount is the existing controller's authoritative display target; Delta is the signed change of the event.
+	// A positive Delta plays the gain feedback only during a round, a negative Delta plays the deduction feedback anytime.
+	void SetMoneyAmount(int32 Amount, bool bInMiniGameStarted, int32 Delta = 0);
 	void FinishFeedback();
 
 protected:
@@ -46,9 +50,17 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Income|Feedback")
 	FLinearColor GainColor = FLinearColor(1.f, 0.76f, 0.16f, 1.f);
 
+	// Color of the deduction feedback (popup, sparkle and the value text while it counts down).
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Income|Feedback")
+	FLinearColor LossColor = FLinearColor(1.f, 0.2f, 0.2f, 1.f);
+
 	// Uses the existing sound subsystem and its volume settings. None disables the completion sound.
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|Income|Feedback")
 	FName CompletionSoundId = TEXT("SFX_Cook_CoinGain");
+
+	// Sound played when a deduction finishes counting. None (default) keeps the deduction silent.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Income|Feedback")
+	FName LossSoundId = NAME_None;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Income", meta=(DisplayName="미니게임 시작 전 라벨"))
 	FText BeforeMiniGameLabel = NSLOCTEXT("IncomeWidget", "BeforeMiniGameLabel", "총 소지금");
@@ -82,6 +94,10 @@ private:
 	TObjectPtr<UWidgetAnimation> Animation_Sparkle;
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetAnimation> Animation_ValuePulse;
+
+	// Color and kind of the feedback in flight, so the tick keeps using the one that started it.
+	FLinearColor ActiveFeedbackColor = FLinearColor::White;
+	bool bDeductionFeedback = false;
 
 	FSlateColor DefaultValueColor;
 	FWidgetTransform DefaultValueTransform;

@@ -11,6 +11,16 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Actor.h"
 #include "TimerManager.h"
+#include "HAL/IConsoleManager.h"
+
+static void TraceShotDamageNumbers(AActor* Target, const FGuid& ShotId, float Total, const TArray<float>& Parts)
+{
+	const IConsoleVariable* TraceVariable = IConsoleManager::Get().FindConsoleVariable(TEXT("Metropia.DebugShotgunDamage"));
+	if (!ShotId.IsValid() || !TraceVariable || TraceVariable->GetInt() == 0) { return; }
+	FString Numbers;
+	for (const float Part : Parts) { Numbers += FString::Printf(TEXT(" %.0f"), Part); }
+	UE_LOG(LogTemp, Display, TEXT("[SGTrace][UI] Shot=%s Target=%s Total=%.2f Parts=%s"), *ShotId.ToString(), *GetNameSafe(Target), Total, *Numbers);
+}
 
 const FName UBattleDamageWidget::DamageWidgetComponentName(TEXT("BattleDamageWidgetComponent"));
 
@@ -156,18 +166,57 @@ void UBattleDamageWidget::ShowDamageOnActor(AActor* DamagedActor, const float Da
 		return;
 	}
 
-	// 숫자는 매 타격 무작위로 나눈다. 합은 표시 데미지(반올림)와 같다.
+	// Non-shotgun weapons retain their authored random number split.
 	static FRandomStream Random(FPlatformTime::Cycles());
+	struct FPendingPelletNumber
+	{
+		float Value;
+		bool bCritical;
+		FVector Offset;
+	};
 	struct FShotPresentation
 	{
 		float TotalDamage = 0.f;
-		bool bAnyCritical = false;
 		double LastHitTime = 0.0;
+		int32 NextIndex = 0;
+		int32 Row = 0;
 		FGuid Id;
 		TArray<float> Parts;
-		TArray<TWeakObjectPtr<UBattleDamageWidget>> Widgets;
+		TArray<FPendingPelletNumber> Pending;
+		FTimerHandle DisplayTimer;
+		bool bDisplayTimerActive = false;
+
+		void DisplayNext(TWeakObjectPtr<AActor> WeakActor, TSharedRef<FShotPresentation> Self)
+		{
+			AActor* Actor = WeakActor.Get();
+			if (!IsValid(Actor) || !Actor->GetWorld() || Actor->GetWorld()->bIsTearingDown || Pending.IsEmpty())
+			{
+				Pending.Reset();
+				bDisplayTimerActive = false;
+				return;
+			}
+			const FPendingPelletNumber Number = Pending[0];
+			Pending.RemoveAt(0);
+			UWidgetComponent* Component = UBattleDamageWidget::ShowOneDamageNumber(Actor, Number.Value, Number.bCritical, Number.Offset);
+			if (IsValid(Component))
+			{
+				if (UBattleDamageWidget* Widget = Cast<UBattleDamageWidget>(Component->GetUserWidgetObject()))
+				{
+					Widget->ActiveShotPresentationId = Id;
+				}
+			}
+			// Schedule from the actual display; keep this cooldown even on an empty queue.
+			bDisplayTimerActive = true;
+			FTimerDelegate Next = FTimerDelegate::CreateWeakLambda(Actor, [WeakActor, Self]()
+			{
+				Self->DisplayNext(WeakActor, Self);
+			});
+			Actor->GetWorld()->GetTimerManager().SetTimer(DisplayTimer, Next,
+				static_cast<float>(MetropiaDamagePresentation::DelayForNumber(1)), false);
+		}
 	};
 	TSharedPtr<FShotPresentation> ShotSequence;
+	int32 PelletIndex = 0;
 	if (Split.ShotPresentationId.IsValid())
 	{
 		using FShotMap = TMap<FGuid, TSharedPtr<FShotPresentation>>;
@@ -180,60 +229,25 @@ void UBattleDamageWidget::ShowDamageOnActor(AActor* DamagedActor, const float Da
 		const double HitTime = DamagedActor->GetWorld()->GetTimeSeconds();
 		for (auto It = Shots.CreateIterator(); It; ++It)
 		{
-			// Retain completed IDs beyond the default five-second projectile life
-			// so a late pellet cannot replay an expired sequence.
+			// Keep scheduling state beyond the normal five-second projectile life.
 			if (HitTime - It.Value()->LastHitTime > 30.0) { It.RemoveCurrent(); }
 		}
-		if (const TSharedPtr<FShotPresentation>* Existing = Shots.Find(Split.ShotPresentationId))
+		ShotSequence = Shots.FindRef(Split.ShotPresentationId);
+		if (!ShotSequence)
 		{
-			FShotPresentation& Shot = **Existing;
-			Shot.TotalDamage += Damage;
-			Shot.bAnyCritical |= bCritical;
-			Shot.LastHitTime = HitTime;
-			const int32 Total = FMath::RoundToInt(Shot.TotalDamage);
-			const TArray<int32> Updated = Split.Split(Total, Random);
-			if (!Split.IsSplit())
-			{
-				Shot.Parts[0] = Shot.TotalDamage;
-			}
-			else if (Updated.Num() == Shot.Parts.Num())
-			{
-				for (int32 Index = 0; Index < Updated.Num(); ++Index) { Shot.Parts[Index] = Updated[Index]; }
-			}
-			else
-			{
-				// Keep the originally scheduled number count even when integer ratio
-				// limits would now choose another count. Preserve the displayed sum.
-				float PreviousTotal = 0.f;
-				for (const float Part : Shot.Parts) { PreviousTotal += Part; }
-				int32 Remaining = Total;
-				for (float& Part : Shot.Parts)
-				{
-					Part = FMath::FloorToInt(Total * (PreviousTotal > 0.f ? Part / PreviousTotal : 1.f / Shot.Parts.Num()));
-					Remaining -= static_cast<int32>(Part);
-				}
-				for (int32 Index = 0; Remaining > 0; ++Index, --Remaining) { Shot.Parts[Index % Shot.Parts.Num()] += 1.f; }
-			}
-			for (int32 Index = 0; Index < Shot.Widgets.Num(); ++Index)
-			{
-				UBattleDamageWidget* Number = Shot.Widgets[Index].Get();
-				if (IsValid(Number) && Number->bDamageAnimationActive && Number->ActiveShotPresentationId == Shot.Id)
-				{
-					Number->UpdateDamageTextAndStyle(Shot.Parts[Index], Shot.bAnyCritical);
-				}
-			}
-			// Values may change, but a shot never schedules a second animation.
-			return;
+			ShotSequence = MakeShared<FShotPresentation>();
+			ShotSequence->Id = Split.ShotPresentationId;
+			Shots.Add(Split.ShotPresentationId, ShotSequence);
 		}
-		ShotSequence = MakeShared<FShotPresentation>();
-		ShotSequence->TotalDamage = Damage;
-		ShotSequence->bAnyCritical = bCritical;
+		// One accepted pellet = one immutable number with its own critical style.
+		// A fresh shot starts immediately; siblings only wait for their 0.1s slot.
+		PelletIndex = ShotSequence->NextIndex++;
+		ShotSequence->TotalDamage += Damage;
 		ShotSequence->LastHitTime = HitTime;
-		ShotSequence->Id = Split.ShotPresentationId;
-		Shots.Add(Split.ShotPresentationId, ShotSequence);
+		ShotSequence->Parts.Add(Damage);
 	}
 	TArray<float> Parts;
-	if (Split.IsSplit())
+	if (!ShotSequence && Split.IsSplit())
 	{
 		for (const int32 Part : Split.Split(FMath::RoundToInt(Damage), Random))
 		{
@@ -245,6 +259,7 @@ void UBattleDamageWidget::ShowDamageOnActor(AActor* DamagedActor, const float Da
 		Parts.Add(Damage);
 	}
 
+	if (ShotSequence) { TraceShotDamageNumbers(DamagedActor, ShotSequence->Id, ShotSequence->TotalDamage, ShotSequence->Parts); }
 	// 화면 가로 방향(카메라 오른쪽)으로 나란히 벌리고 조금씩 흔든다. 간격은 화면 px 기준이라 카메라 거리와 상관없이 같다.
 	// 연달아 맞은 묶음(샷건 펠릿)은 한 줄씩 위로 쌓고, 슬롯을 돌려 써서 함께 보이게 한다.
 	FVector Right = FVector::RightVector;
@@ -295,47 +310,59 @@ void UBattleDamageWidget::ShowDamageOnActor(AActor* DamagedActor, const float Da
 		}
 	}
 	FRowState& RowState = RowByActor.FindOrAdd(DamagedActor);
-	RowState.Row = (Now - RowState.LastTime <= Defaults->SplitRowWindow) ? (RowState.Row + 1) % 5 : 0;
-	RowState.LastTime = Now;
+	if (!ShotSequence || PelletIndex == 0)
+	{
+		RowState.Row = (Now - RowState.LastTime <= Defaults->SplitRowWindow) ? (RowState.Row + 1) % 5 : 0;
+		RowState.LastTime = Now;
+		if (ShotSequence) { ShotSequence->Row = RowState.Row; }
+	}
+	const int32 DisplayRow = ShotSequence ? ShotSequence->Row : RowState.Row;
 
 	const float FontScale = bCritical ? Defaults->CriticalFontScale : 1.f;
 	const float Spacing = Defaults->SplitSpacingPixels * FontScale * CmPerPixel;
-	const float RowUp = Defaults->SplitRowPixels * FontScale * CmPerPixel * RowState.Row;
+	const float RowUp = Defaults->SplitRowPixels * FontScale * CmPerPixel * DisplayRow;
 	const FVector2D Jitter = Defaults->SplitJitterPixels * CmPerPixel;
 	const int32 Count = Parts.Num();
-	if (ShotSequence)
-	{
-		ShotSequence->Parts = Parts;
-		ShotSequence->Widgets.SetNum(Count);
-	}
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
 		// 홀수 줄은 반 칸 엇갈려 아래 줄 숫자와 세로로 겹치지 않게 한다.
-		const float RowShift = (RowState.Row % 2 == 1) ? Spacing * 0.5f : 0.f;
-		const float Across = (Index - (Count - 1) * 0.5f) * Spacing + RowShift + Random.FRandRange(-Jitter.X, Jitter.X);
+		const float RowShift = (DisplayRow % 2 == 1) ? Spacing * 0.5f : 0.f;
+		// Hit count is unknown at first impact: grow outward without moving old numbers.
+		const float Column = ShotSequence
+			? (PelletIndex == 0 ? 0.f : ((PelletIndex + 1) / 2) * (PelletIndex % 2 ? -1.f : 1.f))
+			: Index - (Count - 1) * 0.5f;
+		const float Across = Column * Spacing + RowShift + Random.FRandRange(-Jitter.X, Jitter.X);
 		// 가운데 숫자를 조금 올려 부채꼴로 보이게 하고, 줄마다 위로 쌓는다.
 		const float Arc = (Count > 2 && Index == Count / 2) ? Jitter.Y * 2.f : 0.f;
 		const float Up = RowUp + Arc + Random.FRandRange(-Jitter.Y, Jitter.Y);
 		const FVector Offset = Right * Across + ScreenUp * Up;
 		const float Value = Parts[Index];
 		const TWeakObjectPtr<AActor> WeakActor(DamagedActor);
-		const auto DisplayNumber = [WeakActor, Value, bCritical, Offset, ShotSequence, Index]()
+		if (ShotSequence)
+		{
+			ShotSequence->Pending.Add({Value, bCritical, Offset});
+			if (!ShotSequence->bDisplayTimerActive)
+			{
+				ShotSequence->DisplayNext(WeakActor, ShotSequence.ToSharedRef());
+			}
+			continue;
+		}
+		const FGuid ShotId = Split.ShotPresentationId;
+		const auto DisplayNumber = [WeakActor, Value, bCritical, Offset, ShotId]()
 		{
 			AActor* Actor = WeakActor.Get();
 			if (!IsValid(Actor) || !Actor->GetWorld() || Actor->GetWorld()->bIsTearingDown) { return; }
-			const float LatestValue = ShotSequence ? ShotSequence->Parts[Index] : Value;
-			const bool bLatestCritical = ShotSequence ? ShotSequence->bAnyCritical : bCritical;
-			UWidgetComponent* Component = ShowOneDamageNumber(Actor, LatestValue, bLatestCritical, Offset);
-			if (ShotSequence && IsValid(Component))
+			UWidgetComponent* Component = ShowOneDamageNumber(Actor, Value, bCritical, Offset);
+			if (ShotId.IsValid() && IsValid(Component))
 			{
 				if (UBattleDamageWidget* Number = Cast<UBattleDamageWidget>(Component->GetUserWidgetObject()))
 				{
-					Number->ActiveShotPresentationId = ShotSequence->Id;
-					ShotSequence->Widgets[Index] = Number;
+					Number->ActiveShotPresentationId = ShotId;
 				}
 			}
 		};
-		if (Index == 0)
+		const double Delay = MetropiaDamagePresentation::DelayForNumber(Index);
+		if (Delay <= KINDA_SMALL_NUMBER)
 		{
 			DisplayNumber();
 		}
@@ -345,7 +372,7 @@ void UBattleDamageWidget::ShowDamageOnActor(AActor* DamagedActor, const float Da
 			FTimerDelegate DisplayNumberDelegate = FTimerDelegate::CreateWeakLambda(DamagedActor, DisplayNumber);
 			FTimerHandle DisplayHandle;
 			DamagedActor->GetWorld()->GetTimerManager().SetTimer(DisplayHandle, DisplayNumberDelegate,
-				static_cast<float>(MetropiaDamagePresentation::DelayForNumber(Index)), false);
+				static_cast<float>(Delay), false);
 		}
 	}
 }

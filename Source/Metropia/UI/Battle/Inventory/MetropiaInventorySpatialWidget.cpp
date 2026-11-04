@@ -30,6 +30,7 @@
 #include "Widgets/Composite/Inv_Leaf_Image.h"
 #include "Widgets/Inventory/GridSlots/Inv_EquippedGridSlot.h"
 #include "Widgets/Inventory/Spatial/Inv_InventoryGrid.h"
+#include "Widgets/Inventory/SlottedItems/Inv_SlottedItem.h"
 #include "Widgets/ItemDescription/Inv_ItemDescription.h"
 
 void UMetropiaInventorySpatialWidget::NativeOnInitialized()
@@ -60,6 +61,7 @@ void UMetropiaInventorySpatialWidget::NativeOnInitialized()
 
 void UMetropiaInventorySpatialWidget::NativeDestruct()
 {
+	UInv_SlottedItem::ClearHoveredSlot(GetOwningPlayer());
 	Super::NativeDestruct();
 	
 	Grid_Equippables->OnRequestUpgradePreview.RemoveDynamic(this, &UMetropiaInventorySpatialWidget::HandleUpgradePreviewRequested);
@@ -88,6 +90,8 @@ void UMetropiaInventorySpatialWidget::OnItemHovered(UInv_InventoryItem* Item)
 	Item->GetItemManifest().AssimilateInventoryFragments(DescriptionWidget);
 	ApplyCatalogIconToDescription(GetItemIdFromInventoryItem(Item), DescriptionWidget);
 	ApplyCatalogDescription(Item, DescriptionWidget);
+	DescriptionWidget->ForceLayoutPrepass();
+	SetItemDescriptionSizeAndPosition(DescriptionWidget, CanvasPanel);
 
 	// 장비비교기능 비활성화 (260927)
 	// ShowEquippedItemDescription(Item);
@@ -106,6 +110,7 @@ void UMetropiaInventorySpatialWidget::HandleInventoryVisibilityChanged(ESlateVis
 
 void UMetropiaInventorySpatialWidget::HideItemDescriptions()
 {
+	UInv_SlottedItem::ClearHoveredSlot(GetOwningPlayer());
 	// GetItemDescription()은 없으면 새로 만들기 때문에, 이미 만들어진 위젯만 멤버로 직접 접근한다
 	if (IsValid(ItemDescription))
 	{

@@ -1,3 +1,15 @@
+﻿/*
+* [261102] 시야거리·식생 제거, AA 방식 선택 및 아이콘 탭 지원
+* @date 2026-11-02
+*/
+/*
+* [261102] 일반 옵션 디자인을 보존하고 별도 고급 그래픽 WBP와 연결
+* @date 2026-11-02
+*/
+/*
+* [261030] 고급 그래픽 옵션 및 일반/고급 탭 연결
+* @date 2026-10-30
+*/
 /*
 * [261023] 감마 버튼 이벤트 연결·해제 및 감마 설정 팝업 추가 처리
 * [261023] 옵션 종료 시 시스템 확인창 표시, 취소 시 옵션창과 미적용 선택 유지
@@ -26,6 +38,10 @@
 #include "Components/CheckBox.h"
 #include "Components/ComboBoxString.h"
 #include "Components/TextBlock.h"
+#include "Components/Slider.h"
+#include "Components/ProgressBar.h"
+#include "Engine/GameInstance.h"
+#include "Metropia/GameInstance/SubSystem/MetropiaGraphicsQualitySubsystem.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
 #include "GameFramework/GameUserSettings.h"
@@ -41,6 +57,33 @@
 #include "Metropia/UI/Overlay/BaseWidget.h"
 #include "Metropia/UI/Overlay/OptionMenu/MetropiaOptionButton.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
+
+
+// 디자이너 이름과 엔진 품질 항목을 한 곳에서 연결한다.
+struct FMetropiaGraphicsQualityBinding
+{
+	const TCHAR* WidgetName;
+	int32 (UGameUserSettings::*Get)() const;
+	void (UGameUserSettings::*Set)(int32);
+};
+static const FMetropiaGraphicsQualityBinding MetropiaGraphicsBindings[] = {
+	{ TEXT("ComboBox_GraphicsShadow"), &UGameUserSettings::GetShadowQuality, &UGameUserSettings::SetShadowQuality },
+	{ TEXT("ComboBox_GraphicsGlobalIllumination"), &UGameUserSettings::GetGlobalIlluminationQuality, &UGameUserSettings::SetGlobalIlluminationQuality },
+	{ TEXT("ComboBox_GraphicsReflection"), &UGameUserSettings::GetReflectionQuality, &UGameUserSettings::SetReflectionQuality },
+	{ TEXT("ComboBox_GraphicsTexture"), &UGameUserSettings::GetTextureQuality, &UGameUserSettings::SetTextureQuality },
+	{ TEXT("ComboBox_GraphicsVisualEffect"), &UGameUserSettings::GetVisualEffectQuality, &UGameUserSettings::SetVisualEffectQuality },
+	{ TEXT("ComboBox_GraphicsPostProcessing"), &UGameUserSettings::GetPostProcessingQuality, &UGameUserSettings::SetPostProcessingQuality },
+	{ TEXT("ComboBox_GraphicsShading"), &UGameUserSettings::GetShadingQuality, &UGameUserSettings::SetShadingQuality },
+};
+
+struct FMetropiaAntiAliasingOption
+{
+	int32 Method;
+	const TCHAR* Label;
+};
+static const FMetropiaAntiAliasingOption MetropiaAntiAliasingOptions[] = {
+	{ 0, TEXT("사용 안 함") }, { 1, TEXT("FXAA") }, { 2, TEXT("TAA") }, { 3, TEXT("MSAA") }, { 4, TEXT("TSR") }
+};
 
 UMetropiaOptionWidgetController::UMetropiaOptionWidgetController()
 {
@@ -108,6 +151,7 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 	bIsInitializingOption = true;
 	InitResolutionComboBox();
 	InitFullScreenCheckBox();
+	InitGraphicsOptions();
 	InitVolumeOption();
 	bIsInitializingOption = false;
 
@@ -195,6 +239,7 @@ void UMetropiaOptionWidgetController::BindOptionWidgetEvents()
 
 void UMetropiaOptionWidgetController::UnbindOptionWidgetEvents()
 {
+	UnbindGraphicsEvents();
 	if (UButton* GammaButton = OptionGammaButton.Get())
 	{
 		GammaButton->OnClicked.RemoveDynamic(this, &ThisClass::HandleOptionGammaButtonClicked);
@@ -518,6 +563,7 @@ void UMetropiaOptionWidgetController::HandleOptionApplyResolutionButtonClicked()
 		}
 	}
 
+	ApplyGraphicsOptions();
 	Settings->ApplyResolutionSettings(false);
 	Settings->SaveSettings();
 
@@ -532,6 +578,7 @@ bool UMetropiaOptionWidgetController::IsFullScreenSettings(const UGameUserSettin
 
 bool UMetropiaOptionWidgetController::HasPendingDisplayChange() const
 {
+	if (HasPendingGraphicsChange()) return true;
 	const UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
 	if (!Settings)
 	{
@@ -682,6 +729,7 @@ void UMetropiaOptionWidgetController::DiscardPendingDisplayChange()
 	TGuardValue<bool> InitializingGuard(bIsInitializingOption, true);
 	InitResolutionComboBox();
 	InitFullScreenCheckBox();
+	InitGraphicsOptions();
 	RefreshApplyResolutionButton();
 }
 
@@ -785,4 +833,161 @@ void UMetropiaOptionWidgetController::HandleOptionWidgetDeactivated()
 	{
 		SystemWidgetController->SetInputMode(EMetropiaInputMode::GameAndUI);
 	}
+}
+
+void UMetropiaOptionWidgetController::InitGraphicsOptions()
+{
+	UMetropiaOptionWidget* Widget = OptionWidget.Get();
+	UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	if (!Widget || !Settings) return;
+	TGuardValue<bool> Guard(bIsInitializingOption, true);
+	for (const auto& Binding : MetropiaGraphicsBindings)
+		if (UComboBoxString* C = Cast<UComboBoxString>(Widget->FindOptionControl(Binding.WidgetName)))
+		{
+			C->ClearOptions();
+			for (const TCHAR* Label : { TEXT("낮음"), TEXT("보통"), TEXT("높음"), TEXT("매우 높음"), TEXT("시네마틱") }) C->AddOption(Label);
+			C->SetSelectedIndex((Settings->*Binding.Get)());
+			C->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleGraphicsSelectionChanged);
+		}
+	if (UComboBoxString* C = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsAntiAliasing"))))
+	{
+		C->ClearOptions();
+		for (const auto& Option : MetropiaAntiAliasingOptions)
+			if (UMetropiaGraphicsQualitySubsystem::IsAntiAliasingMethodSupported(Option.Method))
+			{
+				C->AddOption(Option.Label);
+				if (Option.Method == UMetropiaGraphicsQualitySubsystem::GetAntiAliasingMethod()) C->SetSelectedOption(Option.Label);
+			}
+		C->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleGraphicsSelectionChanged);
+	}
+	if (UCheckBox* C = Cast<UCheckBox>(Widget->FindOptionControl(TEXT("CheckBox_GraphicsVSync"))))
+	{
+		C->SetIsChecked(Settings->IsVSyncEnabled());
+		C->OnCheckStateChanged.AddUniqueDynamic(this, &ThisClass::HandleGraphicsCheckChanged);
+	}
+	if (UComboBoxString* C = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsFPS"))))
+	{
+		C->ClearOptions();
+		for (const TCHAR* Label : { TEXT("제한 없음"), TEXT("30"), TEXT("60"), TEXT("90"), TEXT("120"), TEXT("144"), TEXT("165"), TEXT("240") }) C->AddOption(Label);
+		const float FPS = Settings->GetFrameRateLimit();
+		const FString Current = FPS <= 0.f ? TEXT("제한 없음") : FString::SanitizeFloat(FPS, 0);
+		if (C->FindOptionIndex(Current) == INDEX_NONE) C->AddOption(Current);
+		C->SetSelectedOption(Current);
+		C->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleGraphicsSelectionChanged);
+	}
+	if (USlider* Slider = Cast<USlider>(Widget->FindOptionControl(TEXT("Slider_GraphicsScale"))))
+	{
+		float N, Scale, Min, Max;
+		Settings->GetResolutionScaleInformationEx(N, Scale, Min, Max);
+		Slider->SetMinValue(Min); Slider->SetMaxValue(Max); Slider->SetStepSize(1.f);
+		Slider->SetValue(Scale);
+		Slider->OnValueChanged.AddUniqueDynamic(this, &ThisClass::HandleGraphicsScaleChanged);
+		HandleGraphicsScaleChanged(Scale);
+	}
+	if (UButton* B = Cast<UButton>(Widget->FindOptionControl(TEXT("Button_TabGeneral")))) B->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleGeneralTabClicked);
+	if (UButton* B = Cast<UButton>(Widget->FindOptionControl(TEXT("Button_TabGraphics")))) B->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleGraphicsTabClicked);
+}
+
+int32 UMetropiaOptionWidgetController::GetSelectedAntiAliasingMethod() const
+{
+	const UMetropiaOptionWidget* Widget = OptionWidget.Get();
+	if (Widget)
+		if (const auto* Combo = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsAntiAliasing"))))
+			for (const auto& Option : MetropiaAntiAliasingOptions)
+				if (Combo->GetSelectedOption() == Option.Label) return Option.Method;
+	return INDEX_NONE;
+}
+
+void UMetropiaOptionWidgetController::UnbindGraphicsEvents()
+{
+	UMetropiaOptionWidget* Widget = OptionWidget.Get();
+	if (!Widget) return;
+	for (const auto& Binding : MetropiaGraphicsBindings)
+		if (auto* C = Cast<UComboBoxString>(Widget->FindOptionControl(Binding.WidgetName))) C->OnSelectionChanged.RemoveDynamic(this, &ThisClass::HandleGraphicsSelectionChanged);
+	if (auto* C = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsAntiAliasing")))) C->OnSelectionChanged.RemoveDynamic(this, &ThisClass::HandleGraphicsSelectionChanged);
+	if (auto* C = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsFPS")))) C->OnSelectionChanged.RemoveDynamic(this, &ThisClass::HandleGraphicsSelectionChanged);
+	if (auto* C = Cast<UCheckBox>(Widget->FindOptionControl(TEXT("CheckBox_GraphicsVSync")))) C->OnCheckStateChanged.RemoveDynamic(this, &ThisClass::HandleGraphicsCheckChanged);
+	if (auto* C = Cast<USlider>(Widget->FindOptionControl(TEXT("Slider_GraphicsScale")))) C->OnValueChanged.RemoveDynamic(this, &ThisClass::HandleGraphicsScaleChanged);
+	if (auto* B = Cast<UButton>(Widget->FindOptionControl(TEXT("Button_TabGeneral")))) B->OnClicked.RemoveDynamic(this, &ThisClass::HandleGeneralTabClicked);
+	if (auto* B = Cast<UButton>(Widget->FindOptionControl(TEXT("Button_TabGraphics")))) B->OnClicked.RemoveDynamic(this, &ThisClass::HandleGraphicsTabClicked);
+}
+
+bool UMetropiaOptionWidgetController::HasPendingGraphicsChange() const
+{
+	const UMetropiaOptionWidget* Widget = OptionWidget.Get();
+	const UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	if (!Widget || !Settings) return false;
+	const int32 SelectedMethod = GetSelectedAntiAliasingMethod();
+	if (SelectedMethod != INDEX_NONE && SelectedMethod != UMetropiaGraphicsQualitySubsystem::GetAntiAliasingMethod()) return true;
+	for (const auto& Binding : MetropiaGraphicsBindings)
+		if (const auto* C = Cast<UComboBoxString>(Widget->FindOptionControl(Binding.WidgetName)))
+			if (C->GetSelectedIndex() >= 0 && C->GetSelectedIndex() != (Settings->*Binding.Get)()) return true;
+	if (const auto* C = Cast<UCheckBox>(Widget->FindOptionControl(TEXT("CheckBox_GraphicsVSync"))))
+		if (C->IsChecked() != Settings->IsVSyncEnabled()) return true;
+	if (const auto* C = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsFPS"))))
+		if (!FMath::IsNearlyEqual(FCString::Atof(*C->GetSelectedOption()), Settings->GetFrameRateLimit())) return true;
+	if (const auto* Slider = Cast<USlider>(Widget->FindOptionControl(TEXT("Slider_GraphicsScale"))))
+	{
+		float N, Scale, Min, Max;
+		Settings->GetResolutionScaleInformationEx(N, Scale, Min, Max);
+		if (!FMath::IsNearlyEqual(Slider->GetValue(), Scale, 0.1f)) return true;
+	}
+	return false;
+}
+
+void UMetropiaOptionWidgetController::ApplyGraphicsOptions()
+{
+	UMetropiaOptionWidget* Widget = OptionWidget.Get();
+	UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	if (!Widget || !Settings || !HasPendingGraphicsChange()) return;
+	// 자동 해상도 보정이 사용자가 적용한 값을 다시 덮지 않게 한다.
+	if (UGameInstance* GI = Widget->GetGameInstance())
+		if (auto* Subsystem = GI->GetSubsystem<UMetropiaGraphicsQualitySubsystem>())
+		{
+			Subsystem->UseManualGraphicsSettings();
+			const int32 Method = GetSelectedAntiAliasingMethod();
+			if (Method != INDEX_NONE)
+			{
+				Subsystem->SetAntiAliasingMethod(Method);
+				// 방식이 켜져 있을 때 품질 0 때문에 AA가 꺼지지 않게 한다.
+				if (Method != 0 && Settings->GetAntiAliasingQuality() == 0) Settings->SetAntiAliasingQuality(2);
+			}
+		}
+	for (const auto& Binding : MetropiaGraphicsBindings)
+		if (const auto* C = Cast<UComboBoxString>(Widget->FindOptionControl(Binding.WidgetName)))
+			if (C->GetSelectedIndex() >= 0) (Settings->*Binding.Set)(C->GetSelectedIndex());
+	if (const auto* C = Cast<UCheckBox>(Widget->FindOptionControl(TEXT("CheckBox_GraphicsVSync")))) Settings->SetVSyncEnabled(C->IsChecked());
+	if (const auto* C = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsFPS")))) Settings->SetFrameRateLimit(FCString::Atof(*C->GetSelectedOption()));
+	if (const auto* Slider = Cast<USlider>(Widget->FindOptionControl(TEXT("Slider_GraphicsScale")))) Settings->SetResolutionScaleValueEx(Slider->GetValue());
+	Settings->ApplyNonResolutionSettings();
+}
+
+void UMetropiaOptionWidgetController::HandleGraphicsSelectionChanged(FString Item, ESelectInfo::Type Type)
+{
+	if (!bIsInitializingOption) RefreshApplyResolutionButton();
+}
+
+void UMetropiaOptionWidgetController::HandleGraphicsCheckChanged(bool bChecked)
+{
+	if (!bIsInitializingOption) RefreshApplyResolutionButton();
+}
+
+void UMetropiaOptionWidgetController::HandleGraphicsScaleChanged(float Value)
+{
+	if (UMetropiaOptionWidget* Widget = OptionWidget.Get())
+	{
+		if (auto* Label = Cast<UTextBlock>(Widget->FindOptionControl(TEXT("Text_GraphicsScale")))) Label->SetText(FText::FromString(FString::Printf(TEXT("%.0f%%"), Value)));
+		if (auto* Bar = Cast<UProgressBar>(Widget->FindOptionControl(TEXT("ProgressBar_GraphicsScale")))) Bar->SetPercent(Value / 100.f);
+	}
+	if (!bIsInitializingOption) RefreshApplyResolutionButton();
+}
+
+void UMetropiaOptionWidgetController::HandleGeneralTabClicked()
+{
+	if (auto* Widget = OptionWidget.Get()) Widget->SelectOptionTab(0);
+}
+
+void UMetropiaOptionWidgetController::HandleGraphicsTabClicked()
+{
+	if (auto* Widget = OptionWidget.Get()) Widget->SelectOptionTab(1);
 }

@@ -821,14 +821,26 @@ void AMetropiaTrainArea::SetTrainVisionRemoved(bool bRemoved, bool bImmediate)
 			return;
 		}
 
+		// 이미 덮어쓴 상태에서 다시 불리면 진입음을 반복하지 않는다. (처음 적용될 때만 재생)
+		const bool bWasRemoved = TrainVisionComponent.IsValid();
 		TrainVisionComponent = VisionVignette;
 		VisionVignette->SetFieldOfViewOverride(TrainVisionHalfAngle, TrainVisionRemoveBlendTime);
+		if (!bWasRemoved)
+		{
+			PlayTrainSound(PlayerEnterSoundID); // 로컬 플레이어에게만 여기까지 온다.
+		}
 		return;
 	}
 
 	if (UMetropiaVisionVignetteComponent* VisionVignette = TrainVisionComponent.Get())
 	{
 		VisionVignette->ClearFieldOfViewOverride(bImmediate ? 0.f : TrainVisionRestoreBlendTime);
+
+		// 덮어쓴 상태였을 때만 이탈음을 낸다. 이미 풀린 뒤의 중복 호출과 액터가 사라질 때(bImmediate)는 재생하지 않는다.
+		if (!bImmediate)
+		{
+			PlayTrainSound(PlayerExitSoundID);
+		}
 	}
 	TrainVisionComponent.Reset();
 }

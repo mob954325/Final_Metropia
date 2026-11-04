@@ -1,9 +1,11 @@
 /*
+* [261103] 카테고리별 진행 상태를 처음으로 되돌리는 ResetFlow 추가
 * [261015] 카테고리별 자동 발급·완료 3초 유지·보유 금액에 따른 양쪽 카테고리 반복 구현
 * [261015] LevelEntryQuestIds에 지정한 레벨 진입 시 퀘스트 무조건 재발급
 * [261016] 완료 퀘스트 제거 전 UI FadeOut 종료까지 대기(제한 시간 후 강제 제거)
 */
 // @date 2026-10-15
+// @date 2026-11-03
 #include "MetropiaQuestFlowSubsystem.h"
 
 #include "Engine/GameInstance.h"
@@ -58,6 +60,15 @@ FName UMetropiaQuestFlowSubsystem::GetCurrentQuestId(EMetropiaQuestDisplayLevel 
 bool UMetropiaQuestFlowSubsystem::IsFlowFinished(EMetropiaQuestDisplayLevel DisplayLevel) const
 {
 	return bFlowValid && GetState(DisplayLevel).bFinished;
+}
+
+void UMetropiaQuestFlowSubsystem::ResetFlow()
+{
+	// 타이머를 먼저 해제한 뒤 상태를 덮어쓴다.
+	ClearCompletionState(CookingState);
+	ClearCompletionState(DungeonState);
+	CookingState = FMetropiaQuestCategoryFlowState();
+	DungeonState = FMetropiaQuestCategoryFlowState();
 }
 
 const TArray<FName>& UMetropiaQuestFlowSubsystem::GetQuestIds(EMetropiaQuestDisplayLevel DisplayLevel) const

@@ -1,3 +1,11 @@
+﻿/*
+* [261102] 시야거리·식생 제거, AA 방식 선택 및 아이콘 탭 지원
+* @date 2026-11-02
+*/
+/*
+* [261030] 고급 그래픽 옵션 및 일반/고급 탭 연결
+* @date 2026-10-30
+*/
 #include "MetropiaGraphicsQualitySubsystem.h"
 
 #include "Engine/Engine.h"
@@ -52,6 +60,16 @@ float UMetropiaGraphicsQualitySubsystem::ComputeIntegratedScreenPercentage(const
 void UMetropiaGraphicsQualitySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	bool bManualSettings = false;
+	if (GConfig && GConfig->GetBool(MetropiaGraphicsQuality::ConfigSection, TEXT("bManualGraphicsSettings"), bManualSettings, GGameUserSettingsIni) && bManualSettings)
+	{
+		int32 SavedMethod = GetAntiAliasingMethod();
+		if (GConfig->GetInt(MetropiaGraphicsQuality::ConfigSection, TEXT("AntiAliasingMethod"), SavedMethod, GGameUserSettingsIni)
+			&& IsAntiAliasingMethodSupported(SavedMethod))
+			if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
+				Variable->Set(SavedMethod, ECVF_SetByCode);
+		return;
+	}
 
 	if (ShouldApplyIntegratedPreset(GRHIDeviceIsIntegrated, CVarMetropiaAutoIntegratedPreset.GetValueOnGameThread() != 0))
 	{
@@ -164,5 +182,49 @@ void UMetropiaGraphicsQualitySubsystem::ApplyScreenPercentage(const int32 Width,
 	if (UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr)
 	{
 		Settings->SetResolutionScaleValueEx(NewPercentage);
+	}
+}
+
+void UMetropiaGraphicsQualitySubsystem::UseManualGraphicsSettings()
+{
+	bPresetActive = false;
+	if (ScreenPercentageTickerHandle.IsValid())
+	{
+		FTSTicker::RemoveTicker(ScreenPercentageTickerHandle);
+		ScreenPercentageTickerHandle.Reset();
+	}
+	if (GConfig)
+	{
+		GConfig->SetBool(MetropiaGraphicsQuality::ConfigSection, TEXT("bManualGraphicsSettings"), true, GGameUserSettingsIni);
+		GConfig->SetBool(MetropiaGraphicsQuality::ConfigSection, MetropiaGraphicsQuality::AutoAppliedKey, false, GGameUserSettingsIni);
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
+}
+
+int32 UMetropiaGraphicsQualitySubsystem::GetAntiAliasingMethod()
+{
+	const IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod"));
+	return Variable ? Variable->GetInt() : 4;
+}
+
+bool UMetropiaGraphicsQualitySubsystem::IsAntiAliasingMethodSupported(int32 Method)
+{
+	if (Method == 3)
+	{
+		const IConsoleVariable* Forward = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ForwardShading"));
+		return Forward && Forward->GetInt() != 0;
+	}
+	return Method == 0 || Method == 1 || Method == 2 || Method == 4;
+}
+
+void UMetropiaGraphicsQualitySubsystem::SetAntiAliasingMethod(int32 Method)
+{
+	if (!IsAntiAliasingMethodSupported(Method)) return;
+	if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
+		Variable->Set(Method, ECVF_SetByCode);
+	if (GConfig)
+	{
+		GConfig->SetInt(MetropiaGraphicsQuality::ConfigSection, TEXT("AntiAliasingMethod"), Method, GGameUserSettingsIni);
+		GConfig->Flush(false, GGameUserSettingsIni);
 	}
 }

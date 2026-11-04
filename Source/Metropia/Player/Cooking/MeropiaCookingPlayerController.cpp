@@ -1,4 +1,6 @@
 /*
+* [261104] 재료 지정을 아이템 액터 BP 참조(ItemType 태그 정확 비교)로 변경, 맵이 비면 변환 건너뜀
+* @date 2026-11-04
 * [261021] 손님 몸체 마우스 호버·클릭 이벤트 활성화
 * @date 2026-10-21
 */
@@ -28,6 +30,7 @@
 #include "InputAction.h"
 #include "TimerManager.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
+#include "Items/Components/Inv_ItemComponent.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Items/Inv_InventoryItem.h"
 #include "Items/Manifest/Inv_ItemManifest.h"
@@ -36,6 +39,7 @@
 #include "Metropia/Input/MetropiaEnhancedInputComponent.h"
 #include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
 #include "AbilitySystemInterface.h"
+#include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/Character/MeropiaCookingLevelCharacter.h"
 #include "Metropia/Character/Cooking/MetropiaCookingCustomerCharacter.h"
 #include "Metropia/Components/UI/Common/MetropiaOptionWidgetController.h"
@@ -53,23 +57,47 @@
 
 namespace
 {
-EMeropiaCookingIngredientType ResolveCookingIngredient(const FInv_ItemManifest& Manifest)
+// 재료 아이템 액터 BP 맵을 인벤토리 아이템의 ItemType 태그로 바로 찾을 수 있는 조회 테이블로 푼다.
+// 키 BP의 CDO에 있는 ItemComponent 매니페스트 ItemType을 쓰며, 태그 비교는 정확 일치(FGameplayTag 동등 비교)다.
+TMap<FGameplayTag, EMeropiaCookingIngredientType> BuildIngredientTypeByItemType(
+	const TMap<TSubclassOf<AMetropiaItemActor>, EMeropiaCookingIngredientType>& IngredientByItemActor)
 {
-	const FInv_ItemIdentityFragment* Identity = Manifest.GetFragmentOfType<FInv_ItemIdentityFragment>();
-	if (!Identity)
+	TMap<FGameplayTag, EMeropiaCookingIngredientType> IngredientByItemType;
+	for (const TPair<TSubclassOf<AMetropiaItemActor>, EMeropiaCookingIngredientType>& Pair : IngredientByItemActor)
 	{
-		return EMeropiaCookingIngredientType::None;
-	}
+		if (!IsValid(Pair.Key) || Pair.Value == EMeropiaCookingIngredientType::None)
+		{
+			continue;
+		}
 
-	static const TMap<FName, EMeropiaCookingIngredientType> IngredientByItemId = {
-		{FName(TEXT("item_022")), EMeropiaCookingIngredientType::Vegetable},
-		{FName(TEXT("item_025")), EMeropiaCookingIngredientType::Vegetable},
-		{FName(TEXT("item_023")), EMeropiaCookingIngredientType::Ectoplasm},
-		{FName(TEXT("item_026")), EMeropiaCookingIngredientType::Ectoplasm},
-		{FName(TEXT("item_024")), EMeropiaCookingIngredientType::Meat}
-	};
-	const EMeropiaCookingIngredientType* Ingredient = IngredientByItemId.Find(Identity->GetItemId());
-	return Ingredient ? *Ingredient : EMeropiaCookingIngredientType::None;
+		const AMetropiaItemActor* DefaultItem = Pair.Key.GetDefaultObject();
+		const UInv_ItemComponent* ItemComponent = IsValid(DefaultItem) ? DefaultItem->GetItemComponent() : nullptr;
+		if (!IsValid(ItemComponent))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Cooking ingredient %s has no ItemComponent; it was skipped."), *GetNameSafe(Pair.Key));
+			continue;
+		}
+
+		const FGameplayTag ItemType = ItemComponent->GetItemManifest().GetItemType();
+		if (!ItemType.IsValid())
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Cooking ingredient %s has no ItemType; it was skipped."), *GetNameSafe(Pair.Key));
+			continue;
+		}
+
+		if (const EMeropiaCookingIngredientType* Existing = IngredientByItemType.Find(ItemType))
+		{
+			if (*Existing != Pair.Value)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("Cooking ingredient %s shares ItemType %s with another entry of a different type; it was skipped."),
+					*GetNameSafe(Pair.Key), *ItemType.ToString());
+			}
+			continue;
+		}
+
+		IngredientByItemType.Add(ItemType, Pair.Value);
+	}
+	return IngredientByItemType;
 }
 }
 
@@ -145,6 +173,16 @@ void AMeropiaCookingPlayerController::ImportIngredientStockFromInventory()
 		return;
 	}
 
+	// 재료 BP가 하나도 지정되지 않았다면 아이템을 지우지 않고 변환 전체를 건너뛴다.
+	// 그대로 진행하면 재고는 늘지 않은 채 인벤토리만 비워진다.
+	const TMap<FGameplayTag, EMeropiaCookingIngredientType> IngredientByItemType =
+		BuildIngredientTypeByItemType(IngredientByItemActor);
+	if (IngredientByItemType.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Cooking ingredient blueprints are not set; inventory import was skipped."));
+		return;
+	}
+
 	// 실패한 전투의 복원 아이템은 재고에 더하지 않고 모두 폐기한다.
 	// 실패해도 아이템은 보존되어야한다 (261006 : 이성호)
 	/*if (!StockSubsystem->bLastBattleSucceeded)
@@ -186,8 +224,7 @@ void AMeropiaCookingPlayerController::ImportIngredientStockFromInventory()
 		{
 			UE_LOG(LogTemp, Warning, TEXT("ItemType is Invalid"));
 		}
-		
-		// 만약 아이템이 다양해지면 게임플레이 태그가 있는 새로운 fragment생성하여 해당 fragment의 태그를 구별하게 수정해야한다. (261028 : 이성호)
+
 		const int32 Count = Item->IsStackable() ? FMath::Max(0, Item->GetTotalStackCount()) : 1;
 		auto AccumulateCount = [Count](int32& Total)
 		{
@@ -195,7 +232,9 @@ void AMeropiaCookingPlayerController::ImportIngredientStockFromInventory()
 				static_cast<int64>(Total) + Count, static_cast<int64>(MAX_int32)));
 		};
 
-		switch (ResolveCookingIngredient(Item->GetItemManifest()))
+		// 재료 BP 맵에서 푼 테이블을 ItemType 태그로 정확히 조회한다.
+		const EMeropiaCookingIngredientType* Ingredient = IngredientByItemType.Find(ItemType);
+		switch (Ingredient ? *Ingredient : EMeropiaCookingIngredientType::None)
 		{
 		case EMeropiaCookingIngredientType::Vegetable:
 			AccumulateCount(VegetableCount);

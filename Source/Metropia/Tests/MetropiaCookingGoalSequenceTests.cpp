@@ -120,7 +120,7 @@ bool FMetropiaAdditionalGoalThresholdTest::RunTest(const FString& Parameters)
 	Session.Spawner->StartPendingGoalSequences();
 	TestTrue(TEXT("Exact threshold processes missing sequence without locking"), Session.Progress->IsAdditionalGoalProcessed());
 	TestFalse(TEXT("No sequence lock remains"), Session.Spawner->bExitSequencePlaying);
-	TestEqual(TEXT("Additional goal preserves money"), Session.Progress->GetMoney(), 80000);
+	TestEqual(TEXT("Additional goal charges its target money"), Session.Progress->GetMoney(), 0);
 	Session.Progress->ResetProgress();
 	TestFalse(TEXT("New game resets additional goal"), Session.Progress->IsAdditionalGoalProcessed());
 	return true;
@@ -195,7 +195,7 @@ bool FMetropiaSimultaneousGoalOrderTest::RunTest(const FString& Parameters)
 	Additional->Stop();
 	TestTrue(TEXT("Success begins after additional"), Success->IsPlaying());
 	TestTrue(TEXT("Elevator stays blocked between goal sequences"), Blocker->GetActorEnableCollision());
-	TestEqual(TEXT("Money preserved between sequences"), Session.Progress->GetMoney(), 150000);
+	TestEqual(TEXT("Additional goal cost is charged before success"), Session.Progress->GetMoney(), 150000 - 80000);
 	TestTrue(TEXT("Completion remains pending"), Session.Spawner->IsGameClearPending());
 	Success->Stop();
 	TestEqual(TEXT("Money resets after success"), Session.Progress->GetMoney(), 0);
@@ -230,6 +230,67 @@ bool FMetropiaAdditionalGoalPendingPersistenceTest::RunTest(const FString& Param
 	TestTrue(TEXT("Processing records completion"), Session.Progress->IsAdditionalGoalProcessed());
 	Session.Progress->ResetProgress();
 	TestFalse(TEXT("New game clears pending"), Session.Progress->IsAdditionalGoalPending());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaAdditionalGoalChargeOnceTest,
+	"Metropia.Cooking.GoalSequence.ChargesAdditionalTargetOnlyOnce",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaAdditionalGoalChargeOnceTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingGoalSequenceTests::FSession Session;
+	Session.Spawner->AdditionalGoalSequenceActor = Session.MakeSequence();
+	ULevelSequencePlayer* Additional = Session.Spawner->AdditionalGoalSequenceActor->GetSequencePlayer();
+	int32 MoneyChangeCount = 0;
+	Session.Progress->OnMoneyChanged.AddLambda([&MoneyChangeCount]() { ++MoneyChangeCount; });
+
+	Session.Progress->SetMoney(100000);
+	MoneyChangeCount = 0;
+	Session.Exit(false, 100000);
+	Session.Spawner->StartPendingGoalSequences();
+	TestEqual(TEXT("Money is kept while the sequence plays"), Session.Progress->GetMoney(), 100000);
+	Additional->Stop();
+	TestEqual(TEXT("Wall change charges the additional target"), Session.Progress->GetMoney(), 100000 - 80000);
+	TestEqual(TEXT("Charge notifies money change once"), MoneyChangeCount, 1);
+
+	// 처리 후 다시 영업을 마쳐도, 레벨에 다시 들어와 외관을 복원해도 다시 차감하지 않는다.
+	Session.Progress->SetMoney(90000);
+	Session.Exit(false, 90000);
+	TestEqual(TEXT("Repeat business does not charge again"), Session.Progress->GetMoney(), 90000);
+	Session.Reenter();
+	Session.Spawner->AdditionalGoalSequenceActor = Session.MakeSequence();
+	Session.Spawner->ProcessEvent(Session.Spawner->FindFunctionChecked(TEXT("RestoreGoalProgress")), nullptr);
+	TestEqual(TEXT("Reentry restore does not charge"), Session.Progress->GetMoney(), 90000);
+
+	// 새 게임에서는 다시 한 번 차감된다.
+	Session.Progress->ResetProgress();
+	Session.Progress->SetMoney(80000);
+	Session.Exit(false, 80000);
+	Session.Spawner->StartPendingGoalSequences();
+	Session.Spawner->AdditionalGoalSequenceActor->GetSequencePlayer()->Stop();
+	TestEqual(TEXT("New game charges once more"), Session.Progress->GetMoney(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaAdditionalGoalChargeClampTest,
+	"Metropia.Cooking.GoalSequence.ChargeClampsToZeroWhenMoneySpentWhilePending",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaAdditionalGoalChargeClampTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingGoalSequenceTests::FSession Session;
+	Session.Progress->SetMoney(79999);
+	Session.Exit(false, 79999);
+	TestFalse(TEXT("Below threshold does not become pending"), Session.Spawner->IsAdditionalGoalPending());
+	TestEqual(TEXT("Below threshold charges nothing"), Session.Progress->GetMoney(), 79999);
+
+	Session.Exit(false, 80000);
+	TestTrue(TEXT("Threshold makes the goal pending"), Session.Spawner->IsAdditionalGoalPending());
+	Session.Progress->SetMoney(100);
+	Session.Spawner->StartPendingGoalSequences();
+	TestTrue(TEXT("Goal is still processed"), Session.Progress->IsAdditionalGoalProcessed());
+	TestEqual(TEXT("Shortfall clamps money to zero"), Session.Progress->GetMoney(), 0);
 	return true;
 }
 

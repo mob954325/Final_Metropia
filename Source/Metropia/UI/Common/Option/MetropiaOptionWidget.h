@@ -1,3 +1,15 @@
+﻿/*
+* [261104] 체크박스·콤보·슬라이더 호버(UI_Menu_Moving)/누름(UI_Menu_Enter) 효과음 추가
+* @date 2026-11-04
+*/
+/*
+* [261102] 일반 옵션 디자인을 보존하고 별도 고급 그래픽 WBP와 연결
+* @date 2026-11-02
+*/
+/*
+* [261030] 고급 그래픽 옵션 및 일반/고급 탭 연결
+* @date 2026-10-30
+*/
 /*
 * [261023] 감마 버튼 바인딩과 팝업에 표시할 감마 위젯 클래스 설정 추가
 * [261023] 옵션 내부 팝업 스택 바인딩 및 뒤로가기를 변경사항 확인 경로로 통합
@@ -45,6 +57,10 @@ public:
 	UMetropiaOptionWidget(const FObjectInitializer& ObjectInitializer);
 
 	virtual void NativeConstruct() override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
+	void SelectOptionTab(int32 Index);
+	// 별도 고급 WBP 내부까지 옵션 컨트롤을 조회한다.
+	UWidget* FindOptionControl(FName WidgetName) const;
 
 	virtual void ResumeWidget_Implementation() override;
 	virtual void QuitGame_Implementation() override;
@@ -93,7 +109,40 @@ protected:
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
 	TObjectPtr<UCheckBox> CheckBox_Mute;
 
+	virtual FReply NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
+	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+
 private:
+	// 라디오(체크박스)·콤보·슬라이더 호버/누름 효과음 대상 수집 (일반 + 고급 그래픽 WBP, Line1 버튼 제외)
+	void CollectSoundControls();
+
+	UFUNCTION()
+	void HandleTabButtonHovered();
+
+	UFUNCTION()
+	void HandleTabButtonPressed();
+
+	// 탭 버튼 호버 시 버튼이 아닌 자식 텍스트의 색 톤을 바꾼다.
+	UFUNCTION()
+	void HandleTabGeneralHovered();
+	UFUNCTION()
+	void HandleTabGeneralUnhovered();
+	UFUNCTION()
+	void HandleTabGraphicsHovered();
+	UFUNCTION()
+	void HandleTabGraphicsUnhovered();
+	void RefreshTabLabelColors();
+
+	int32 CurrentOptionTab = 0;
+	int32 HoveredOptionTab = INDEX_NONE;
+
+	UFUNCTION()
+	void HandleSoundComboSelectionChanged(FString SelectedItem, ESelectInfo::Type SelectionType);
+
+	TArray<TWeakObjectPtr<UWidget>> SoundControls;
+	TSet<TWeakObjectPtr<UWidget>> HoveredSoundControls;
+
 	virtual bool NativeOnHandleBackAction() override;
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;

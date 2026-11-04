@@ -1,4 +1,5 @@
 /*
+* [261103] 진행 중인 퀘스트를 모두 비우는 ResetQuestProgress 추가
 * [261023] 외부 완료 설정을 MANUAL로 분리하고 INTERACT 대상 ID를 검증
 * [261001] 퀘스트 발급·달성 카운트 관리 서브시스템 추가
 * [261006] 발급·제거·카운트 변경 시 OnQuestUpdated 브로드캐스트
@@ -13,6 +14,7 @@
 // @date 2026-10-06
 // @date 2026-10-15
 // @date 2026-10-23
+// @date 2026-11-03
 #include "MetropiaQuestSubsystem.h"
 
 #include "Engine/DataTable.h"
@@ -377,6 +379,18 @@ bool UMetropiaQuestSubsystem::GetQuestRow(FName QuestId, FMetropiaQuestTableRow&
 TArray<FMetropiaActiveQuest> UMetropiaQuestSubsystem::GetActiveQuests() const
 {
 	return IsValid(ProgressDataAsset) ? ProgressDataAsset->ActiveQuests : TArray<FMetropiaActiveQuest>();
+}
+
+void UMetropiaQuestSubsystem::ResetQuestProgress()
+{
+	if (!IsValid(ProgressDataAsset) || ProgressDataAsset->ActiveQuests.IsEmpty())
+	{
+		return;
+	}
+
+	ProgressDataAsset->ActiveQuests.Empty();
+	UE_LOG(LogTemp, Log, TEXT("Quest: all active quests reset."));
+	OnQuestUpdated.Broadcast();
 }
 
 const FMetropiaQuestTableRow* UMetropiaQuestSubsystem::FindQuestRow(FName QuestId) const

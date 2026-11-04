@@ -41,6 +41,22 @@ public:
 	// 기존 GA_ShotgunRangedAttack의 값(wp_003)은 프로퍼티 이름이 같아 그대로 이어진다.
 
 protected:
+	// Each pellet rolls its integer body damage once when its params are created.
+	// Critical multipliers are still applied at impact; no distance falloff.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Shotgun|Damage", meta=(ClampMin="0"))
+	int32 MinPelletDamage = 18;
+
+	// Keep the existing BP property as the maximum roll (default20).
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Shotgun|Damage", meta=(ClampMin="0"))
+	float PelletDamage = 20.0f;
+
+	virtual float GetResolvedDamage() const override
+	{
+		const int32 Maximum = FMath::Max(0, FMath::RoundToInt(PelletDamage));
+		const int32 Minimum = FMath::Clamp(MinPelletDamage, 0, Maximum);
+		return static_cast<float>(FMath::RandRange(Minimum, Maximum));
+	}
+
 	virtual bool ShouldFireOnlyOncePerActivation() const override { return false; }
 	virtual void HandleProjectileSpawnNotify() override;
 	virtual FRotator AdjustProjectileSpawnRotation(const FRotator& InRotation) override;

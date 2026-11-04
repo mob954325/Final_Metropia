@@ -1,3 +1,11 @@
+﻿/*
+* [261102] 시야거리·식생 제거, AA 방식 선택 및 아이콘 탭 지원
+* @date 2026-11-02
+*/
+/*
+* [261030] 고급 그래픽 옵션 및 일반/고급 탭 연결
+* @date 2026-10-30
+*/
 /*
 * [261023] 감마 버튼 클릭 시 옵션 내부 팝업 스택에 감마 설정 화면 표시
 * [261023] 옵션 종료 확인창과 적용 확인창의 활성 팝업 참조 통합
@@ -102,6 +110,16 @@ private:
 	void BindOptionWidgetEvents();
 	void UnbindOptionWidgetEvents();
 	void InitResolutionComboBox();
+	void InitGraphicsOptions();
+	int32 GetSelectedAntiAliasingMethod() const;
+	void UnbindGraphicsEvents();
+	bool HasPendingGraphicsChange() const;
+	void ApplyGraphicsOptions();
+	UFUNCTION() void HandleGraphicsSelectionChanged(FString Item, ESelectInfo::Type Type);
+	UFUNCTION() void HandleGraphicsCheckChanged(bool bChecked);
+	UFUNCTION() void HandleGraphicsScaleChanged(float Value);
+	UFUNCTION() void HandleGeneralTabClicked();
+	UFUNCTION() void HandleGraphicsTabClicked();
 	void InitFullScreenCheckBox();
 	void InitVolumeOption();
 	void UpdateVolumeText(float InVolume) const;

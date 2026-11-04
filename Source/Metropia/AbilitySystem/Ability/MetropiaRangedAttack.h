@@ -1,4 +1,8 @@
 /*
+* [261102] 무기별 탄피음 ID(CaseSoundId) 추가
+* @date 2026-11-02
+*/
+/*
 * [261102] 무기별 발사음 ID(FireSoundId) 추가
 * @date 2026-11-02
 */
@@ -115,6 +119,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects")
 	FName FireSoundId;
 
+	// 탄피가 떨어질 때 재생할 소리 ID. 몽타주의 PlayCaseSound 노티파이가 이 ID로 재생한다. 비워 두면 재생하지 않는다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects")
+	FName CaseSoundId;
+
 	// 날아가는 총알의 꼬리(트레이서). 투사체 BP에 붙은 나이아가라를 이것으로 갈아 끼운다.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Ranged|Effects")
 	TObjectPtr<UNiagaraSystem> TracerEffect;
@@ -179,7 +187,7 @@ protected:
 	float SpreadAngleAtLastRecoil = 0.0f;
 	double LastRecoilTime = -1.0;
 
-	// Null for regular weapons. Shotguns create a fresh shared registry per shot.
+	// Null for regular weapons. Shotguns share a per-pellet hit registry per shot.
 	TSharedPtr<FMetropiaShotDamageState> ShotDamageState;
 
 	UFUNCTION()

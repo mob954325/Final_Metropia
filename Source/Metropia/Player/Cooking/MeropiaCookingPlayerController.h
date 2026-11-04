@@ -7,6 +7,8 @@
 * @date 2026-10-06
 * [261013] 장사 라운드 중 A/D로 정차 지점(TargetPoint) 사이를 자동 이동하는 레인 이동 추가
 * @date 2026-10-13
+* [261104] 재료 지정을 FName ItemId 하드코딩에서 아이템 액터 BP 참조(ItemType 태그 정확 비교)로 변경
+* @date 2026-11-04
 */
 
 #pragma once
@@ -14,9 +16,11 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "GameplayTagContainer.h"
+#include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
 #include "MeropiaCookingPlayerController.generated.h"
 
 class AMetropiaCookingCustomerCharacter;
+class AMetropiaItemActor;
 class ATargetPoint;
 class UCharacterMovementComponent;
 class UMetropiaInteractionWidgetController;
@@ -183,12 +187,20 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Cooking|IngredientSelection")
 	TSubclassOf<UMeropiaCookingIngredientSelectionWidget> IngredientSelectionWidgetClass;
 
+	// 요리 레벨 복귀 시 인벤토리 아이템을 재고로 바꾸는 재료 목록. 키는 재료 아이템 액터 BP, 값은 재고 종류다.
+	// 키 BP의 ItemComponent 매니페스트 ItemType과 인벤토리 아이템의 ItemType이 정확히 같을 때만 재료로 본다.
+	// 비어 있으면 아이템을 지우지 않고 변환 전체를 건너뛰므로 BP에서 반드시 채워야 한다.
+	UPROPERTY(EditDefaultsOnly, Category="Cooking|Inventory Conversion")
+	TMap<TSubclassOf<AMetropiaItemActor>, EMeropiaCookingIngredientType> IngredientByItemActor;
+
 private:
 	// 복귀 후 아이템 처리 경로만 관련 자동화 테스트에 공개한다.
 	friend class FMetropiaBattleStockSuccessTest;
 	friend class FMetropiaBattleStockFailureTest;
 	friend class FMetropiaBattleCoinConversionTest;
 	friend class FMetropiaBattleCoinUnavailableTest;
+	friend class FMetropiaBattleEmptyIngredientMapTest;
+	friend class FMetropiaBattleIngredientTagMatchTest;
 
 	UFUNCTION(Server, Reliable)
 	void ServerServeCustomer(AMetropiaCookingCustomerCharacter* Customer);

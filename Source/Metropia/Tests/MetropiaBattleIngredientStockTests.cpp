@@ -6,6 +6,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
+#include "Metropia/Actor/Item/MetropiaItemActor.h"
 #include "Metropia/Game/Cooking/MeropiaCookingGameMode.h"
 #include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
@@ -50,6 +51,51 @@ struct FScopedSession
 		LocalPlayer->PlayerController = Controller;
 		Controller->Player = LocalPlayer;
 		World->AddController(Controller);
+		// 재료 BP 맵이 비면 변환 자체가 건너뛰어지므로 기본 픽스처는 실제 재료 BP로 채워 둔다.
+		FillIngredientBlueprints();
+	}
+
+	// 컨트롤러의 재료 BP 맵(IngredientByItemActor)을 주어진 항목으로 통째로 교체한다.
+	void SetIngredientMap(const TArray<TPair<UClass*, EMeropiaCookingIngredientType>>& Entries)
+	{
+		const FMapProperty* MapProperty = FindFProperty<FMapProperty>(
+			AMeropiaCookingPlayerController::StaticClass(), TEXT("IngredientByItemActor"));
+		check(MapProperty);
+		FScriptMapHelper Map(MapProperty, MapProperty->ContainerPtrToValuePtr<void>(Controller));
+		Map.EmptyValues();
+		for (const TPair<UClass*, EMeropiaCookingIngredientType>& Entry : Entries)
+		{
+			const int32 Index = Map.AddDefaultValue_Invalid_NeedsRehash();
+			CastFieldChecked<FClassProperty>(MapProperty->KeyProp)->SetObjectPropertyValue(Map.GetKeyPtr(Index), Entry.Key);
+			// enum class UENUM 값은 FEnumProperty이고, 실제 값은 내부 정수 프로퍼티에 쓴다.
+			CastFieldChecked<FEnumProperty>(MapProperty->ValueProp)->GetUnderlyingProperty()->SetIntPropertyValue(
+				Map.GetValuePtr(Index), static_cast<uint64>(Entry.Value));
+		}
+		Map.Rehash();
+	}
+
+	// BP_ITEM_022/025는 야채, 023/026은 엑토플라즘, 024는 고기로 지정한다(BP_CookingPlayerController 설정과 같다).
+	void FillIngredientBlueprints()
+	{
+		const TPair<int32, EMeropiaCookingIngredientType> Ingredients[] = {
+			{22, EMeropiaCookingIngredientType::Vegetable},
+			{25, EMeropiaCookingIngredientType::Vegetable},
+			{23, EMeropiaCookingIngredientType::Ectoplasm},
+			{26, EMeropiaCookingIngredientType::Ectoplasm},
+			{24, EMeropiaCookingIngredientType::Meat}
+		};
+		TArray<TPair<UClass*, EMeropiaCookingIngredientType>> Entries;
+		for (const TPair<int32, EMeropiaCookingIngredientType>& Ingredient : Ingredients)
+		{
+			const FString AssetName = FString::Printf(TEXT("BP_ITEM_%03d"), Ingredient.Key);
+			UClass* ItemClass = LoadClass<AMetropiaItemActor>(nullptr,
+				*FString::Printf(TEXT("/Game/Blueprints/Inventory/%s.%s_C"), *AssetName, *AssetName));
+			if (ensureMsgf(ItemClass, TEXT("%s failed to load for the ingredient map."), *AssetName))
+			{
+				Entries.Emplace(ItemClass, Ingredient.Value);
+			}
+		}
+		SetIngredientMap(Entries);
 	}
 
 	~FScopedSession()
@@ -133,7 +179,7 @@ bool FMetropiaBattleStockSuccessTest::RunTest(const FString& Parameters)
 	Fixture.AddItem(TEXT("GameItems.Ingredients.Meat"), 8, true, FName(TEXT("item_999")));
 	TestEqual(TEXT("All mapped IDs and unrelated items are present before import"), Fixture.Controller->GetPlayerInventoryComponent()->GetAllItems().Num(), 9);
 	Fixture.Controller->ImportIngredientStockFromInventory();
-	TestEqual(TEXT("Items 022 and 025 become vegetable stock; missing IDs are ignored"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Vegetable), 9);
+	TestEqual(TEXT("Items 022 and 025 become vegetable stock; non-matching item types are ignored"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Vegetable), 9);
 	TestEqual(TEXT("Meat stack becomes stock"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Meat), 3);
 	TestEqual(TEXT("Items 023 and 026 become cheese stock"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Ectoplasm), 8);
 	TestEqual(TEXT("Coins add to existing money"), Fixture.GameMode->GetMoney(), 3500);
@@ -347,6 +393,47 @@ bool FMetropiaBattleIngredientTransferTest::RunTest(const FString& Parameters)
 			Received26->GetItemManifest().GetFragmentOfType<FInv_ItemIdentityFragment>()->GetItemId(), FName(TEXT("item_026")));
 		TestEqual(TEXT("Repeated item 026 pickups merge correctly"), Received26->GetTotalStackCount(), (PickupIndex + 1) * 2);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaBattleEmptyIngredientMapTest,
+	"Metropia.Cooking.BattleReturn.EmptyIngredientMapPreservesItemsUntilConfigured",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaBattleEmptyIngredientMapTest::RunTest(const FString& Parameters)
+{
+	MetropiaBattleIngredientStockTests::FScopedSession Fixture;
+	Fixture.SetIngredientMap({});
+	Fixture.GameMode->SetMoney(500);
+	Fixture.AddItem(TEXT("GameItems.Craftables.coin"), 2);
+	Fixture.AddItem(TEXT("GameItems.Foods.022"), 3, true, FName(TEXT("item_022")));
+	Fixture.Controller->ImportIngredientStockFromInventory();
+	TestEqual(TEXT("Empty ingredient map keeps every carried item"), Fixture.Controller->GetPlayerInventoryComponent()->GetAllItems().Num(), 2);
+	TestEqual(TEXT("Empty ingredient map adds no stock"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Vegetable), 0);
+	TestEqual(TEXT("Empty ingredient map does not pay coins"), Fixture.GameMode->GetMoney(), 500);
+
+	Fixture.FillIngredientBlueprints();
+	Fixture.Controller->ImportIngredientStockFromInventory();
+	TestEqual(TEXT("Configuring the map lets the preserved ingredient convert"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Vegetable), 3);
+	TestEqual(TEXT("Configuring the map pays the preserved coins once"), Fixture.GameMode->GetMoney(), 2500);
+	TestTrue(TEXT("Converted items are consumed"), Fixture.Controller->GetPlayerInventoryComponent()->GetAllItems().IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaBattleIngredientTagMatchTest,
+	"Metropia.Cooking.BattleReturn.IngredientMatchesExactItemTypeTagNotItemId",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaBattleIngredientTagMatchTest::RunTest(const FString& Parameters)
+{
+	MetropiaBattleIngredientStockTests::FScopedSession Fixture;
+	// 태그가 BP_ITEM_022의 ItemType과 같으면 ItemId 조각이 없어도 재료로 센다.
+	Fixture.AddItem(TEXT("GameItems.Foods.022"), 4);
+	// ItemId가 item_022여도 ItemType이 다르면 재료가 아니다.
+	Fixture.AddItem(TEXT("GameItems.Ingredients.Vegetable"), 5, true, FName(TEXT("item_022")));
+	Fixture.Controller->ImportIngredientStockFromInventory();
+	TestEqual(TEXT("Only the exact ItemType tag match becomes vegetable stock"), Fixture.Stock->GetStockCount(EMeropiaCookingIngredientType::Vegetable), 4);
+	TestTrue(TEXT("Matched and unmatched items are all removed"), Fixture.Controller->GetPlayerInventoryComponent()->GetAllItems().IsEmpty());
 	return true;
 }
 

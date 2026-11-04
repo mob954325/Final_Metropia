@@ -908,8 +908,14 @@ bool AMetropiaEnemyCharacterBase::IsDead_Implementation() const
 
 void AMetropiaEnemyCharacterBase::StartDissolve()
 {
+	UE_LOG(LogTemp, Display, TEXT("[DissolveDebug] %s StartDissolve enter: bHasStartedDissolve=%d MIDCount=%d CurveKeys=%d NetMode=%d"),
+		*GetName(), bHasStartedDissolve, DeathMaterialInstances.Num(),
+		DissolveCurve.GetRichCurveConst() ? DissolveCurve.GetRichCurveConst()->GetNumKeys() : -1,
+		static_cast<int32>(GetNetMode()));
+
 	if (bHasStartedDissolve)
 	{
+		UE_LOG(LogTemp, Display, TEXT("[DissolveDebug] %s StartDissolve return: already started"), *GetName());
 		return;
 	}
 	bHasStartedDissolve = true;
@@ -925,6 +931,7 @@ void AMetropiaEnemyCharacterBase::StartDissolve()
 	const FRichCurve* Curve = DissolveCurve.GetRichCurveConst();
 	if (!Curve || Curve->GetNumKeys() == 0 || !GetWorld())
 	{
+		UE_LOG(LogTemp, Display, TEXT("[DissolveDebug] %s StartDissolve return: no curve/keys/world (Curve=%d)"), *GetName(), Curve != nullptr);
 		return;
 	}
 
@@ -955,6 +962,8 @@ void AMetropiaEnemyCharacterBase::UpdateDissolve()
 	const float CurveTime = FMath::Clamp(CurveStartTime + ElapsedTime, CurveStartTime, CurveEndTime);
 	const float DissolveAmount = Curve->Eval(CurveTime);
 
+	UE_LOG(LogTemp, Display, TEXT("[DissolveDebug] %s DissolveAmount=%.3f"), *GetName(), DissolveAmount);
+
 	for (UMaterialInstanceDynamic* MID : DeathMaterialInstances)
 	{
 		if (MID)
@@ -971,6 +980,9 @@ void AMetropiaEnemyCharacterBase::UpdateDissolve()
 
 void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 {
+	UE_LOG(LogTemp, Display, TEXT("[DissolveDebug] %s Die_Implementation: LifeState=%d WasDead=%d Pooled=%d"),
+		*GetName(), IsValid(LifeStateComponent), LifeStateComponent ? LifeStateComponent->IsDead() : false, bPooledInstance);
+
 	ResetHitKnockBackDamage();
 	IncomingHitDamage = 0.f;
 	if (LifeStateComponent)

@@ -1,3 +1,10 @@
+/*
+* [261103] 잔여 입자 대기 시도를 되돌리고 명중 위치에서 다음 프레임까지 표시 후 정리한다.
+* [261103] 사용자 PIE 확인 후 유지 시간을 명중 이후 두 프레임으로 늘린다.
+* [261103] RPG 연기를 위해 프레임 판정 대신 비행 종료 0.5초 후 정리한다.
+* [261103] 충돌 표면과 Trail 종료 위치를 분리하고 마지막 구간을 비행 속도로 마무리한다.
+* @date 2026-11-03
+*/
 /**
  * @class : 원거리 투사체인 AMetropiaProjectile 클래스. Base Class는 Actor
  * @authors : 이창진
@@ -17,20 +24,30 @@
 
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "HAL/IConsoleManager.h"
+#include "Metropia/AbilitySystem/MetropiaAttributeSet.h"
 #include "MetropiaItemActor.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
+#include "NiagaraSystemInstanceController.h"
+#include "NiagaraMeshRendererProperties.h"
+#include "NiagaraRibbonRendererProperties.h"
 #include "Metropia/Niagara/MetropiaNiagaraSubsystem.h"
 #include "Metropia/CollisionChannels.h"
 #include "Net/UnrealNetwork.h"
 #include "Components/SphereComponent.h"
+#include "Components/MeshComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Metropia/GameInstance/MetropiaNiagaraFunctionLibrary.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "MetropiaProjectilePoolSubsystem.h"
 #include "TimerManager.h"
+
+static TAutoConsoleVariable<int32> CVarShotgunDamageTrace(
+	TEXT("Metropia.DebugShotgunDamage"), 0,
+	TEXT("1 logs shotgun pellet spawns, impacts, health changes and number totals."));
 
 AMetropiaProjectile::AMetropiaProjectile()
 {
@@ -126,6 +143,8 @@ void AMetropiaProjectile::BeginPlay()
 		{
 			TrailComponent->PrimaryComponentTick.AddPrerequisite(ProjectileMovementComponent, ProjectileMovementComponent->PrimaryComponentTick);
 		}
+		// 벽 지점 보정까지 끝낸 뒤 Niagara가 위치를 읽어야 지나친 점에서 역방향 꼬리가 생기지 않는다.
+		TrailComponent->PrimaryComponentTick.AddPrerequisite(this, PrimaryActorTick);
 	}
 
 	StartFlight(/*bReused=*/false);
@@ -170,6 +189,14 @@ void AMetropiaProjectile::StartFlight(bool bReused)
 	if (bReused)
 	{
 		SetActorHiddenInGame(false);
+		for (const TWeakObjectPtr<UMeshComponent>& WeakMesh : ImpactHiddenMeshes)
+		{
+			if (UMeshComponent* Mesh = WeakMesh.Get())
+			{
+				Mesh->SetHiddenInGame(false, false);
+			}
+		}
+		ImpactHiddenMeshes.Reset();
 		SetActorEnableCollision(true);
 
 		// 트레이서 시뮬레이션 인스턴스를 버리고 새로 만든다. ( 261027 : KAN-1073 )
@@ -290,37 +317,142 @@ void AMetropiaProjectile::FinishFlight()
 	}
 	bInFlight = false;
 	ShotDamageState.Reset();
-
-	// 풀을 거치지 않은 투사체는 예전 그대로 파괴한다.
-	if (!bPooled)
-	{
-		Destroy();
-		return;
-	}
-
 	GetWorldTimerManager().ClearTimer(LifeSpanTimerHandle);
+	SetLifeSpan(0.f);
 
-	// 화면과 이동은 지금 바로 멈춘다.
-	SetActorHiddenInGame(true);
+	// 명중 위치에서 이동만 멈춘다. PullingWaitSeconds초 동안 메시와 Niagara는 그대로 표시한다.
 	SetActorTickEnabled(false);
 	if (IsValid(ProjectileMovementComponent))
 	{
 		ProjectileMovementComponent->StopMovementImmediately();
 		ProjectileMovementComponent->SetComponentTickEnabled(false);
 	}
+
+	// 겹침 알림 도중일 수 있으므로 충돌만 다음 틱에 끈다. 정리 시점은 초 단위 타이머로 정한다.
+	GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		SetActorEnableCollision(false);
+	}));
+	GetWorldTimerManager().SetTimer(PoolReturnTimerHandle, this, &ThisClass::ReturnToPool, PullingWaitSeconds, false);
+}
+
+void AMetropiaProjectile::FinishFlightAtImpact(const FVector& ProjectileCenter)
+{
+	if (!bInFlight)
+	{
+		return;
+	}
+	const FVector FlightVelocity = IsValid(ProjectileMovementComponent) ? ProjectileMovementComponent->Velocity : FVector::ZeroVector;
+	const FVector FlightDirection = FlightVelocity.IsNearlyZero() ? GetActorForwardVector() : FlightVelocity.GetSafeNormal();
+	const float FlightSpeed = FlightVelocity.IsNearlyZero() ? CruiseSpeed : FlightVelocity.Size();
+	const double DistanceAlongFlight = FMath::Max(0.0, FVector::DotProduct(ProjectileCenter - LaunchLocation, FlightDirection));
+	const FVector TrailEndLocation = LaunchLocation + FlightDirection * DistanceAlongFlight;
+
+	// 먼저 중복 명중을 차단한 뒤 위치를 바꾼다. 탄착 이펙트의 표면 좌표는 별도로 유지한다.
+	FinishFlight();
+	SetActorLocation(TrailEndLocation, false, nullptr, ETeleportType::TeleportPhysics);
+	EndTracerAtImpact(FlightSpeed);
+}
+
+void AMetropiaProjectile::EndTracerAtImpact(float FlightSpeed)
+{
 	TInlineComponentArray<UNiagaraComponent*> TrailComponents(this);
 	for (UNiagaraComponent* TrailComponent : TrailComponents)
 	{
-		TrailComponent->DeactivateImmediate();
+		FNiagaraSystemInstanceControllerPtr Controller = TrailComponent->GetSystemInstanceController();
+		if (!Controller || !Controller->IsValid() || !TrailComponent->IsActive())
+		{
+			continue;
+		}
+		Controller->WaitForConcurrentTickAndFinalize();
+		if (!Controller->IsValid())
+		{
+			continue;
+		}
+
+		// 동기화한 게임 스레드 구간에서 마지막으로 시뮬레이션한 위치를 읽는다(LWC 원점 보정 포함).
+		FNiagaraSystemInstance* Instance = Controller->GetSystemInstance_Unsafe();
+		const FVector PreviousVisualLocation = Instance->GetLWCSimToWorld().TransformPosition(Instance->GetWorldTransform().GetLocation());
+		const double RemainingDistance = FVector::Distance(PreviousVisualLocation, TrailComponent->GetComponentLocation());
+		if (FlightSpeed > KINDA_SMALL_NUMBER && RemainingDistance > KINDA_SMALL_NUMBER)
+		{
+			// 마지막 짧은 구간을 한 프레임 전체로 나누면 Niagara가 감속으로 해석한다.
+			const float ImpactDeltaTime = FMath::Min(static_cast<float>(RemainingDistance / FlightSpeed), GetWorld()->GetDeltaSeconds());
+			bool bHasSpawnLastParticle = false;
+			const bool bPreviousSpawnLastParticle = TrailComponent->GetVariableBool(TEXT("User.SpawnLastParticle"), bHasSpawnLastParticle);
+			if (bHasSpawnLastParticle)
+			{
+				TrailComponent->SetVariableBool(TEXT("User.SpawnLastParticle"), true);
+			}
+			TrailComponent->AdvanceSimulation(1, ImpactDeltaTime);
+			if (bHasSpawnLastParticle)
+			{
+				TrailComponent->SetVariableBool(TEXT("User.SpawnLastParticle"), bPreviousSpawnLastParticle);
+			}
+		}
+
+		// AdvanceSimulation의 완료 알림에서 인스턴스가 해제될 수 있으므로 다시 확인한다.
+		Controller = TrailComponent->GetSystemInstanceController();
+		if (!Controller || !Controller->IsValid())
+		{
+			continue;
+		}
+		Controller->WaitForConcurrentTickAndFinalize();
+		if (!Controller->IsValid())
+		{
+			continue;
+		}
+		for (const FNiagaraEmitterInstanceRef& Emitter : Controller->GetSystemInstance_Unsafe()->GetEmitters())
+		{
+			bool bHasRibbon = false;
+			bool bHasMesh = false;
+			Emitter->ForEachEnabledRenderer([&bHasRibbon, &bHasMesh](const UNiagaraRendererProperties* Renderer)
+			{
+				bHasRibbon |= Renderer->IsA<UNiagaraRibbonRendererProperties>();
+				bHasMesh |= Renderer->IsA<UNiagaraMeshRendererProperties>();
+			});
+			if (bHasRibbon)
+			{
+				// 리본·연기의 기존 입자는 보존하고 이 비행 인스턴스의 생성만 끝낸다.
+				// 컴포넌트 오버라이드를 남기지 않아 풀 재발사의 새 인스턴스에는 영향이 없다.
+				Emitter->SetEmitterEnable(false);
+			}
+			else if (bHasMesh && Emitter->IsLocalSpace())
+			{
+				// Shooter VFX의 탄두는 로컬 공간에서 수명을 반복한다. 연기와 함께 정지시켜 두지 않는다.
+				Emitter->HandleCompletion(true);
+			}
+		}
 	}
 
-	// 충돌 끄기는 다음 틱에 한다. 지금은 겹침 알림을 도는 중일 수 있다(명중이 겹침에서 온다).
-	GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::ReturnToPool);
+	// BP의 탄두 메시도 명중 즉시 숨기되 자식 Niagara에는 숨김을 전파하지 않는다.
+	TInlineComponentArray<UMeshComponent*> Meshes(this);
+	for (UMeshComponent* Mesh : Meshes)
+	{
+		if (!Mesh->bHiddenInGame)
+		{
+			ImpactHiddenMeshes.Add(Mesh);
+			Mesh->SetHiddenInGame(true, false);
+		}
+	}
 }
 
 void AMetropiaProjectile::ReturnToPool()
 {
 	SetActorEnableCollision(false);
+
+	// 0.5초가 지난 뒤에는 원래 방식으로 즉시 정리한다.
+	if (!bPooled)
+	{
+		Destroy();
+		return;
+	}
+	SetActorHiddenInGame(true);
+	TInlineComponentArray<UNiagaraComponent*> TrailComponents(this);
+	for (UNiagaraComponent* TrailComponent : TrailComponents)
+	{
+		TrailComponent->DeactivateImmediate();
+	}
 
 	UMetropiaProjectilePoolSubsystem* Pool = GetWorld() ? GetWorld()->GetSubsystem<UMetropiaProjectilePoolSubsystem>() : nullptr;
 	if (!Pool || !Pool->Release(this))
@@ -544,9 +676,8 @@ void AMetropiaProjectile::Tick(float DeltaTime)
 	// 속도를 갱신한 뒤에 확인해야 이번 프레임 이동까지 반영된다.
 	if (HasReachedBlockingPoint())
 	{
-		// 벽을 지나쳐 간 만큼 되돌려 탄착점을 벽 표면에 맞춘다.
-		SetActorLocation(BlockingLocation);
-		HandleProjectileHit(BlockingActor.Get(), BlockingLocation, BlockingNormal);
+		// 표면 접촉점과 비행 중심의 보정은 공용 명중 처리에서 분리한다.
+		HandleProjectileHit(BlockingActor.Get(), BlockingLocation, BlockingNormal, BlockingLocation);
 	}
 }
 
@@ -582,14 +713,16 @@ void AMetropiaProjectile::OnSphereOverlap(UPrimitiveComponent* OverlappedCompone
 	// 탄착점/노멀을 먼저 계산한다. 치명타 판정(데미지 배율)과 히트 이펙트 큐가 같은 값을 공유한다.
 	FVector EffectLocation = SweepResult.ImpactPoint;
 	FVector EffectNormal = SweepResult.ImpactNormal;
+	const bool bUseSweepLocation = bFromSweep && !EffectLocation.IsNearlyZero() && !EffectNormal.IsNearlyZero();
 
-	if (!bFromSweep || EffectLocation.IsNearlyZero() || EffectNormal.IsNearlyZero())
+	if (!bUseSweepLocation)
 	{
 		EffectLocation = GetActorLocation();
 		EffectNormal = -GetActorForwardVector();
 	}
 
-	HandleProjectileHit(OtherActor, EffectLocation, EffectNormal);
+	const FVector ProjectileCenter = bUseSweepLocation ? FVector(SweepResult.Location) : GetActorLocation();
+	HandleProjectileHit(OtherActor, EffectLocation, EffectNormal, ProjectileCenter);
 }
 
 /**
@@ -620,6 +753,8 @@ float AMetropiaProjectile::ComputeExplosionDamageScale(float Distance, float Rad
 
 void AMetropiaProjectile::ApplyDamageTo(AActor* TargetActor, float DamageScale, float CriticalMultiplier)
 {
+	const bool bTraceShot = DamageNumberSplit.ShotPresentationId.IsValid() && CVarShotgunDamageTrace.GetValueOnGameThread() != 0;
+	const FString ShotId = bTraceShot ? DamageNumberSplit.ShotPresentationId.ToString() : FString();
 	if (!IsValid(TargetActor) || DamageScale <= 0.f)
 	{
 		return;
@@ -635,6 +770,7 @@ void AMetropiaProjectile::ApplyDamageTo(AActor* TargetActor, float DamageScale, 
 		UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(TargetActor);
 	if (!TargetAbilitySystemComponent)
 	{
+		if (bTraceShot) { UE_LOG(LogTemp, Display, TEXT("[SGTrace][Blocked] Shot=%s Pellet=%s Target=%s Reason=NoASC"), *ShotId, *GetName(), *GetNameSafe(TargetActor)); }
 		return;
 	}
 
@@ -651,10 +787,11 @@ void AMetropiaProjectile::ApplyDamageTo(AActor* TargetActor, float DamageScale, 
 		return;
 	}
 
-	// One shot may execute GE_Damage only once on each target. Failed setup
-	// above does not consume the target; ordinary weapons have no registry.
-	if (ShotDamageState && !ShotDamageState->TryRegisterHit(TargetActor))
+	// Each pellet may damage each target once. Sibling pellets still contribute
+	// independently; the shared presentation ID groups only their damage numbers.
+	if (ShotDamageState && !ShotDamageState->TryRegisterHit(TargetActor, this))
 	{
+		if (bTraceShot) { UE_LOG(LogTemp, Display, TEXT("[SGTrace][Blocked] Shot=%s Pellet=%s Target=%s Reason=DuplicatePelletHit"), *ShotId, *GetName(), *GetNameSafe(TargetActor)); }
 		return;
 	}
 
@@ -665,8 +802,17 @@ void AMetropiaProjectile::ApplyDamageTo(AActor* TargetActor, float DamageScale, 
 	UAbilitySystemBlueprintLibrary::AssignTagSetByCallerMagnitude(
 		DamageSpecHandle, FMetropiaGameplayTags::Get().Damage_CriticalMultiplier, CriticalMultiplier);
 
+	const UMetropiaAttributeSet* TargetAttributes = bTraceShot ? TargetAbilitySystemComponent->GetSet<UMetropiaAttributeSet>() : nullptr;
+	const float HealthBefore = TargetAttributes ? TargetAttributes->GetHealth() : -1.f;
 	DamageEffectParams.SourceAbilitySystemComponent->ApplyGameplayEffectSpecToTarget(
 		*DamageSpecHandle.Data.Get(), TargetAbilitySystemComponent);
+	if (bTraceShot)
+	{
+		const float HealthAfter = TargetAttributes ? TargetAttributes->GetHealth() : -1.f;
+		UE_LOG(LogTemp, Display, TEXT("[SGTrace][Hit] Shot=%s Pellet=%s Target=%s Base=%.2f Scale=%.2f Crit=%.2f Raw=%.2f Health=%.2f->%.2f Delta=%.2f"),
+			*ShotId, *GetName(), *GetNameSafe(TargetActor), DamageEffectParams.BaseDamage, DamageScale, CriticalMultiplier,
+			DamageEffectParams.BaseDamage * DamageScale * CriticalMultiplier, HealthBefore, HealthAfter, HealthBefore - HealthAfter);
+	}
 }
 
 void AMetropiaProjectile::ApplyExplosionDamage(const FVector& Origin, AActor* DirectHitActor)
@@ -730,7 +876,7 @@ void AMetropiaProjectile::ApplyExplosionDamage(const FVector& Origin, AActor* Di
 	}
 }
 
-void AMetropiaProjectile::HandleProjectileHit(AActor* HitActor, const FVector& ImpactPoint, const FVector& ImpactNormal)
+void AMetropiaProjectile::HandleProjectileHit(AActor* HitActor, const FVector& ImpactPoint, const FVector& ImpactNormal, const FVector& ProjectileCenter)
 {
 	if (!bInFlight)
 	{
@@ -739,7 +885,7 @@ void AMetropiaProjectile::HandleProjectileHit(AActor* HitActor, const FVector& I
 
 	if (!DamageEffectParams.SourceAbilitySystemComponent || !DamageEffectParams.DamageGameplayEffectClass)
 	{
-		FinishFlight();
+		FinishFlightAtImpact(ProjectileCenter);
 		return;
 	}
 
@@ -782,7 +928,7 @@ void AMetropiaProjectile::HandleProjectileHit(AActor* HitActor, const FVector& I
 	}
 
 	// 풀 투사체는 풀로, 아니면 예전처럼 파괴한다. ( 261020 )
-	FinishFlight();
+	FinishFlightAtImpact(ProjectileCenter);
 }
 
 /**

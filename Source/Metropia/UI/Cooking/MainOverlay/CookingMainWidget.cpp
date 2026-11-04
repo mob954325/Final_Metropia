@@ -70,11 +70,11 @@ void UCookingMainWidget::SetIncomeText(const FText& InText, bool bMiniGameStarte
 	}
 }
 
-void UCookingMainWidget::SetIncomeAmount(int32 Amount, bool bMiniGameStarted, int32 PositiveGain)
+void UCookingMainWidget::SetIncomeAmount(int32 Amount, bool bMiniGameStarted, int32 Delta)
 {
 	if (IsValid(WBP_IncomeWidget))
 	{
-		WBP_IncomeWidget->SetMoneyAmount(Amount, bMiniGameStarted, PositiveGain);
+		WBP_IncomeWidget->SetMoneyAmount(Amount, bMiniGameStarted, Delta);
 	}
 }
 

@@ -65,6 +65,23 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Blackboard")
 	FBlackboardKeySelector NavigationTargetActorKey;
 
+	// 하강 막바지에 저스트 회피 판정 창을 연다. 점프 착지 피해가 있는 적(미믹)만 켠다.
+	// 점프는 몽타주를 쓰지 않아 노티파이로 창을 열 수 없으므로 여기서 직접 연다.
+	UPROPERTY(EditAnywhere, Category = "Jump|JustDodge")
+	bool bOpenJustDodgeWindow = false;
+
+	// 착지 직전 몇 초 동안 창을 열 것인가. 하강 시간(FallTime)보다 길게 잡아도 FallTime으로 잘린다.
+	// 저스트로 흘린 적의 타격을 무시해 주는 시간(DodgedAttackerGraceDuration, 0.8초)보다 짧아야 한다.
+	// 길면 일찍 구른 플레이어는 착지 전에 유예가 끝나 피해를 맞는다.
+	UPROPERTY(EditAnywhere, Category = "Jump|JustDodge",
+		meta = (ClampMin = "0.05", EditCondition = "bOpenJustDodgeWindow"))
+	float JustDodgeWindowDuration = 0.3f;
+
+	// 이 거리 안의 플레이어에게만 창을 연다.
+	UPROPERTY(EditAnywhere, Category = "Jump|JustDodge",
+		meta = (ClampMin = "100.0", EditCondition = "bOpenJustDodgeWindow"))
+	float JustDodgeMaxDistance = 1200.f;
+
 private:
 	// 태스크를 AI별로 인스턴싱하므로 경로 배열이 다른 미믹과 공유되지 않는다.
 	UPROPERTY(Transient)
@@ -73,6 +90,7 @@ private:
 	bool UpdateNavigationPath(APawn* Pawn, const FVector& Goal, uint8* NodeMemory);
 	void FinishJump(UBehaviorTreeComponent& OwnerComp, APawn* Pawn, uint8* NodeMemory, EBTNodeResult::Type Result);
 	void RestoreMovementMode(APawn* Pawn, uint8* NodeMemory);
+	void CloseJustDodgeWindow(APawn* Pawn) const;
 	void PlayLandingEffects(AMetropiaEnemyMimicChest* Mimic, const FHitResult& LandingHit) const;
 	bool CheckGround(APawn* Pawn, FHitResult& OutHit);
 	bool GetGroundLocation(AActor* Owner, const FVector& TargetLocation, FVector& OutGroundLocation) const;

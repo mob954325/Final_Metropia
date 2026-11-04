@@ -47,7 +47,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Damage")
 	bool bUseEquippedWeaponAttackPower = true;
 
-	float GetResolvedDamage() const;
+	virtual float GetResolvedDamage() const;
 
 	// 무기를 따르지 않는 어빌리티(bUseEquippedWeaponAttackPower=false)로 처치했을 때의 사망 넉백 세기.
 	// 0이면 몬스터 BP의 KnockBackPower를 쓴다. ( 260929 : KAN-799 )

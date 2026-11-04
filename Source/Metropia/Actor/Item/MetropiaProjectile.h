@@ -1,3 +1,10 @@
+/*
+* [261103] 잔여 입자 대기 시도를 되돌리고 명중 위치에서 다음 프레임까지 표시 후 정리한다.
+* [261103] 사용자 PIE 확인 후 유지 시간을 명중 이후 두 프레임으로 늘린다.
+* [261103] RPG 연기를 위해 프레임 판정 대신 비행 종료 0.5초 후 정리한다.
+* [261103] 충돌 표면과 Trail 종료 위치를 분리하고 마지막 구간을 비행 속도로 마무리한다.
+* @date 2026-11-03
+*/
 /**
  * @class : 원거리 투사체인 AMetropiaProjectile 클래스. Base Class는 Actor
  * @authors : 이창진
@@ -23,16 +30,13 @@ class UNiagaraSystem;
 class UNiagaraComponent;
 class USphereComponent;
 class UProjectileMovementComponent;
+class UMeshComponent;
 struct FMetropiaShotDamageState;
 
 UCLASS()
 class METROPIA_API AMetropiaProjectile : public AActor
 {
 	GENERATED_BODY()
-
-#if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
-	friend class FShotgunSingleDamageTest;
-#endif
 
 public:
 	AMetropiaProjectile();
@@ -99,6 +103,10 @@ protected:
 	UPROPERTY()
 	TObjectPtr<USphereComponent> SphereComponent;
 
+	// 이펙트 남기기 용도로 풀링 대기시간을 설정할수 있다.
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly)
+	float PullingWaitSeconds = 0.5f;
+	
 public:
 	virtual void Tick(float DeltaTime) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -246,7 +254,7 @@ private:
 	bool HasReachedBlockingPoint() const;
 
 	/** 겹침과 벽 판정이 공유하는 충돌 처리. 데미지/이펙트/큐를 실행하고 투사체를 파괴한다. */
-	void HandleProjectileHit(AActor* HitActor, const FVector& ImpactPoint, const FVector& ImpactNormal);
+	void HandleProjectileHit(AActor* HitActor, const FVector& ImpactPoint, const FVector& ImpactNormal, const FVector& ProjectileCenter);
 
 	/**
 	 * 폭발 반경 안의 대상에게 데미지를 준다. ExplosionRadius가 0 이하면 아무것도 하지 않는다.
@@ -257,10 +265,16 @@ private:
 	/** 한 대상에게 데미지 스펙을 적용한다. 직격과 폭발이 공유한다. */
 	void ApplyDamageTo(AActor* TargetActor, float DamageScale, float CriticalMultiplier);
 
-	/** 명중·수명 끝. 풀 투사체는 숨기고 멈춘 뒤 다음 틱에 풀로, 아니면 파괴한다. */
+	/** 비행 종료 시 위치를 고정하고 0.5초 동안 표시한 뒤 정리한다. */
 	void FinishFlight();
 
-	/** 다음 틱에 충돌을 끄고 풀로 돌려보낸다. 풀이 가득 차 있으면 파괴한다. */
+	/** 표면 접촉점 대신 직선 궤적상의 투사체 중심에서 비행을 끝낸다. */
+	void FinishFlightAtImpact(const FVector& ProjectileCenter);
+
+	/** 마지막 이동 시간을 반영한 뒤 탄두만 종료하고 기존 리본·연기는 계속 갱신한다. */
+	void EndTracerAtImpact(float FlightSpeed);
+
+	/** 비행 종료 0.5초 후 풀 반환 또는 파괴한다. */
 	void ReturnToPool();
 
 	/** 가속 중이거나 확인할 벽 지점이 있을 때만 틱이 필요하다. 아니면 끈다. */
@@ -269,6 +283,8 @@ private:
 	bool bPooled = false;
 	bool bInFlight = false;
 	FTimerHandle LifeSpanTimerHandle;
+	FTimerHandle PoolReturnTimerHandle;
+	TArray<TWeakObjectPtr<UMeshComponent>> ImpactHiddenMeshes;
 
 	// 재사용 때 되돌릴 트레이서 원본(BP의 첫 나이아가라 컴포넌트 애셋).
 	UPROPERTY(Transient)

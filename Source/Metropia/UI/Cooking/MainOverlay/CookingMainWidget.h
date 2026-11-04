@@ -1,4 +1,7 @@
 /*
+* [261103] SetIncomeAmount 인자를 부호 있는 Delta로 변경(소지금 감소 연출 전달)
+*/
+/*
 * [261030] 장사 종료 시 남은 시간 UI를 숨기는 진입점 추가
 * @date 2026-10-30
 */
@@ -45,7 +48,7 @@ class METROPIA_API UCookingMainWidget : public UBaseWidget
 
 public:
 	void SetIncomeText(const FText& InText, bool bMiniGameStarted = false);
-	void SetIncomeAmount(int32 Amount, bool bMiniGameStarted, int32 PositiveGain = 0);
+	void SetIncomeAmount(int32 Amount, bool bMiniGameStarted, int32 Delta = 0);
 	void FinishIncomeFeedback();
 	void SetRemainTimeText(const FText& InText);
 	void SetRemainTimeProgress(float Progress);

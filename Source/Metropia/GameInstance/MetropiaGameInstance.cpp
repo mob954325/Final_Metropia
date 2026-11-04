@@ -1,3 +1,8 @@
+/*
+* [261103] 클릭 대기 여부를 DA 전환 규칙별 값으로 판단
+* [261103] 레벨 전환별 로딩 문구 구성, 로딩 완료 후 클릭 대기, 맵 로드 완료 시 위젯 전환 알림 추가
+* @date 2026-11-03
+*/
 /**
  * @brief : 유저 정보를 미리 가져오는 기능을 위한 클래스
  * @details :
@@ -14,6 +19,9 @@
 #include "Misc/ConfigCacheIni.h"
 #include "SocketSubsystem.h"
 #include "Blueprint/UserWidget.h"
+#include "Engine/World.h"
+#include "Metropia/UI/Common/Loading/MetropiaLoadingScreenDataAsset.h"
+#include "Metropia/UI/Common/Loading/MetropiaLoadingWidget.h"
 
 void UMetropiaGameInstance::Init()
 {
@@ -34,6 +42,22 @@ void UMetropiaGameInstance::Init()
 	
 	// 1. 맵 로딩 시작(PreLoadMap) 이벤트에 내 함수 연결
 	FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &UMetropiaGameInstance::BeginLoadingScreen);
+	FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UMetropiaGameInstance::EndLoadingScreen);
+}
+
+void UMetropiaGameInstance::SetNextLoadingStatusName(FName InStatusName)
+{
+	NextLoadingStatusName = InStatusName;
+}
+
+void UMetropiaGameInstance::EndLoadingScreen(UWorld* LoadedWorld)
+{
+	// 위젯 구성 변경은 MoviePlayer가 게임 스레드로 돌아온 뒤 위젯 틱에서 한다.
+	if (ActiveLoadingWidget)
+	{
+		ActiveLoadingWidget->NotifyLoadingFinished();
+		ActiveLoadingWidget = nullptr;
+	}
 }
 
 void UMetropiaGameInstance::RefreshLocalUserInfo()
@@ -225,6 +249,34 @@ void UMetropiaGameInstance::BeginLoadingScreen(const FString& MapName)
             
 			if (LoadingWidget)
 			{
+				// 로딩 스레드가 그리기 전에 게임 스레드에서 문구를 구성하고, 클릭 전까지 로딩 화면을 유지한다.
+				if (UMetropiaLoadingWidget* MetropiaLoadingWidget = Cast<UMetropiaLoadingWidget>(LoadingWidget))
+				{
+					FText TipText;
+					FText StatusText;
+					FText CompletedStatusText;
+					float MinLoadingStateDuration = 0.f;
+					bool bWaitForClick = true;
+					if (LoadingScreenData)
+					{
+						const FString FromMapName = GetWorld() ? UWorld::RemovePIEPrefix(GetWorld()->GetMapName()) : FString();
+						LoadingScreenData->ResolveLoadingTexts(FromMapName, MapName, NextLoadingStatusName, TipText, StatusText, bWaitForClick);
+						CompletedStatusText = LoadingScreenData->CompletedStatusText;
+						MinLoadingStateDuration = LoadingScreenData->MinLoadingStateDuration;
+					}
+					MetropiaLoadingWidget->SetupLoading(TipText, StatusText, CompletedStatusText, MinLoadingStateDuration);
+					ActiveLoadingWidget = MetropiaLoadingWidget;
+
+					// 위젯 클릭의 StopMovie로만 끝낸다. MinimumLoadingScreenDisplayTime이 0 이상이면 키 입력 스킵도 막힌다.
+					// 일치한 전환 규칙에서 클릭 대기를 끄면 기존처럼 로딩 완료 시 자동으로 닫는다.
+					if (bWaitForClick)
+					{
+						LoadingScreen.bAutoCompleteWhenLoadingCompletes = false;
+						LoadingScreen.bWaitForManualStop = true;
+					}
+				}
+				NextLoadingStatusName = NAME_None;
+
 				// 중요 🌟 : MoviePlayer는 UMG가 아니라 C++ Slate 위젯을 받기 때문에 TakeWidget()으로 변환해 줍니다.
 				LoadingScreen.WidgetLoadingScreen = LoadingWidget->TakeWidget();
 			}

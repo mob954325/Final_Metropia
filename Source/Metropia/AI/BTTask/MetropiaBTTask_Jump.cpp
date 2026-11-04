@@ -15,6 +15,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #endif
+#include "Metropia/Components/Character/MetropiaJustDodgeComponent.h"
 #include "Metropia/Enemy/MetropiaEnemyMimicChest.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 
@@ -74,6 +75,15 @@ namespace
 		}
 		return true;
 	}
+
+	// 플레이어의 저스트 판정 창 컴포넌트. 노티파이(MetropiaAnimNotifyState_JustDodgeWindow)와 같은 전제로
+	// 싱글플레이 0번 플레이어를 본다.
+	UMetropiaJustDodgeComponent* FindPlayerJustDodge(const UObject* WorldContext)
+	{
+		const APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(WorldContext, 0);
+		return IsValid(PlayerPawn) ? PlayerPawn->FindComponentByClass<UMetropiaJustDodgeComponent>() : nullptr;
+	}
+
 	struct FMetropiaJumpMemory
 	{
 		FVector StartLocation = FVector::ZeroVector;
@@ -88,6 +98,7 @@ namespace
 		bool bMovementModeChanged = false;
 		bool bWarningStarted = false;
 		bool bFalling = false;
+		bool bJustDodgeWindowOpened = false;
 	};
 }
 
@@ -155,6 +166,7 @@ EBTNodeResult::Type UMetropiaBTTask_Jump::ExecuteTask(UBehaviorTreeComponent& Ow
 	JumpMemory->bMovementModeChanged = false;
 	JumpMemory->bWarningStarted = false;
 	JumpMemory->bFalling = false;
+	JumpMemory->bJustDodgeWindowOpened = false;
 
 	if (JumpMemory->bUseNavigation)
 	{
@@ -236,6 +248,21 @@ void UMetropiaBTTask_Jump::TickTask(UBehaviorTreeComponent& OwnerComp, uint8* No
 	const float FallEndTime = HoverEndTime + FallTime;
 	const float ApexZ = JumpMemory->StartLocation.Z + MaxHeight;
 	const float MoveAlpha = FMath::Clamp(JumpMemory->ElapsedTime / FallEndTime, 0.f, 1.f);
+
+	// 착지 피해가 나가기 직전에 저스트 판정 창을 연다. 피해는 늦어도 FallEndTime에 나가므로
+	// 그 시각에서 거슬러 올라가 연다. 지면에 먼저 닿아 끝나면 FinishJump가 창을 닫는다.
+	if (bOpenJustDodgeWindow && !JumpMemory->bJustDodgeWindowOpened)
+	{
+		const float WindowDuration = FMath::Min(JustDodgeWindowDuration, FallTime);
+		if (JumpMemory->ElapsedTime >= FallEndTime - WindowDuration)
+		{
+			JumpMemory->bJustDodgeWindowOpened = true;
+			if (UMetropiaJustDodgeComponent* JustDodge = FindPlayerJustDodge(Pawn))
+			{
+				JustDodge->OpenWindow(Pawn, WindowDuration, JustDodgeMaxDistance);
+			}
+		}
+	}
 
 	// 점프 정점에 도착하면 최종 X/Y 위치의 지면을 한 번만 찾고 예고 원을 표시한다.
 	if (JumpMemory->ElapsedTime >= RiseEndTime && !JumpMemory->bWarningStarted)
@@ -356,6 +383,7 @@ EBTNodeResult::Type UMetropiaBTTask_Jump::AbortTask(
 		Mimic->StopJumpWarning();
 	}
 
+	CloseJustDodgeWindow(Pawn);
 	RestoreMovementMode(Pawn, NodeMemory);
 	JumpPathPoints.Reset();
 
@@ -406,9 +434,24 @@ void UMetropiaBTTask_Jump::FinishJump(UBehaviorTreeComponent& OwnerComp, APawn* 
 	uint8* NodeMemory, EBTNodeResult::Type Result)
 {
 	if (AMetropiaEnemyMimicChest* Mimic = Cast<AMetropiaEnemyMimicChest>(Pawn)) Mimic->StopJumpWarning();
+	CloseJustDodgeWindow(Pawn);
 	RestoreMovementMode(Pawn, NodeMemory);
 	JumpPathPoints.Reset();
 	FinishLatentTask(OwnerComp, Result);
+}
+
+void UMetropiaBTTask_Jump::CloseJustDodgeWindow(APawn* Pawn) const
+{
+	if (!bOpenJustDodgeWindow || !IsValid(Pawn))
+	{
+		return;
+	}
+
+	// 소비됐거나 열린 적이 없으면 아무 일도 일어나지 않는다.
+	if (UMetropiaJustDodgeComponent* JustDodge = FindPlayerJustDodge(Pawn))
+	{
+		JustDodge->CloseWindow(Pawn);
+	}
 }
 
 void UMetropiaBTTask_Jump::RestoreMovementMode(APawn* Pawn, uint8* NodeMemory)

@@ -1,3 +1,7 @@
+/*
+* [261103] 로딩 화면 DA, 다음 로딩 상태 이름 지정, 맵 로드 완료 알림 추가
+* @date 2026-11-03
+*/
 /**
  * @class : 유저 정보를 미리 가져오는 기능을 위한 클래스
  * @details :
@@ -11,6 +15,9 @@
 #include "Engine/GameInstance.h"
 #include "Http.h"
 #include "MetropiaGameInstance.generated.h"
+
+class UMetropiaLoadingScreenDataAsset;
+class UMetropiaLoadingWidget;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FMetropiaMatchmakingResult, bool, bSuccess, const FString&, Message);
 
@@ -52,6 +59,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="Metropia|Matching")
 	FMetropiaMatchmakingResult OnMatchmakingResult;
 	
+	// 다음 로딩 화면 한 번에 한해 LoadingScreenData.StatusTexts의 이 이름을 사용한다.
+	UFUNCTION(BlueprintCallable, Category="Metropia|Loading")
+	void SetNextLoadingStatusName(FName InStatusName);
+	
 protected:
 	// 로딩 시작 시 실행될 함수
 	UFUNCTION(BlueprintCallable)
@@ -64,7 +75,18 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "UI")
 	TSubclassOf<UUserWidget> LoadingWidgetClass;
 	
+	// 로딩 화면 문구 선택 규칙
+	UPROPERTY(EditDefaultsOnly, Category = "UI")
+	TObjectPtr<UMetropiaLoadingScreenDataAsset> LoadingScreenData;
+	
 private:
+	void EndLoadingScreen(UWorld* LoadedWorld);
+
+	UPROPERTY()
+	TObjectPtr<UMetropiaLoadingWidget> ActiveLoadingWidget;
+
+	FName NextLoadingStatusName;
+
 	void HandleMatchResponse(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bWasSuccessful);
 
 	UPROPERTY()
