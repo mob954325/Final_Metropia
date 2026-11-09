@@ -1,4 +1,8 @@
 ﻿/*
+* [261106] 테두리 없는 전체화면에서 해상도 배율 × 고급 렌더 해상도로 최종 내부 해상도 결정
+* @date 2026-11-06
+*/
+/*
 * [261102] 시야거리·식생 제거, AA 방식 선택 및 아이콘 탭 지원
 * @date 2026-11-02
 */
@@ -57,9 +61,58 @@ float UMetropiaGraphicsQualitySubsystem::ComputeIntegratedScreenPercentage(const
 	return FMath::Clamp(Percentage, MetropiaGraphicsQuality::MinScreenPercentage, MetropiaGraphicsQuality::MaxScreenPercentage);
 }
 
+float UMetropiaGraphicsQualitySubsystem::ComputeResolutionRenderScale(const FIntPoint& SelectedResolution, const FIntPoint& ViewportSize)
+{
+	const int64 ViewportPixels = static_cast<int64>(ViewportSize.X) * ViewportSize.Y;
+	const int64 SelectedPixels = static_cast<int64>(SelectedResolution.X) * SelectedResolution.Y;
+	if (ViewportPixels <= 0 || SelectedPixels <= 0 || SelectedPixels >= ViewportPixels)
+	{
+		return 1.f;
+	}
+	// 화면 비율은 가로·세로 둘 다에 걸리므로 픽셀 수 비율의 제곱근이다.
+	return FMath::Sqrt(static_cast<float>(SelectedPixels) / static_cast<float>(ViewportPixels));
+}
+
+bool UMetropiaGraphicsQualitySubsystem::GetGameViewportResolution(FIntPoint& OutViewportSize, FIntPoint& OutRenderResolution)
+{
+	const UGameViewportClient* GameViewport = GEngine ? GEngine->GameViewport : nullptr;
+	if (!GameViewport || !GameViewport->Viewport) return false;
+	OutViewportSize = GameViewport->Viewport->GetSizeXY();
+	if (OutViewportSize.X <= 0 || OutViewportSize.Y <= 0) return false;
+	OutRenderResolution = OutViewportSize;
+	// 테두리 없는 전체화면은 창이 모니터 크기로 고정되므로 선택 해상도를 렌더 기준으로 쓴다. 에디터 PIE 창은 해상도 옵션과 무관하다.
+	const UGameUserSettings* Settings = GEngine->GetGameUserSettings();
+	if (!GIsEditor && Settings && GameViewport->Viewport->GetWindowMode() == EWindowMode::WindowedFullscreen)
+	{
+		OutRenderResolution = Settings->GetScreenResolution();
+	}
+	return true;
+}
+
+void UMetropiaGraphicsQualitySubsystem::ApplyCombinedScreenPercentage()
+{
+	FIntPoint ViewportSize, RenderResolution;
+	if (!GetGameViewportResolution(ViewportSize, RenderResolution)) return;
+	IConsoleVariable* ScreenPercentage = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
+	// 콘솔·디바이스 프로필 등 더 높은 우선순위로 정해져 있으면 건드리지 않는다. 넣어도 무시되고 경고만 반복된다.
+	if (!ScreenPercentage || (ScreenPercentage->GetFlags() & ECVF_SetByMask) > ECVF_SetByScalability) return;
+
+	// 고급 옵션 값. 0은 프로젝트 기본 화면 비율을 쓴다는 뜻이라 100으로 본다.
+	const float AdvancedPercentage = Scalability::GetQualityLevels().ResolutionQuality;
+	const float BasePercentage = AdvancedPercentage > 0.f ? AdvancedPercentage : 100.f;
+	const float NewPercentage = FMath::Clamp(BasePercentage * ComputeResolutionRenderScale(RenderResolution, ViewportSize),
+		Scalability::MinResolutionScale, Scalability::MaxResolutionScale);
+	if (FMath::IsNearlyEqual(ScreenPercentage->GetFloat(), NewPercentage, 0.1f)) return;
+	// 스케일러빌리티와 같은 우선순위로 넣는다. 더 높게 넣으면 이후 옵션 적용마다 무시 경고가 남는다.
+	ScreenPercentage->Set(NewPercentage, ECVF_SetByScalability);
+}
+
 void UMetropiaGraphicsQualitySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	// 해상도 배율 × 고급 렌더 해상도를 계속 맞춘다. 옵션 적용으로 고급 값이 화면 비율을 덮어도 다음 틱에 다시 곱한다.
+	ScreenPercentageTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
+		FTickerDelegate::CreateUObject(this, &ThisClass::TickScreenPercentage), 0.5f);
 	bool bManualSettings = false;
 	if (GConfig && GConfig->GetBool(MetropiaGraphicsQuality::ConfigSection, TEXT("bManualGraphicsSettings"), bManualSettings, GGameUserSettingsIni) && bManualSettings)
 	{
@@ -145,8 +198,7 @@ void UMetropiaGraphicsQualitySubsystem::ApplyIntegratedPreset()
 
 	// 실제 게임 화면 크기에 맞춰 내부 해상도를 계속 맞춘다(전체화면 전환, 옵션의 해상도 변경).
 	// 리사이즈 이벤트만 보면 옵션의 "적용"처럼 창 크기 변화 없이 품질을 다시 덮는 경우를 놓친다. 0.5초마다 비교만 하므로 비용은 거의 없다.
-	ScreenPercentageTickerHandle = FTSTicker::GetCoreTicker().AddTicker(
-		FTickerDelegate::CreateUObject(this, &ThisClass::TickScreenPercentage), 0.5f);
+	// 티커는 Initialize에서 항상 등록한다.
 
 	UE_LOG(LogTemp, Log, TEXT("[GraphicsQuality] 내장 그래픽 감지: Low 품질, 내부 해상도 %.1f%% (%dx%d)"),
 		Levels.ResolutionQuality, Resolution.X, Resolution.Y);
@@ -155,14 +207,12 @@ void UMetropiaGraphicsQualitySubsystem::ApplyIntegratedPreset()
 bool UMetropiaGraphicsQualitySubsystem::TickScreenPercentage(float DeltaTime)
 {
 	// 게임 화면 뷰포트만 본다. 아직 만들어지지 않았거나 크기가 0이면(최소화) 다음에 다시 본다.
-	const UGameViewportClient* GameViewport = GEngine ? GEngine->GameViewport : nullptr;
-	if (bPresetActive && GameViewport && GameViewport->Viewport)
+	FIntPoint ViewportSize, RenderResolution;
+	if (GetGameViewportResolution(ViewportSize, RenderResolution))
 	{
-		const FIntPoint Size = GameViewport->Viewport->GetSizeXY();
-		if (Size.X > 0 && Size.Y > 0)
-		{
-			ApplyScreenPercentage(Size.X, Size.Y);
-		}
+		// 내장 그래픽 목표 픽셀 수는 선택 해상도 기준으로 잡는다. 해상도 배율은 아래에서 따로 곱한다.
+		if (bPresetActive) ApplyScreenPercentage(RenderResolution.X, RenderResolution.Y);
+		ApplyCombinedScreenPercentage();
 	}
 	return true;
 }
@@ -187,12 +237,8 @@ void UMetropiaGraphicsQualitySubsystem::ApplyScreenPercentage(const int32 Width,
 
 void UMetropiaGraphicsQualitySubsystem::UseManualGraphicsSettings()
 {
+	// 티커는 해상도 배율 곱셈에 계속 쓰므로 내장 그래픽 자동 보정만 끈다.
 	bPresetActive = false;
-	if (ScreenPercentageTickerHandle.IsValid())
-	{
-		FTSTicker::RemoveTicker(ScreenPercentageTickerHandle);
-		ScreenPercentageTickerHandle.Reset();
-	}
 	if (GConfig)
 	{
 		GConfig->SetBool(MetropiaGraphicsQuality::ConfigSection, TEXT("bManualGraphicsSettings"), true, GGameUserSettingsIni);

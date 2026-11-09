@@ -1,4 +1,8 @@
 /*
+* [261106] 퀘스트 발급과 수동 완료 요청의 성공·실패 원인 로그 추가
+* @date 2026-11-06
+* [261105] 상호작용 성공 ID와 일치하는 INTERACT 퀘스트 완료 처리 추가
+* @date 2026-11-05
 * [261103] 진행 중인 퀘스트를 모두 비우는 ResetQuestProgress 추가
 * [261023] 외부 완료 설정을 MANUAL로 분리하고 INTERACT 대상 ID를 검증
 * [261001] 퀘스트 발급·달성 카운트 관리 서브시스템 추가
@@ -25,7 +29,10 @@
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "MetropiaQuestProgressDataAsset.h"
 #include "MetropiaQuestSettings.h"
+#include "MetropiaQuestLog.h"
 #include "UObject/UObjectGlobals.h"
+
+DEFINE_LOG_CATEGORY(LogMetropiaQuest);
 
 void UMetropiaQuestSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -40,7 +47,7 @@ void UMetropiaQuestSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 	if (!IsValid(QuestTable))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Quest: QuestTable is not set in Project Settings."));
+		UE_LOG(LogMetropiaQuest, Warning, TEXT("Quest: QuestTable is not set in Project Settings."));
 	}
 
 	// PIE에서는 에디터에 로드된 에셋을 그대로 쓰므로, 이전 실행의 진행 상태가 남지 않게 비운다.
@@ -50,7 +57,7 @@ void UMetropiaQuestSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Quest: ProgressDataAsset is not set in Project Settings."));
+		UE_LOG(LogMetropiaQuest, Warning, TEXT("Quest: ProgressDataAsset is not set in Project Settings."));
 	}
 
 	PreLoadMapHandle = FCoreUObjectDelegates::PreLoadMapWithContext.AddUObject(this, &UMetropiaQuestSubsystem::HandlePreLoadMap);
@@ -68,14 +75,18 @@ void UMetropiaQuestSubsystem::Deinitialize()
 
 bool UMetropiaQuestSubsystem::IssueQuest(FName QuestId)
 {
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[Issue] quest=%s result=REQUEST table=%s progress=%s"),
+		*QuestId.ToString(), *GetPathNameSafe(QuestTable), *GetPathNameSafe(ProgressDataAsset));
 	if (!IsValid(ProgressDataAsset) || !IsValid(QuestTable))
 	{
+		UE_LOG(LogMetropiaQuest, Warning, TEXT("[Issue] quest=%s result=FAIL reason=MissingTableOrProgressAsset"), *QuestId.ToString());
 		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, TEXT("IssueQuest Failed: QuestTable or ProgressDataAsset is not set in Project Settings!!"));
 		return false;
 	}
 
 	if (FindActiveQuest(QuestId) != nullptr)
 	{
+		UE_LOG(LogMetropiaQuest, Warning, TEXT("[Issue] quest=%s result=FAIL reason=AlreadyActive"), *QuestId.ToString());
 		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, FString::Printf(TEXT("IssueQuest Failed: '%s' is already active!!"), *QuestId.ToString()));
 		return false;
 	}
@@ -83,6 +94,7 @@ bool UMetropiaQuestSubsystem::IssueQuest(FName QuestId)
 	const FMetropiaQuestTableRow* Row = FindQuestRow(QuestId);
 	if (Row == nullptr)
 	{
+		UE_LOG(LogMetropiaQuest, Warning, TEXT("[Issue] quest=%s result=FAIL reason=MissingTableRow"), *QuestId.ToString());
 		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, FString::Printf(TEXT("IssueQuest Failed: '%s' is not in QuestTable!!"), *QuestId.ToString()));
 		return false;
 	}
@@ -95,6 +107,8 @@ bool UMetropiaQuestSubsystem::IssueQuest(FName QuestId)
 		Row->CompleteType == EMetropiaQuestCompleteType::MANUAL;
 	if (!bValidCondition)
 	{
+		UE_LOG(LogMetropiaQuest, Warning, TEXT("[Issue] quest=%s result=FAIL reason=InvalidCompletionCondition type=%s count=%d interaction=%s trigger=%s level=%s"),
+			*QuestId.ToString(), *UEnum::GetValueAsString(Row->CompleteType), Row->Count, *Row->InteractionId.ToString(), *Row->TargetTriggerId.ToString(), *Row->TargetLevelName.ToString());
 		UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, FString::Printf(TEXT("IssueQuest Failed: '%s' has an invalid completion condition!!"), *QuestId.ToString()));
 		return false;
 	}
@@ -104,6 +118,8 @@ bool UMetropiaQuestSubsystem::IssueQuest(FName QuestId)
 		const FMetropiaQuestTableRow* ActiveRow = FindQuestRow(ActiveQuest.QuestId);
 		if (ActiveRow != nullptr && ActiveRow->DisplayLevel == Row->DisplayLevel)
 		{
+			UE_LOG(LogMetropiaQuest, Warning, TEXT("[Issue] quest=%s result=FAIL reason=CategoryOccupied active=%s category=%s"),
+				*QuestId.ToString(), *ActiveQuest.QuestId.ToString(), *UEnum::GetValueAsString(Row->DisplayLevel));
 			UMetropiaWidgetFunctionLibrary::PrintStringWithClass(this, FString::Printf(TEXT("IssueQuest Failed: category already has active quest '%s'!!"), *ActiveQuest.QuestId.ToString()));
 			return false;
 		}
@@ -117,7 +133,9 @@ bool UMetropiaQuestSubsystem::IssueQuest(FName QuestId)
 		NewQuest.CurrentCount = FMath::Min(CountOwnedItems(Row->TargetItemTags), GetRequiredCount(*Row));
 	}
 
-	UE_LOG(LogTemp, Log, TEXT("Quest Issued: %s"), *QuestId.ToString());
+	UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Issued: %s"), *QuestId.ToString());
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[Issue] quest=%s result=SUCCESS type=%s category=%s progress=%d/%d interaction=%s"),
+		*QuestId.ToString(), *UEnum::GetValueAsString(Row->CompleteType), *UEnum::GetValueAsString(Row->DisplayLevel), NewQuest.CurrentCount, GetRequiredCount(*Row), *Row->InteractionId.ToString());
 	OnQuestUpdated.Broadcast();
 	return true;
 }
@@ -144,18 +162,24 @@ bool UMetropiaQuestSubsystem::SetQuestFinished(FName QuestId, bool bFinished)
 	const FMetropiaQuestTableRow* Row = FindQuestRow(QuestId);
 	if (Quest == nullptr || Row == nullptr || Row->CompleteType != EMetropiaQuestCompleteType::MANUAL)
 	{
+		UE_LOG(LogMetropiaQuest, Warning, TEXT("[ManualCompletion] quest=%s result=FAIL active=%d rowFound=%d type=%s requestedFinished=%d"),
+			*QuestId.ToString(), Quest != nullptr, Row != nullptr, Row ? *UEnum::GetValueAsString(Row->CompleteType) : TEXT("Missing"), bFinished);
 		return false;
 	}
 
 	const int32 NewCount = bFinished ? 1 : 0;
 	if (Quest->bCompletionLocked)
 	{
+		UE_LOG(LogMetropiaQuest, Log, TEXT("[ManualCompletion] quest=%s result=%s reason=CompletionLocked current=%d requested=%d"),
+			*QuestId.ToString(), Quest->CurrentCount == NewCount ? TEXT("SUCCESS") : TEXT("FAIL"), Quest->CurrentCount, NewCount);
 		return Quest->CurrentCount == NewCount;
 	}
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[ManualCompletion] quest=%s result=SUCCESS previous=%d requested=%d changed=%d"),
+		*QuestId.ToString(), Quest->CurrentCount, NewCount, Quest->CurrentCount != NewCount);
 	if (Quest->CurrentCount != NewCount)
 	{
 		Quest->CurrentCount = NewCount;
-		UE_LOG(LogTemp, Log, TEXT("Quest Finished State: %s (%s)"), *QuestId.ToString(), bFinished ? TEXT("Completed") : TEXT("Incomplete"));
+		UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Finished State: %s (%s)"), *QuestId.ToString(), bFinished ? TEXT("Completed") : TEXT("Incomplete"));
 		OnQuestUpdated.Broadcast();
 	}
 	return true;
@@ -169,6 +193,11 @@ int32 UMetropiaQuestSubsystem::NotifyQuestTriggerReached(FName TriggerId)
 void UMetropiaQuestSubsystem::NotifyQuestFadeOutStarted(FName QuestId)
 {
 	OnQuestFadeOutStarted.Broadcast(QuestId);
+}
+
+int32 UMetropiaQuestSubsystem::NotifyQuestInteractionSucceeded(FName InteractionId, const TArray<FMetropiaActiveQuest>& EligibleQuests)
+{
+	return CompleteEventQuests(EMetropiaQuestCompleteType::INTERACT, InteractionId, EligibleQuests);
 }
 
 void UMetropiaQuestSubsystem::NotifyQuestFadeOutFinished(FName QuestId)
@@ -199,7 +228,7 @@ int32 UMetropiaQuestSubsystem::NotifyMonsterKilled(FGameplayTag MonsterTag)
 
 		++Quest.CurrentCount;
 		++UpdatedCount;
-		UE_LOG(LogTemp, Log, TEXT("Quest Kill Progress: %s (%d/%d, monster: %s)"), *Quest.QuestId.ToString(), Quest.CurrentCount, GetRequiredCount(*Row), *MonsterTag.ToString());
+		UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Kill Progress: %s (%d/%d, monster: %s)"), *Quest.QuestId.ToString(), Quest.CurrentCount, GetRequiredCount(*Row), *MonsterTag.ToString());
 	}
 
 	// 모든 항목을 처리한 뒤 알린다. 콜백에서 발급·제거해도 순회 중 참조가 깨지지 않는다.
@@ -279,7 +308,7 @@ void UMetropiaQuestSubsystem::RefreshItemCountQuests()
 		{
 			Quest.CurrentCount = NewCount;
 			bChanged = true;
-			UE_LOG(LogTemp, Log, TEXT("Quest Item Progress: %s (%d/%d)"), *Quest.QuestId.ToString(), Quest.CurrentCount, GetRequiredCount(*Row));
+			UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Item Progress: %s (%d/%d)"), *Quest.QuestId.ToString(), Quest.CurrentCount, GetRequiredCount(*Row));
 		}
 	}
 
@@ -389,7 +418,7 @@ void UMetropiaQuestSubsystem::ResetQuestProgress()
 	}
 
 	ProgressDataAsset->ActiveQuests.Empty();
-	UE_LOG(LogTemp, Log, TEXT("Quest: all active quests reset."));
+	UE_LOG(LogMetropiaQuest, Log, TEXT("Quest: all active quests reset."));
 	OnQuestUpdated.Broadcast();
 }
 
@@ -457,7 +486,7 @@ bool UMetropiaQuestSubsystem::ApplyQuestCount(FName QuestId, int64 NewCount)
 	}
 	Quest->CurrentCount = ClampedCount;
 
-	UE_LOG(LogTemp, Log, TEXT("Quest Progress: %s (%d/%d)"), *QuestId.ToString(), Quest->CurrentCount, RequiredCount);
+	UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Progress: %s (%d/%d)"), *QuestId.ToString(), Quest->CurrentCount, RequiredCount);
 
 	// 제한 후 값이 그대로면(이미 목표 도달 등) 갱신 알림을 보내지 않는다.
 	if (Quest->CurrentCount != PreviousCount)
@@ -469,8 +498,11 @@ bool UMetropiaQuestSubsystem::ApplyQuestCount(FName QuestId, int64 NewCount)
 
 int32 UMetropiaQuestSubsystem::CompleteEventQuests(EMetropiaQuestCompleteType CompleteType, FName TargetName, const TArray<FMetropiaActiveQuest>& EligibleQuests)
 {
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[TargetEvent] type=%s target=%s eligibleCount=%d result=RECEIVED"),
+		*UEnum::GetValueAsString(CompleteType), *TargetName.ToString(), EligibleQuests.Num());
 	if (TargetName.IsNone() ||
-		(CompleteType != EMetropiaQuestCompleteType::REACH_POSITION && CompleteType != EMetropiaQuestCompleteType::SCENE_CHANGE))
+		(CompleteType != EMetropiaQuestCompleteType::REACH_POSITION && CompleteType != EMetropiaQuestCompleteType::SCENE_CHANGE &&
+		 CompleteType != EMetropiaQuestCompleteType::INTERACT))
 	{
 		return 0;
 	}
@@ -480,17 +512,21 @@ int32 UMetropiaQuestSubsystem::CompleteEventQuests(EMetropiaQuestCompleteType Co
 	{
 		FMetropiaActiveQuest* Quest = FindActiveQuest(EligibleQuest.QuestId);
 		const FMetropiaQuestTableRow* Row = FindQuestRow(EligibleQuest.QuestId);
-		if (Quest == nullptr || Row == nullptr || Row->CompleteType != CompleteType || Quest->CurrentCount >= 1)
+		if (Quest == nullptr || Row == nullptr || Row->CompleteType != CompleteType || Quest->bCompletionLocked || Quest->CurrentCount >= 1)
 		{
 			continue;
 		}
 
-		const FName ExpectedName = CompleteType == EMetropiaQuestCompleteType::REACH_POSITION ? Row->TargetTriggerId : Row->TargetLevelName;
+		const FName ExpectedName = CompleteType == EMetropiaQuestCompleteType::INTERACT ? Row->InteractionId
+			: (CompleteType == EMetropiaQuestCompleteType::REACH_POSITION ? Row->TargetTriggerId : Row->TargetLevelName);
+		UE_LOG(LogMetropiaQuest, Log, TEXT("[TargetCheck] quest=%s type=%s expected=%s actual=%s result=%s"),
+			*Quest->QuestId.ToString(), *UEnum::GetValueAsString(CompleteType), *ExpectedName.ToString(), *TargetName.ToString(),
+			ExpectedName == TargetName ? TEXT("SUCCESS") : TEXT("FAIL"));
 		if (ExpectedName == TargetName)
 		{
 			Quest->CurrentCount = 1;
 			++CompletedCount;
-			UE_LOG(LogTemp, Log, TEXT("Quest Completed: %s (target: %s)"), *Quest->QuestId.ToString(), *TargetName.ToString());
+			UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Completed: %s (target: %s)"), *Quest->QuestId.ToString(), *TargetName.ToString());
 		}
 	}
 

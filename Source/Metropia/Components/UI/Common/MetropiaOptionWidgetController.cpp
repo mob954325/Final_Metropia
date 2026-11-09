@@ -1,6 +1,21 @@
 ﻿/*
+* [261106] 전체화면을 테두리 없는 창으로 되돌리고, 선택 해상도는 렌더 배율로 고급 렌더 해상도와 곱해 적용
+* @date 2026-11-06
+*/
+/*
 * [261102] 시야거리·식생 제거, AA 방식 선택 및 아이콘 탭 지원
 * @date 2026-11-02
+*/
+/*
+* [261105] 출력 모니터별 해상도 조회 및 창 모드 경유 전체화면 모니터 이동
+* @date 2026-11-05
+*/
+/*
+* [261105] 선택 해상도를 유지하는 전체화면 적용 및 기존 창 모드 전체화면 전환 감지
+* @date 2026-11-05
+* 이전 정책 기록 (이번 수정으로 전용 전체화면 적용):
+	// 체크 상태가 현재 모드와 같으면 건드리지 않아 WindowedFullscreen이 Fullscreen으로 바뀌는 것을 막는다.
+	// 전용 전체화면은 창 모드 전환 시 D3D 디바이스 제거 크래시가 있어 창 모드 전체화면을 쓴다.
 */
 /*
 * [261102] 일반 옵션 디자인을 보존하고 별도 고급 그래픽 WBP와 연결
@@ -44,6 +59,14 @@
 #include "Metropia/GameInstance/SubSystem/MetropiaGraphicsQualitySubsystem.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "GenericPlatform/GenericApplication.h"
+#include "Misc/App.h"
+#include "UnrealClient.h"
+#include "Widgets/SWindow.h"
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#endif
 #include "GameFramework/GameUserSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Metropia/Components/UI/Common/MetropiaSystemWidgetController.h"
@@ -138,6 +161,7 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 
 	OptionWidget = InOptionWidget;
 	OptionResolutionComboBox = InResolutionComboBox;
+	OptionMonitorComboBox = InOptionWidget ? Cast<UComboBoxString>(InOptionWidget->FindOptionControl(TEXT("ComboBoxString_Monitor"))) : nullptr;
 	OptionFullScreenCheckBox = InFullScreenCheckBox;
 	OptionVolumeSlider = InVolumeSlider;
 	OptionVolumeText = InVolumeText;
@@ -149,6 +173,7 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 	OptionGammaButton = InGammaButton;
 
 	bIsInitializingOption = true;
+	InitMonitorComboBox();
 	InitResolutionComboBox();
 	InitFullScreenCheckBox();
 	InitGraphicsOptions();
@@ -181,6 +206,10 @@ void UMetropiaOptionWidgetController::SetMasterVolume(const float InVolume)
 
 void UMetropiaOptionWidgetController::BindOptionWidgetEvents()
 {
+	if (UComboBoxString* ComboBox = OptionMonitorComboBox.Get())
+	{
+		ComboBox->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleMonitorSelectionChanged);
+	}
 	if (UButton* GammaButton = OptionGammaButton.Get())
 	{
 		GammaButton->OnClicked.AddUniqueDynamic(this, &ThisClass::HandleOptionGammaButtonClicked);
@@ -239,6 +268,10 @@ void UMetropiaOptionWidgetController::BindOptionWidgetEvents()
 
 void UMetropiaOptionWidgetController::UnbindOptionWidgetEvents()
 {
+	if (UComboBoxString* ComboBox = OptionMonitorComboBox.Get())
+	{
+		ComboBox->OnSelectionChanged.RemoveDynamic(this, &ThisClass::HandleMonitorSelectionChanged);
+	}
 	UnbindGraphicsEvents();
 	if (UButton* GammaButton = OptionGammaButton.Get())
 	{
@@ -291,6 +324,105 @@ void UMetropiaOptionWidgetController::UnbindOptionWidgetEvents()
 	}
 }
 
+FString UMetropiaOptionWidgetController::GetCurrentMonitorId() const
+{
+	FDisplayMetrics Metrics;
+	FDisplayMetrics::RebuildDisplayMetrics(Metrics);
+	const TSharedPtr<SWindow> Window = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetWindow() : nullptr;
+	if (Window.IsValid())
+	{
+		const FVector2D Center = Window->GetPositionInScreen() + Window->GetSizeInScreen() * 0.5;
+		for (const FMonitorInfo& Monitor : Metrics.MonitorInfo)
+		{
+			const FPlatformRect& Rect = Monitor.DisplayRect;
+			if (Center.X >= Rect.Left && Center.X < Rect.Right && Center.Y >= Rect.Top && Center.Y < Rect.Bottom) return Monitor.ID;
+		}
+	}
+	for (const FMonitorInfo& Monitor : Metrics.MonitorInfo) if (Monitor.bIsPrimary) return Monitor.ID;
+	return FString();
+}
+
+bool UMetropiaOptionWidgetController::GetSelectedMonitor(FMonitorInfo& OutMonitor) const
+{
+	FString Id = GetCurrentMonitorId();
+	if (const UComboBoxString* ComboBox = OptionMonitorComboBox.Get())
+	{
+		const int32 Index = ComboBox->GetSelectedIndex();
+		if (MonitorIds.IsValidIndex(Index)) Id = MonitorIds[Index];
+	}
+	FDisplayMetrics Metrics;
+	FDisplayMetrics::RebuildDisplayMetrics(Metrics);
+	for (const FMonitorInfo& Monitor : Metrics.MonitorInfo)
+	{
+		if (Monitor.ID == Id)
+		{
+			OutMonitor = Monitor;
+			return true;
+		}
+	}
+	return false;
+}
+
+void UMetropiaOptionWidgetController::InitMonitorComboBox()
+{
+	UComboBoxString* ComboBox = OptionMonitorComboBox.Get();
+	if (!ComboBox) return;
+	TGuardValue<bool> Guard(bIsInitializingOption, true);
+	ComboBox->ClearOptions();
+	MonitorIds.Reset();
+	FDisplayMetrics Metrics;
+	FDisplayMetrics::RebuildDisplayMetrics(Metrics);
+	const FString CurrentId = GetCurrentMonitorId();
+	int32 CurrentIndex = 0;
+	for (const FMonitorInfo& Monitor : Metrics.MonitorInfo)
+	{
+		const int32 Index = MonitorIds.Add(Monitor.ID);
+		ComboBox->AddOption(FString::Printf(TEXT("%d: %s%s"), Index + 1, *Monitor.Name, Monitor.bIsPrimary ? TEXT(" (주 모니터)") : TEXT("")));
+		if (Monitor.ID == CurrentId) CurrentIndex = Index;
+	}
+	if (!MonitorIds.IsEmpty()) ComboBox->SetSelectedIndex(CurrentIndex);
+	ComboBox->SetIsEnabled(MonitorIds.Num() > 1);
+}
+
+void UMetropiaOptionWidgetController::HandleMonitorSelectionChanged(FString Item, ESelectInfo::Type Type)
+{
+	if (bIsInitializingOption || Type == ESelectInfo::Direct) return;
+	InitResolutionComboBox();
+	RefreshApplyResolutionButton();
+}
+
+bool UMetropiaOptionWidgetController::MoveToSelectedMonitor(const FIntPoint& Resolution)
+{
+	if (!OptionMonitorComboBox.IsValid()) return true;
+	FMonitorInfo Monitor;
+	if (!GetSelectedMonitor(Monitor))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Selected monitor disconnected. Refreshing display options."));
+		InitMonitorComboBox();
+		InitResolutionComboBox();
+		RefreshApplyResolutionButton();
+		return false;
+	}
+	if (Monitor.ID == GetCurrentMonitorId()) return true;
+	if (!FApp::IsGame())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Monitor switching requires a standalone game window; the editor window will not be moved."));
+		return false;
+	}
+	UGameViewportClient* ViewportClient = GEngine ? GEngine->GameViewport : nullptr;
+	const TSharedPtr<SWindow> Window = ViewportClient ? ViewportClient->GetWindow() : nullptr;
+	if (!Window.IsValid() || !ViewportClient->Viewport || !ViewportClient->Viewport->GetViewportFrame()) return false;
+	// 전용 전체화면의 스왑체인을 먼저 해제한 뒤 이동해야 이전 출력 장치에 남지 않는다.
+	const int32 Width = FMath::Min(Resolution.X, Monitor.WorkArea.Right - Monitor.WorkArea.Left);
+	const int32 Height = FMath::Min(Resolution.Y, Monitor.WorkArea.Bottom - Monitor.WorkArea.Top);
+	ViewportClient->Viewport->GetViewportFrame()->ResizeFrame(Width, Height, EWindowMode::Windowed);
+	const FVector2D Position(Monitor.WorkArea.Left + (Monitor.WorkArea.Right - Monitor.WorkArea.Left - Width) / 2,
+		Monitor.WorkArea.Top + (Monitor.WorkArea.Bottom - Monitor.WorkArea.Top - Height) / 2);
+	Window->MoveWindowTo(Position);
+	if (UGameUserSettings* Settings = GEngine->GetGameUserSettings()) Settings->SetWindowPosition(FMath::RoundToInt(Position.X), FMath::RoundToInt(Position.Y));
+	return true;
+}
+
 void UMetropiaOptionWidgetController::InitResolutionComboBox()
 {
 	UComboBoxString* ComboBox = OptionResolutionComboBox.Get();
@@ -299,6 +431,8 @@ void UMetropiaOptionWidgetController::InitResolutionComboBox()
 		return;
 	}
 
+	FIntPoint PendingResolution = FIntPoint::ZeroValue;
+	const bool bHasPendingResolution = !bIsInitializingOption && ParseResolutionText(ComboBox->GetSelectedOption(), PendingResolution);
 	ComboBox->ClearOptions();
 
 	UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
@@ -307,13 +441,39 @@ void UMetropiaOptionWidgetController::InitResolutionComboBox()
 		return;
 	}
 
-	const FIntPoint CurrentResolution = Settings->GetScreenResolution();
+	const FIntPoint CurrentResolution = bHasPendingResolution ? PendingResolution : Settings->GetScreenResolution();
 
 	FScreenResolutionArray AvailableResolutions;
-	const bool bSuccess = RHIGetAvailableResolutions(
+	bool bSuccess = false;
+	FMonitorInfo SelectedMonitor;
+#if PLATFORM_WINDOWS
+	if (GetSelectedMonitor(SelectedMonitor))
+	{
+		const POINT Center = { (SelectedMonitor.DisplayRect.Left + SelectedMonitor.DisplayRect.Right) / 2,
+			(SelectedMonitor.DisplayRect.Top + SelectedMonitor.DisplayRect.Bottom) / 2 };
+		MONITORINFOEXW Info = {};
+		Info.cbSize = sizeof(Info);
+		if (GetMonitorInfoW(MonitorFromPoint(Center, MONITOR_DEFAULTTONEAREST), &Info))
+		{
+			DEVMODEW Mode = {};
+			Mode.dmSize = sizeof(Mode);
+			for (DWORD Index = 0; EnumDisplaySettingsW(Info.szDevice, Index, &Mode); ++Index)
+			{
+				FScreenResolutionRHI Entry;
+				Entry.Width = Mode.dmPelsWidth;
+				Entry.Height = Mode.dmPelsHeight;
+				Entry.RefreshRate = Mode.dmDisplayFrequency;
+				AvailableResolutions.Add(Entry);
+			}
+			bSuccess = !AvailableResolutions.IsEmpty();
+		}
+	}
+#else
+	bSuccess = RHIGetAvailableResolutions(
 		AvailableResolutions,
 		true // RefreshRate 무시
 	);
+#endif
 
 	if (!bSuccess || AvailableResolutions.Num() <= 0)
 	{
@@ -388,6 +548,17 @@ void UMetropiaOptionWidgetController::InitResolutionComboBox()
 	// 그래야 옵션창을 열었을 때 현재 상태를 정확히 보여줄 수 있다.
 	if (ComboBox->FindOptionIndex(CurrentResolutionText) == INDEX_NONE)
 	{
+		// 모니터 전환 시 대상에서 지원하지 않는 해상도를 다시 추가하지 않는다.
+		if (!FilteredResolutions.IsEmpty())
+		{
+			FIntPoint Fallback = FilteredResolutions.Last();
+			for (const FIntPoint& Resolution : FilteredResolutions)
+			{
+				if (Resolution.X <= CurrentResolution.X && Resolution.Y <= CurrentResolution.Y) Fallback = Resolution;
+			}
+			ComboBox->SetSelectedOption(MakeResolutionText(Fallback));
+			return;
+		}
 		ComboBox->AddOption(CurrentResolutionText);
 	}
 
@@ -408,13 +579,7 @@ void UMetropiaOptionWidgetController::InitFullScreenCheckBox()
 		return;
 	}
 
-	const EWindowMode::Type CurrentMode = Settings->GetFullscreenMode();
-
-	const bool bIsFullScreen =
-		CurrentMode == EWindowMode::Fullscreen ||
-		CurrentMode == EWindowMode::WindowedFullscreen;
-
-	CheckBox->SetIsChecked(bIsFullScreen);
+	CheckBox->SetIsChecked(IsFullScreenSettings(*Settings));
 }
 
 void UMetropiaOptionWidgetController::InitVolumeOption()
@@ -543,6 +708,15 @@ void UMetropiaOptionWidgetController::HandleOptionApplyResolutionButtonClicked()
 		return;
 	}
 
+	FIntPoint RequestedResolution = Settings->GetScreenResolution();
+	if (const UComboBoxString* ComboBox = OptionResolutionComboBox.Get())
+	{
+		ParseResolutionText(ComboBox->GetSelectedOption(), RequestedResolution);
+	}
+	FMonitorInfo RequestedMonitor;
+	const bool bMonitorChanged = GetSelectedMonitor(RequestedMonitor) && RequestedMonitor.ID != GetCurrentMonitorId();
+	if (!MoveToSelectedMonitor(RequestedResolution)) return;
+
 	if (const UComboBoxString* ComboBox = OptionResolutionComboBox.Get())
 	{
 		FIntPoint NewResolution;
@@ -552,19 +726,21 @@ void UMetropiaOptionWidgetController::HandleOptionApplyResolutionButtonClicked()
 		}
 	}
 
-	// 체크 상태가 현재 모드와 같으면 건드리지 않아 WindowedFullscreen이 Fullscreen으로 바뀌는 것을 막는다.
+	// 전용 전체화면의 디스플레이 모드 전환(디바이스 리셋)을 피하려고 테두리 없는 창을 쓴다. 선택 해상도는 렌더 배율로 반영한다.
 	if (const UCheckBox* CheckBox = OptionFullScreenCheckBox.Get())
 	{
-		const bool bIsChecked = CheckBox->IsChecked();
-		if (bIsChecked != IsFullScreenSettings(*Settings))
-		{
-			// 전용 전체화면은 창 모드 전환 시 D3D 디바이스 제거 크래시가 있어 창 모드 전체화면을 쓴다.
-			Settings->SetFullscreenMode(bIsChecked ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
-		}
+		Settings->SetFullscreenMode(CheckBox->IsChecked() ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed);
 	}
 
 	ApplyGraphicsOptions();
 	Settings->ApplyResolutionSettings(false);
+	if (bMonitorChanged && GEngine->GameViewport && GEngine->GameViewport->Viewport && GEngine->GameViewport->Viewport->GetViewportFrame())
+	{
+		// 같은 해상도·모드의 재요청도 모니터 이동 후에는 실제 프레임에 다시 적용한다.
+		GEngine->GameViewport->Viewport->GetViewportFrame()->ResizeFrame(RequestedResolution.X, RequestedResolution.Y, Settings->GetFullscreenMode());
+	}
+	// 고급 옵션 적용이 화면 비율을 고급 값만으로 덮었으므로 해상도 배율을 바로 다시 곱한다.
+	UMetropiaGraphicsQualitySubsystem::ApplyCombinedScreenPercentage();
 	Settings->SaveSettings();
 
 	RefreshApplyResolutionButton();
@@ -578,6 +754,8 @@ bool UMetropiaOptionWidgetController::IsFullScreenSettings(const UGameUserSettin
 
 bool UMetropiaOptionWidgetController::HasPendingDisplayChange() const
 {
+	FMonitorInfo SelectedMonitor;
+	if (GetSelectedMonitor(SelectedMonitor) && SelectedMonitor.ID != GetCurrentMonitorId()) return true;
 	if (HasPendingGraphicsChange()) return true;
 	const UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
 	if (!Settings)
@@ -597,7 +775,8 @@ bool UMetropiaOptionWidgetController::HasPendingDisplayChange() const
 
 	if (const UCheckBox* CheckBox = OptionFullScreenCheckBox.Get())
 	{
-		if (CheckBox->IsChecked() != IsFullScreenSettings(*Settings))
+		const EWindowMode::Type SelectedMode = CheckBox->IsChecked() ? EWindowMode::WindowedFullscreen : EWindowMode::Windowed;
+		if (SelectedMode != Settings->GetFullscreenMode())
 		{
 			return true;
 		}
@@ -727,6 +906,7 @@ void UMetropiaOptionWidgetController::DiscardPendingDisplayChange()
 {
 	// 풀에 보관된 옵션창을 다시 열어도 버린 선택값이 남지 않게 한다.
 	TGuardValue<bool> InitializingGuard(bIsInitializingOption, true);
+	InitMonitorComboBox();
 	InitResolutionComboBox();
 	InitFullScreenCheckBox();
 	InitGraphicsOptions();

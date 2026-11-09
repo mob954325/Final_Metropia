@@ -1,4 +1,8 @@
 /*
+* [261105] 커서 공통 DPI 배율을 퍼짐 보정에서 제외해 해상도별 크기 변화 유지
+* [261105] 수동 마우스 위치 이동 제거, 커서 지오메트리 기준 퍼짐 보정
+* [261105] 던전 전투에서만 크로스헤어 커서를 표시하고 UI 조작 시 숨김
+* @date 2026-11-05
 * [261030] 무기와 일반 및 특수 사격 전환에 맞춰 분산 참조 갱신
 * @date 2026-10-30
 */
@@ -123,7 +127,6 @@ void UMetropiaCrosshairWidget::NativeTick(const FGeometry& MyGeometry, float InD
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
-	UpdatePosition();
 	UpdateSpreadCanvas();
 
 	// 전체 배율은 값이 바뀐 경우에만 적용한다 (BP 런타임 변경 포함). 매 틱 SetRenderScale 무효화를 피한다.
@@ -159,29 +162,6 @@ void UMetropiaCrosshairWidget::ApplyCrosshairScaleIfChanged()
 
 	SetRenderScale(FVector2D(CrosshairScale, CrosshairScale));
 	AppliedRenderScale = CrosshairScale;
-}
-
-void UMetropiaCrosshairWidget::UpdatePosition()
-{
-	APlayerController* PlayerController = GetOwningPlayer();
-	float MouseX = 0.0f;
-	float MouseY = 0.0f;
-	if (!IsValid(PlayerController) || !PlayerController->GetMousePosition(MouseX, MouseY))
-	{
-		SetRenderOpacity(0.0f);
-		return;
-	}
-
-	SetRenderOpacity(1.0f);
-
-	// 마우스 좌표(픽셀)를 DPI 스케일을 반영한 UMG 좌표로 변환해 위젯을 이동시킨다
-	const float ViewportScale = UWidgetLayoutLibrary::GetViewportScale(this);
-	if (ViewportScale <= 0.0f)
-	{
-		return;
-	}
-
-	SetRenderTranslation(FVector2D(MouseX, MouseY) / ViewportScale);
 }
 
 void UMetropiaCrosshairWidget::UpdateSpreadCanvas()
@@ -333,15 +313,16 @@ float UMetropiaCrosshairWidget::GetSpreadCompensationScale() const
 	const FVector2D TransformedUnit = Canvas_Spread->GetCachedGeometry().GetAccumulatedRenderTransform().TransformVector(FVector2D(1.0f, 0.0f));
 	const float AccumulatedScale = TransformedUnit.Size();
 
-	// 지오메트리에는 DPI(뷰포트) 스케일이 포함되어 있으므로 나눠서 기존 단위 규약을 유지한다
-	const float ViewportScale = UWidgetLayoutLibrary::GetViewportScale(this);
-	if (AccumulatedScale <= KINDA_SMALL_NUMBER || ViewportScale <= 0.0f)
+	// 소프트웨어 커서는 뷰포트 UMG DPI 대신 Slate가 배치한다. 실제 누적 스케일로 픽셀 벌어짐을 보정한다.
+	if (AccumulatedScale <= KINDA_SMALL_NUMBER)
 	{
 		// 첫 페인트 전 등 지오메트리 미확보 시 프로퍼티 값으로 폴백
 		return CrosshairScale;
 	}
 
-	return AccumulatedScale / ViewportScale;
+	// [261105] 커서 공통 계층의 UI 배율까지 상쇄하면 퍼짐만 고정 픽셀로 남으므로 배율을 분리한다.
+	const float ViewportScale = UWidgetLayoutLibrary::GetViewportScale(this);
+	return ViewportScale > KINDA_SMALL_NUMBER ? AccumulatedScale / ViewportScale : CrosshairScale;
 }
 
 UMetropiaRangedAttack* UMetropiaCrosshairWidget::GetRangedAttackAbility()

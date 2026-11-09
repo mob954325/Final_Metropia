@@ -1,4 +1,8 @@
 /*
+* [261104] 호출 대기 경고는 문구와 효과 DT를 사용하는 화면 고정 알림으로 표시
+* @date 2026-11-04
+*/
+/*
 * [261029] 자동 도착 액터(AutoArrival)를 지정하면 호출과 동시에 몬스터 열차를 움직이고, 웨이브와 열차 몬스터를 모두 처치해야 TargetTrain이 도착
 * [261029] TargetTrain 도착 시점에 스크린도어를 여는 옵션(bOpenScreenDoorOnArrival) 추가
 * [261026] 지하철 호출 안내를 엘리베이터와 같은 탈출 타이머 박스에 표시(KAN-1057)
@@ -119,7 +123,7 @@ public:
 	void PlayTrainOpen(bool isReverse);	
 	
 private:
-	// 화면 위쪽 안내 박스에 대기 문구를 띄운다. 이미 떠 있으면 새로 만든다.
+	// 기존 안내 박스 경로 대신 문구/효과 DT를 사용하는 경고를 화면 상단 중앙에 띄운다.
 	void ShowTrainWaitingMessage(AActor* Interactor);
 	// 안내 박스에 열차 진입 문구를 띄운다. 박스가 없으면 만들어서 띄운다.
 	void ShowTrainReadyMessage(AActor* Interactor = nullptr);

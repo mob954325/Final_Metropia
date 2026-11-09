@@ -1,5 +1,5 @@
 /*
-* [261104] 설명 텍스트 설정을 콘텐츠 위젯의 SetDescriptionText로 위임하여 타자 연출 적용
+* [261104] 설명 텍스트 설정을 콘텐츠 위젯의 SetDescriptionText로 위임하여 타자 연출 적용, TextBlock 대신 RichTextBlock 헤더 사용
 * @date 2026-11-04
 * [261016] 설명 이미지를 UImage로 갱신하고 텍스처 원본 크기를 ScaleBox 비율 기준으로 사용
 * @date 2026-10-16
@@ -19,7 +19,7 @@
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "MetropiaDescriptorContent.h"
 #include "Components/Image.h"
-#include "Components/TextBlock.h"
+#include "Components/RichTextBlock.h"
 #include "Components/CanvasPanel.h"
 #include "Brushes/SlateImageBrush.h"
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"

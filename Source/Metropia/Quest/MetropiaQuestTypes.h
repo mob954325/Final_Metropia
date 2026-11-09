@@ -1,4 +1,8 @@
 /*
+* [261106] 벽 교체 비용 차감 후 알리는 플로우 이벤트 AdditionalGoalApplied 추가
+* @date 2026-11-06
+* [261105] 플로우에서 처리할 영업 종료·탈출 종료 이벤트 구분 추가
+* @date 2026-11-05
 * [261028] 완료조건과 독립적인 소지금 표시 및 목표 금액 설정 추가
 * [261023] 수동 완료타입 및 상호작용 대상 InteractionId 추가
 * [261001] 퀘스트 DataTable 행 구조체와 진행 중 퀘스트 구조체 추가
@@ -29,6 +33,16 @@ enum class EMetropiaQuestDisplayLevel : uint8
 {
 	Dungeon UMETA(DisplayName="Dungeon"),
 	Cooking UMETA(DisplayName="Cooking")
+};
+
+// 게임에서는 이벤트만 통지하고 완료 대상은 QuestFlow에서 선택한다.
+UENUM(BlueprintType)
+enum class EMetropiaQuestFlowEvent : uint8
+{
+	None UMETA(DisplayName="외부 완료"),
+	BusinessFinished UMETA(DisplayName="영업 종료"),
+	EscapeFinished UMETA(DisplayName="탈출 종료"),
+	AdditionalGoalApplied UMETA(DisplayName="벽 교체 비용 차감")
 };
 
 // 퀘스트 완료조건

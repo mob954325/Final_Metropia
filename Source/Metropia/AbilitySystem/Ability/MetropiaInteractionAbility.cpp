@@ -1,4 +1,6 @@
 /*
+* [261105] 월드 상호작용 성공 시 대상 ID와 실행 직전 활성 퀘스트를 전달하여 완료 판정
+* @date 2026-11-05
 * [261006] 요리 월드 상호작용 성공 시 SFX_Cook_Throw 재생
 * @date 2026-10-06
 * [261002] 아이콘과 같은 대상 선택을 사용하며 선택된 대상에만 F 입력 실행
@@ -24,6 +26,9 @@
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Metropia/AbilitySystem/MetropiaAbilitySystemComponent.h"
 #include "Metropia/Components/Character/MetropiaRoutingRangeComponent.h"
+#include "Metropia/Components/Interaction/QuestInteractionComponent.h"
+#include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
+#include "Metropia/Quest/MetropiaQuestSubsystem.h"
 
 UMetropiaInteractionAbility::UMetropiaInteractionAbility()
 {
@@ -123,7 +128,25 @@ bool UMetropiaInteractionAbility::TryNotifyNearbyWorldInteractable(AActor* Avata
 
 	// 강조된 대상과 실행 대상을 일치시킨다. 거절하면 다른 물체로 입력을 넘기지 않는다.
 	AActor* Target = RoutingRangeComponent->FindWorldInteractionTarget();
-	return IsValid(Target) && IMetropiaWorldInteractableInterface::Execute_TryWorldInteract(Target, AvatarActor);
+	if (!IsValid(Target))
+	{
+		return false;
+	}
+	// 실행 중 대상이 파괴되거나 퀘스트가 전환될 수 있으므로 ID와 활성 목록을 먼저 보관한다.
+	const UQuestInteractionComponent* QuestInteraction = Target->FindComponentByClass<UQuestInteractionComponent>();
+	const FName InteractionId = IsValid(QuestInteraction) ? QuestInteraction->GetInteractionId() : NAME_None;
+	UMetropiaQuestSubsystem* QuestSubsystem = UMetropiaQuestFunctionLibrary::GetMetropiaQuestSubsystem(AvatarActor);
+	const TArray<FMetropiaActiveQuest> EligibleQuests = IsValid(QuestSubsystem) && !InteractionId.IsNone()
+		? QuestSubsystem->GetActiveQuests() : TArray<FMetropiaActiveQuest>();
+	if (!IMetropiaWorldInteractableInterface::Execute_TryWorldInteract(Target, AvatarActor))
+	{
+		return false;
+	}
+	if (IsValid(QuestSubsystem) && !InteractionId.IsNone())
+	{
+		QuestSubsystem->NotifyQuestInteractionSucceeded(InteractionId, EligibleQuests);
+	}
+	return true;
 }
 
 /**

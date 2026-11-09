@@ -1,3 +1,7 @@
+/*
+* [261105] 승강장·하차역으로 출발할 때 열차 유리와 창문 판을 모두 끔 (KAN-1134)
+* @date 2026-11-05
+*/
 #include "MetropiaTrainArea.h"
 
 #include "MeropiaScreenDoorActor.h"
@@ -16,6 +20,7 @@
 #include "Camera/CameraShakeBase.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Metropia/Audio/MetropiaSoundTypes.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
@@ -212,6 +217,13 @@ void AMetropiaTrainArea::MoveToButtonPoint()
 {	
 	if (!ButtonTargetPoint) return;
 
+	// 승강장으로 출발할 때(아직 멀리 있을 때) 열차 유리를 모두 끈다. 유리가 스크린도어보다 앞에 그려지기 때문이다.
+	// 도착 순간에 끄면 창 색이 바뀌는 게 보인다. ( 261106 : KAN-1134 )
+	if (TrainWindowBreakComponent)
+	{
+		TrainWindowBreakComponent->HideAllGlass();
+	}
+
 	MoveTo(ButtonTargetPoint->GetActorLocation());
 	PlayTrainSound(TrainArrivedSoundID);
 	TrainPositionState = ETrainPositionState::Start;
@@ -240,6 +252,8 @@ void AMetropiaTrainArea::MoveToEndPoint()
 	{
 		// 파편은 월드 좌표에서 움직이므로, 열차가 출발하기 전에 남은 파편을 모두 지운다.
 		TrainWindowBreakComponent->ClearPieces();
+		// 하차 승강장에도 스크린도어가 있으므로 남은 창문 판도 출발할 때 함께 끈다. ( 261106 : KAN-1134 )
+		TrainWindowBreakComponent->HideAllGlass();
 	}
 
 	MoveTo(EndTargetPoint->GetActorLocation());
@@ -509,8 +523,8 @@ int32 AMetropiaTrainArea::KillEnemiesInDepartureTrigger()
 void AMetropiaTrainArea::OnMoveTimelineUpdate(float Alpha)
 {
 	const FVector NewLocation = FMath::Lerp(MoveStartLocation, MoveTargetLocation, Alpha);
-	SetActorLocation(NewLocation);
-	
+	MoveWithPassengers(NewLocation);
+
 	if (!bIsCallEndEvent && Alpha >= 1.0f)
 	{
 		// 도착 할 때 호출할 내용		
@@ -545,6 +559,53 @@ void AMetropiaTrainArea::OnMoveTimelineUpdate(float Alpha)
 		else if (TrainPositionState == ETrainPositionState::End)
 		{
 			bIsCallEndEvent = true;			
+		}
+	}
+}
+
+void AMetropiaTrainArea::MoveWithPassengers(const FVector& NewLocation)
+{
+	TArray<ACharacter*, TInlineAllocator<4>> Passengers;
+
+	const UWorld* World = GetWorld();
+	if (bCarryPassengers && World)
+	{
+		// 열차를 옮기기 전의 볼륨 위치로 탑승 여부를 판정한다. (옮긴 뒤에 보면 볼륨이 먼저 가 버려 빠른 구간에서 놓친다.)
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			const APlayerController* PlayerController = It->Get();
+			ACharacter* Character = PlayerController ? Cast<ACharacter>(PlayerController->GetPawn()) : nullptr;
+			if (!IsValid(Character))
+			{
+				continue;
+			}
+
+			const UPrimitiveComponent* MovementBase = Character->GetMovementBase();
+			const bool bBasedOnThisTrain = IsValid(MovementBase) && MovementBase->GetOwner() == this;
+			if (bBasedOnThisTrain || IsLocationInsideTrain(Character->GetActorLocation()))
+			{
+				Passengers.Add(Character);
+			}
+		}
+	}
+
+	const FVector Delta = NewLocation - GetActorLocation();
+	SetActorLocation(NewLocation);
+
+	if (Delta.IsNearlyZero())
+	{
+		return;
+	}
+
+	for (ACharacter* Passenger : Passengers)
+	{
+		// 스윕 없이 옮겨 의자 등과 겹쳐도 밀려나지 않는다. TeleportPhysics라 이동 컴포넌트가 이 이동을 속도로 환산하지 않는다.
+		Passenger->SetActorLocation(Passenger->GetActorLocation() + Delta, false, nullptr, ETeleportType::TeleportPhysics);
+
+		// Base(열차 바닥)가 이미 새 위치이고 캐릭터도 같이 옮겼으므로, 이동 컴포넌트가 Base 이동량을 한 번 더 적용하지 않게 기준을 갱신한다.
+		if (UCharacterMovementComponent* Movement = Passenger->GetCharacterMovement())
+		{
+			Movement->SaveBaseLocation();
 		}
 	}
 }

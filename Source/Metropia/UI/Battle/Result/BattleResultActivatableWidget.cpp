@@ -1,4 +1,6 @@
 /*
+* [261105] 결과창에서 개별 퀘스트 ID 대신 탈출 종료 플로우 이벤트 통지
+* @date 2026-11-05
 * [261030] 전리품 그리드에 Details의 아이템 태그 필터 적용
 * @date 2026-10-30
 * [260930] 계속하기 버튼 클릭 시 ContinueLevel로 이동, 미지정이면 PrintStringWithClass로 오류 출력
@@ -42,7 +44,6 @@
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
 #include "Metropia/Game/Dungeon/MetropiaDungeonGameState.h"
-#include "Metropia/Quest/MetropiaQuestSettings.h"
 #include "Metropia/UI/Common/Button/MetropiaButton.h"
 #include "Metropia/UI/Common/Media/MetropiaMediaImage.h"
 #include "Widgets/Inventory/Spatial/Inv_InventoryGrid.h"
@@ -118,11 +119,8 @@ void UBattleResultActivatableWidget::RecordBattleOutcome()
 		? PlayerController->FindComponentByClass<UCombatDeathEffectController>() : nullptr;
 	const bool bSucceeded = IsValid(DeathEffectController) && DeathEffectController->IsSuccessResultWidget(this);
 
-	// 탈출 성공(BP_Exit·엘리베이터)과 실패(사망) 모두 던전을 마친 것으로 보고 탈출 퀘스트를 완료한다. 비활성 ID는 무시된다.
-	for (const FName QuestId : GetDefault<UMetropiaQuestSettings>()->EscapeFinishedQuestIds)
-	{
-		UMetropiaQuestFunctionLibrary::SetQuestFinished(this, QuestId, true);
-	}
+	// 탈출 성공(BP_Exit·엘리베이터)과 실패(사망) 모두 같은 종료 이벤트를 통지한다.
+	UMetropiaQuestFunctionLibrary::NotifyQuestFlowEvent(this, EMetropiaQuestFlowEvent::EscapeFinished);
 
 	UGameInstance* GameInstance = GetGameInstance();
 	UMeropiaCookingIngredientStockSubsystem* StockSubsystem = IsValid(GameInstance)

@@ -1,4 +1,6 @@
 /*
+* [261105] 명중 연출을 컨트롤러 소유 크로스헤어 커서 인스턴스에 연결
+* @date 2026-11-05
 * [260714] 탄착 피격 이펙트 GameplayCueNotify_Static 신규 작성
 * [260720] 하나의 큐가 월드재생이펙트(탄착 위치)와 크로스헤어이펙트(화면중앙)를 함께 표시하도록 확장
 * [260914] 탄착 대상이 Pawn인지 (타겟인지) 검사하는 로직 OnExcute처음에 추가
@@ -14,7 +16,7 @@
 #include "Metropia/GameInstance/MetropiaNiagaraFunctionLibrary.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
 #include "Metropia/Niagara/MetropiaBloodDecalSubsystem.h"
-#include "Metropia/UI/Battle/BattleMainWidget.h"
+#include "Metropia/Player/MetropiaPlayerController.h"
 #include "Metropia/UI/Battle/Crosshair/MetropiaCrosshairWidget.h"
 
 UMetropiaHitEffectCueNotify::UMetropiaHitEffectCueNotify()
@@ -72,9 +74,9 @@ bool UMetropiaHitEffectCueNotify::OnExecute_Implementation(AActor* MyTarget, con
 	{
 		if (const APawn* InstigatorPawn = Cast<APawn>(MyTarget); InstigatorPawn && InstigatorPawn->IsLocallyControlled())
 		{
-			if (const UBattleMainWidget* BattleMainWidget = UMetropiaBlueprintFunctionLibrary::GetBattleMainWidget(MyTarget))
+			if (const AMetropiaPlayerController* PlayerController = Cast<AMetropiaPlayerController>(InstigatorPawn->GetController()))
 			{
-				if (UMetropiaCrosshairWidget* CrosshairWidget = BattleMainWidget->WBP_Crosshair)
+				if (UMetropiaCrosshairWidget* CrosshairWidget = PlayerController->GetBattleCrosshairCursor())
 				{
 					// 위젯 생성·중앙 정렬·애니 이름 주입은 크로스헤어 위젯이 자신의 메인 캔버스에 대해 처리한다.
 					CrosshairWidget->PlayHitEffect(CrosshairHitEffectWidgetClass, CrosshairHitAnimationName);

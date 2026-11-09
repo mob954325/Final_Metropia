@@ -107,9 +107,20 @@ void AMetropiaCorridorBase::OnActorTriggerBeginOverlap(UPrimitiveComponent* Over
 			movment->SetMovementMode(MOVE_Walking);
 		}
 	}
-	else
+	else if (OtherActor->GetAttachParentActor() != this)
 	{
+		// 이미 이 복도에 붙어 있는 액터(원래 자식 액터, 같은 액터의 다른 컴포넌트가 먼저 겹친 경우)는 다시 붙이거나 기록하지 않는다.
 		OtherActor->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
+
+		// 파괴된 액터 기록은 이 시점에 정리한다.
+		for (auto It = AttachedByCorridor.CreateIterator(); It; ++It)
+		{
+			if (!It->IsValid())
+			{
+				It.RemoveCurrent();
+			}
+		}
+		AttachedByCorridor.Add(OtherActor);
 	}
 
 	OverlappingActors.AddUnique(OtherActor);
@@ -123,13 +134,31 @@ void AMetropiaCorridorBase::OnActorTriggerBeginOverlap(UPrimitiveComponent* Over
 void AMetropiaCorridorBase::OnActorTriggerEndOverlap(UPrimitiveComponent* OverlappedComponent,
 	AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex)
 {
-	AMetropiaCharacter* Character = Cast<AMetropiaCharacter>(OtherActor);
-	if (!Character)
+	if (!IsValid(OtherActor) || OtherActor == this)
 	{
 		return;
 	}
 
-	OverlappingActors.Remove(Character);
+	// 액터의 컴포넌트마다 End가 따로 온다. 다른 컴포넌트가 아직 점유 볼륨과 겹쳐 있으면 아직 나간 것이 아니다.
+	// (엔진은 겹침 목록에서 먼저 지운 뒤 이 델리게이트를 부르므로 이 시점의 값이 정확하다.)
+	if (CheckInsideTriggerVolume->IsOverlappingActor(OtherActor))
+	{
+		return;
+	}
 
-	Character->RestoreDefaultCameraProfile(); // 카메라 프로파일 리셋
+	OverlappingActors.Remove(OtherActor);
+
+	AMetropiaCharacter* Character = Cast<AMetropiaCharacter>(OtherActor);
+	if (Character)
+	{
+		Character->RestoreDefaultCameraProfile(); // 카메라 프로파일 리셋
+		return;
+	}
+
+	// 캐릭터가 아닌 액터는 Begin에서 이 복도가 붙인 것만 뗀다. 그 사이 다른 곳이 부모를 바꿨거나 파괴 중이면 건드리지 않는다.
+	const bool bAttachedByCorridor = AttachedByCorridor.Remove(OtherActor) > 0;
+	if (bAttachedByCorridor && !OtherActor->IsActorBeingDestroyed() && OtherActor->GetAttachParentActor() == this)
+	{
+		OtherActor->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	}
 }

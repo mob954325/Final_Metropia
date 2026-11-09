@@ -1,4 +1,8 @@
 /*
+* [261104] 탈출 호출기 알림의 추가 화면 오프셋을 디테일 창에 노출
+* @date 2026-11-04
+*/
+/*
 * [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
 * [261023] 컴포넌트 참조 카테고리를 Components로 정리
 * [261023] 탈출 타이머·호출 경고 알림을 끄는 bUseTimerAndWarningWidgets 추가
@@ -87,6 +91,11 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Exit|Notice")
 	FName CallWarningEffectRow = TEXT("Warning");
+
+	// 효과 DT의 ScreenOffset에 더한다. X 양수는 오른쪽, Y 양수는 아래쪽이다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Exit|Notice",
+		meta=(DisplayName="Notice Screen Offset", ToolTip="효과 DT의 ScreenOffset에 더하는 UMG 화면 오프셋. Y 양수는 아래쪽."))
+	FVector2D NoticeScreenOffset = FVector2D(0.f, 50.f);
 
 	// 문구 DT(DT_InteractionNoticeTexts)에서 탈출 준비 문구를 찾을 RowName
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Exit|Notice")

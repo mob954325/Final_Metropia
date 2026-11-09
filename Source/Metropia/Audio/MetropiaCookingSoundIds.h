@@ -1,4 +1,6 @@
 /*
+* [261106] 손님 인내심 만료음(SFX_CustomerPatienceOut) 추가
+* [261106] 손님 주문음(SFX_CustomerOrder), 서빙 실패음(SFX_ServeFail), 장사 지하철 환경음(AMB_Subway) 추가
 * [261006] BGM_Main을 영업 전/미니게임 중 BGM(BGM_Before/BGM_After)으로 분리
 * @date 2026-10-06
 */
@@ -16,14 +18,18 @@ namespace MetropiaCookingSoundIds
 	extern METROPIA_API const FName BGM_Before;
 	extern METROPIA_API const FName BGM_After;
 	extern METROPIA_API const FName AMB_Kitchen;
+	extern METROPIA_API const FName AMB_Subway;
 	extern METROPIA_API const FName SFX_FridgeOpen;
 	extern METROPIA_API const FName SFX_Chop;
 	extern METROPIA_API const FName SFX_StoveStart;
 	extern METROPIA_API const FName SFX_StoveDone;
 	extern METROPIA_API const FName SFX_Throw;
 	extern METROPIA_API const FName SFX_ServeSuccess;
+	extern METROPIA_API const FName SFX_ServeFail;
 	extern METROPIA_API const FName SFX_CoinGain;
 	extern METROPIA_API const FName SFX_CustomerArrive;
+	extern METROPIA_API const FName SFX_CustomerOrder;
+	extern METROPIA_API const FName SFX_CustomerPatienceOut;
 	extern METROPIA_API const FName UI_IngredientSelect;
 	extern METROPIA_API const FName UI_DayEnd;
 	extern METROPIA_API const FName UI_Interaction;

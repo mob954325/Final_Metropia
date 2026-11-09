@@ -151,7 +151,7 @@ protected:
 	
 	UPROPERTY()
 	bool bIsCustomerReached = false;
-	
+
 private:
 	// TableActors의 인덱스 + 1. 아직 스포너에 등록되지 않은 테이블은 0이다.
 	UPROPERTY(Transient)

@@ -1,4 +1,8 @@
 /*
+* [261105] 모니터 정보 조회용 ApplicationCore 의존성 추가
+* @date 2026-11-05
+*/
+/*
 * [260915] 발소리 Anim Modifier용 에디터 모듈 추가
 * [260915] 런타임 모듈의 Animation Modifier 의존성 분리
 * [261002] 결과창 영상 재생용 MediaAssets 의존성 추가
@@ -53,6 +57,7 @@ public class Metropia : ModuleRules
 		{
 			"Slate",
 			"SlateCore",
+			"ApplicationCore",
 			"Niagara",
 			"RenderCore",
 			"AnimGraphRuntime",

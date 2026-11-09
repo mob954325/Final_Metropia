@@ -1,4 +1,8 @@
 /*
+* [261106] 옵션 위젯 일반/고급 그래픽 탭 전환 활성화 체크박스 치트 추가 (기본 false)
+*/
+// @date 2026-11-06
+/*
 * [261006] 퀘스트 테스트 치트 추가 (발급 / 진행 +1 / 제거)
 */
 // @date 2026-10-06
@@ -14,9 +18,17 @@
 #include "Metropia/GameInstance/MetropiaWidgetFunctionLibrary.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
 
+dbg::var<bool> UMetropiaCheatControllerComponent::OptionTabSwitchVar =
+	dbg::make_var<bool>(false, "/Metropia/Option/Enable Option Tab Switch", dbg::Toggle<bool>());
+
 UMetropiaCheatControllerComponent::UMetropiaCheatControllerComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+}
+
+bool UMetropiaCheatControllerComponent::IsOptionTabSwitchEnabled()
+{
+	return dbg::value(OptionTabSwitchVar);
 }
 
 void UMetropiaCheatControllerComponent::BeginPlay()

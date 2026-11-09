@@ -1,4 +1,8 @@
 /*
+* [261106] 옵션 위젯 일반/고급 그래픽 탭 전환 활성화 체크박스 치트 추가 (기본 false)
+*/
+// @date 2026-11-06
+/*
 * [261006] 퀘스트 테스트 치트 추가 (발급 / 진행 +1 / 제거)
 */
 // @date 2026-10-06
@@ -27,6 +31,9 @@ class METROPIA_API UMetropiaCheatControllerComponent : public UActorComponent
 
 public:
 	UMetropiaCheatControllerComponent();
+
+	// 옵션 위젯의 일반/고급 그래픽 탭 버튼·Q/E 전환 사용 여부 (Alt+J 치트 체크박스 값)
+	static bool IsOptionTabSwitchEnabled();
 
 protected:
 	virtual void BeginPlay() override;
@@ -57,4 +64,7 @@ private:
 	dbg::connection           IssueQuestConn;
 	dbg::connection           AddQuestProgressConn;
 	dbg::connection           RemoveQuestConn;
+
+	// --- 치트: 옵션 탭 전환 (타이틀처럼 이 컴포넌트가 없는 맵에서도 보이도록 모듈 로드 시 등록) ---
+	static dbg::var<bool> OptionTabSwitchVar;
 };

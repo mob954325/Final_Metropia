@@ -1,4 +1,6 @@
 /*
+* [261105] HUD 자식 크로스헤어 바인딩 제거, 컨트롤러 소유 커서로 분리
+* @date 2026-11-05
 * [261002] 수류탄(BP_Grenade) 갯수를 TextBlock_SpecialAttackCount에 연동
 * @date 2026-10-02
 */
@@ -24,7 +26,6 @@
 #include "BattleMainWidget.generated.h"
 
 class UMetropiaCappedHealthBar;
-class UMetropiaCrosshairWidget;
 class UCanvasPanel;
 class UImage;
 class UMetropiaInventorySpatialWidget;
@@ -128,9 +129,6 @@ public:
 	UPROPERTY(BlueprintReadWrite, meta=(BindWidgetOptional))
 	TObjectPtr<UTextBlock> TextBlock_SpecialAttackCount;
 	
-	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
-	TObjectPtr<UMetropiaCrosshairWidget> WBP_Crosshair;
-
 	UPROPERTY(BlueprintReadOnly, meta=(BindWidgetOptional))
 	TObjectPtr<UMetropiaLootNotificationListWidget> WBP_LootNotificationList;
 

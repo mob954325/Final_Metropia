@@ -1,4 +1,6 @@
 /*
+* [261106] 실제 영업 종료 시 정산 후 퀘스트 이벤트를 한 번 통지
+* @date 2026-11-06
 * [261022] 게임 완료 확정과 진행 초기화를 분리(TryCompleteGameAfterBusiness / FinishGameCompletion)
 * [261020] 플레이 테스트용 재료 재고 999 채우기 옵션(bUnlimitedIngredientStock) 추가
 * [261020] 요리 레벨의 상호작용 DT 초기화 컴포넌트(InteractionDataInitializerComponent) 제거
@@ -77,6 +79,9 @@ public:
 	// 완료 연출이 끝난 뒤 FinishGameCompletion으로 초기화한다.
 	bool TryCompleteGameAfterBusiness();
 
+	// 영업 종료 정산 후 호출한다. 결과창을 닫기 전에도 퀘스트 분기를 확정하며 같은 영업은 한 번만 통지한다.
+	void NotifyBusinessFinished();
+
 	// 완료 연출이 끝났을 때 호출해 소지금과 진행 정보를 새 게임 상태로 초기화한다.
 	UFUNCTION(BlueprintCallable, Category="Cooking|Progress")
 	void FinishGameCompletion();
@@ -139,6 +144,9 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<FMetropiaCookingItemSales> ItemSales;
+
+	// 다음 영업의 실적 초기화 시 해제한다. 결과창 종료 버튼에서의 중복 통지를 막는다.
+	bool bBusinessFinishedNotified = false;
 
 	FMetropiaCookingItemSales& FindOrAddItemSales(FName ItemId);
 

@@ -1,4 +1,12 @@
 /*
+* [261106] 벽 교체 비용 차감 후 AdditionalGoalApplied 퀘스트 플로우 이벤트 통지
+* [261106] 실제 라운드 종료 콜백 수신과 중복 차단 로그 추가
+* [261106] 손님 정리 후 결과창을 표시하기 전에 영업 종료 정산과 퀘스트 판정 통지
+* @date 2026-11-06
+* [261105] 손님 호버 외곽선 후처리를 레벨 시작 때 카메라에 미리 붙임(KAN-1131)
+* @date 2026-11-05
+*/
+/*
 * [261103] 추가 목표 연출(벽 교체) 처리 시 소지금에서 AdditionalTargetMoney를 한 번 차감(ChargeAdditionalGoalCost)
 * [261103] 두 번째 방문부터 영업 종료 전까지 RevisitExitBlockingVolume으로 엘리베이터 진입 차단(UpdateRevisitExitBlocking)
 */
@@ -38,7 +46,10 @@
 */
 
 #include "MetropiaCookingCustomerSpawner.h"
+#include "MetropiaCookingCameraPostProcess.h"
 #include "Metropia/Components/Interaction/QuestInteractionComponent.h"
+#include "Metropia/Quest/MetropiaQuestLog.h"
+#include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
 
 #include "MeropiaCookingCustomerTableActor.h"
 #include "MetropiaCookingShutterActor.h"
@@ -144,7 +155,16 @@ void AMetropiaCookingCustomerSpawner::BeginPlay()
 			bIsActiveInteract = false;
 		}
 	}
-	
+
+	// 손님 호버 외곽선 후처리를 레벨 시작 때 카메라에 미리 붙인다. 장사 중 첫 호버에서 화면 가장자리가 번쩍이던 문제. ( 261105 : KAN-1131 )
+	for (const TSubclassOf<AMetropiaCookingCustomerCharacter>& Class : { CustomerClass, SecondCustomerClass })
+	{
+		if (const AMetropiaCookingCustomerCharacter* DefaultCustomer = Class ? Class->GetDefaultObject<AMetropiaCookingCustomerCharacter>() : nullptr)
+		{
+			MetropiaCookingCameraPostProcess::WarmUp(this, DefaultCustomer->GetHoverOutlinePostProcess());
+		}
+	}
+
 	Super::BeginPlay();
 }
 
@@ -1032,6 +1052,8 @@ void AMetropiaCookingCustomerSpawner::MarkAdditionalGoalProcessed()
 			Progress->MarkAdditionalGoalProcessed();
 		}
 	}
+	// 비용 차감이 끝난 뒤 퀘스트 플로우가 완료 확인과 소지금 분기를 하도록 알린다.
+	UMetropiaQuestFunctionLibrary::NotifyQuestFlowEvent(this, EMetropiaQuestFlowEvent::AdditionalGoalApplied);
 }
 
 void AMetropiaCookingCustomerSpawner::ChargeAdditionalGoalCost()
@@ -1136,6 +1158,8 @@ void AMetropiaCookingCustomerSpawner::StopExitSequence()
 
 void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 {
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[RoundEnd] actor=%s result=%s roundActive=%d world=%s"),
+		*GetName(), bRoundActive ? TEXT("RECEIVED") : TEXT("SKIP"), bRoundActive, *GetNameSafe(GetWorld()));
 	if (!bRoundActive)
 	{
 		return;
@@ -1153,7 +1177,6 @@ void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 	GetWorldTimerManager().ClearTimer(SpawnStopTimer);
 	SetRoundBlockingEnabled(false);
 	SetActiveGuideWidget(false);
-	ShowResultWidget();
 
 	// 남은 손님을 제거할 때 스폰이 다시 예약되지 않도록 먼저 라운드를 종료한다.
 	bRoundActive = false;
@@ -1163,6 +1186,13 @@ void AMetropiaCookingCustomerSpawner::HandleOnSpawnEnd()
 	DespawnAll();
 	ClearTable();
 	LastWaitLineIndex = 0;
+
+	// 결과창의 종료 버튼을 기다리지 않고 이번 영업의 총 소유금으로 퀘스트를 판정한다.
+	if (AMeropiaCookingGameMode* GameMode = GetWorld()->GetAuthGameMode<AMeropiaCookingGameMode>())
+	{
+		GameMode->NotifyBusinessFinished();
+	}
+	ShowResultWidget();
 
 	OnCustomerSpawnEndSignature.Broadcast();
 	UMetropiaSoundFunctionLibrary::PlayBGM(this, MetropiaCookingSoundIds::BGM_Before);

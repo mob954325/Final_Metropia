@@ -1,4 +1,5 @@
 /*
+* [261106] 서빙 실패 분기에서 SFX_ServeFail 재생
 * [261030] 식사 애님 호출을 제거하고 서빙 딜레이 후 바로 성공/실패 반응으로 이어지게 함
 * [261030] CompleteServing에서 테이블을 바로 비우지 않고 손님이 반응을 마친 뒤 비우도록 변경, IsEmpty에 유효성 확인 추가
 * @date 2026-10-30
@@ -256,7 +257,8 @@ void AMeropiaCookingCustomerTableActor::CompleteServing(AActor* ItemActor)
 		}
 		else
 		{
-			// 실패 내용	
+			// 실패 내용
+			UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_ServeFail, FVector::ZeroVector);
 		}
 	}
 }

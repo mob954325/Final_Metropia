@@ -1,4 +1,9 @@
 /*
+* [261105] 호버 외곽선 후처리 getter 추가(손님 스포너가 미리 카메라에 붙임, KAN-1131)
+* @date 2026-11-05
+*/
+
+/*
 * [261030] 반응 애님 재생 배율(Success/FailReactionPlayRate) 추가
 * [261030] 테이블 점유 해제를 반응이 끝나는 시점(ReleaseTableSlot)으로 미룸
 * @date 2026-10-30
@@ -85,6 +90,9 @@ protected:
 
 public:
 	virtual bool TryReceiveItem_Implementation(AActor* ItemActor) override;
+
+	// 손님 스포너가 레벨 시작 때 이 후처리를 카메라에 미리 붙이려고 읽는다. ( 261105 : KAN-1131 )
+	UMaterialInterface* GetHoverOutlinePostProcess() const { return HoverOutlinePostProcess; }
 
 	UFUNCTION(BlueprintCallable, Category="Cooking|Customer")
 	bool TryServeHeldFood(AActor* Interactor);

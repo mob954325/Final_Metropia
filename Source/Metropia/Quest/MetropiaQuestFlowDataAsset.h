@@ -1,4 +1,6 @@
 /*
+* [261105] 금액 분기별 완료 이벤트와 일반 이벤트 완료 대상을 플로우 에셋으로 통합
+* @date 2026-11-05
 * [261015] Cooking·Dungeon 퀘스트 순서와 보유 금액 분기 설정 추가
 * [261015] 레벨 진입 시 무조건 재발급할 퀘스트 설정 추가
 */
@@ -7,6 +9,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "MetropiaQuestTypes.h"
 #include "MetropiaQuestFlowDataAsset.generated.h"
 
 // 지정 퀘스트 완료 시 보유 금액에 따라 다음 단계와 반복 대상을 선택한다.
@@ -17,6 +20,12 @@ struct METROPIA_API FMetropiaQuestMoneyBranch
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	FName AfterQuestId;
+
+	// 이 이벤트를 받으면 AfterQuestId의 활성 MANUAL 퀘스트를 완료한 뒤 금액을 판정한다.
+	// 벽 교체 비용 차감 뒤 판정하려면 AdditionalGoalApplied를 지정한다.
+	// 외부 완료는 DT의 기존 완료조건을 사용한다. 다른 완료 목록에 중복 등록하지 않는다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	EMetropiaQuestFlowEvent CompletionEvent = EMetropiaQuestFlowEvent::BusinessFinished;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1"))
 	int32 RequiredMoney = 1;
@@ -52,6 +61,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Flow")
 	TArray<FMetropiaQuestMoneyBranch> MoneyBranches;
+
+	// 금액 분기가 없는 활성 MANUAL 퀘스트의 영업 종료 완료 대상이다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Flow|Completion Events")
+	TArray<FName> BusinessFinishedQuestIds;
+
+	// 금액 분기가 없는 활성 MANUAL 퀘스트의 탈출 종료 완료 대상이다. 성공·실패 모두 포함한다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Flow|Completion Events")
+	TArray<FName> EscapeFinishedQuestIds;
 
 	// 키 레벨(이름만, 경로·PIE 접두사 제외)에 진입하면 진행 상태와 관계없이 값 퀘스트를 다시 발급한다.
 	// 같은 카테고리의 활성 퀘스트는 완료 대기 중이어도 제거하고, 배열 순서도 해당 퀘스트 위치로 맞춘다.

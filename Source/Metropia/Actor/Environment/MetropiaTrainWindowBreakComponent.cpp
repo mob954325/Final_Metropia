@@ -1,6 +1,12 @@
+/*
+* [261105] 도착 후 열차 유리와 창문 판을 모두 끄는 HideAllGlass 추가 (KAN-1134)
+* [261106] 창문이 깨질 때 SFX 재생 추가 (연속 재생은 MinBreakSoundInterval로 제한)
+* @date 2026-11-06
+*/
 #include "MetropiaTrainWindowBreakComponent.h"
 
 #include "MetropiaTrainWindow.h"
+#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Components/MeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -8,6 +14,12 @@
 #include "Materials/MaterialInterface.h"
 #include "Math/RandomStream.h"
 #include "TimerManager.h"
+
+namespace
+{
+	// 사운드 데이터 에셋(DA_MetropiaAudio)에 등록하는 id와 반드시 같아야 한다.
+	const FName WindowBreakSoundId(TEXT("SFX_Train_WindowBreak"));
+}
 
 UMetropiaTrainWindowBreakComponent::UMetropiaTrainWindowBreakComponent()
 {
@@ -148,6 +160,20 @@ void UMetropiaTrainWindowBreakComponent::HideTrainGlass()
 	UE_LOG(LogTemp, Log, TEXT("MetropiaTrainWindowBreakComponent(%s): hid %d glass slot(s)"), *GetNameSafe(Owner), HiddenCount);
 }
 
+void UMetropiaTrainWindowBreakComponent::HideAllGlass()
+{
+	HideTrainGlass();
+
+	// 온전한 판도 숨긴다. 이미 깨진 창은 SetIntactPaneVisible이 무시한다.
+	for (const TWeakObjectPtr<AMetropiaTrainWindow>& Window : Windows)
+	{
+		if (AMetropiaTrainWindow* W = Window.Get())
+		{
+			W->SetIntactPaneVisible(false);
+		}
+	}
+}
+
 void UMetropiaTrainWindowBreakComponent::PrepareGlass()
 {
 	if (bGlassPrepared)
@@ -180,6 +206,7 @@ void UMetropiaTrainWindowBreakComponent::BreakWindowAt(AMetropiaTrainWindow* Win
 		Window->TargetPieceCount = PieceCountOverride;
 	}
 	Window->BreakGlass(WorldImpactPoint, WorldImpactDir, Strength);
+	PlayBreakSound();
 }
 
 void UMetropiaTrainWindowBreakComponent::BreakWindow(AMetropiaTrainWindow* Window)
@@ -200,6 +227,27 @@ void UMetropiaTrainWindowBreakComponent::BreakWindow(AMetropiaTrainWindow* Windo
 		Window->TargetPieceCount = PieceCountOverride;
 	}
 	Window->BreakGlass(WindowXf.TransformPosition(LocalPoint), WindowXf.TransformVectorNoScale(LocalDir), ImpactStrength);
+	PlayBreakSound();
+}
+
+void UMetropiaTrainWindowBreakComponent::PlayBreakSound()
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// 연달아 깨지는 창문마다 재생하면 소리가 겹치므로 마지막 재생 후 최소 간격 안에서는 건너뛴다.
+	const double Now = World->GetTimeSeconds();
+	if (Now - LastBreakSoundTime < MinBreakSoundInterval)
+	{
+		return;
+	}
+	LastBreakSoundTime = Now;
+
+	// PlaySFX는 위치를 쓰지 않는 2D 재생이다.
+	UMetropiaSoundFunctionLibrary::PlaySFX(this, WindowBreakSoundId, FVector::ZeroVector);
 }
 
 void UMetropiaTrainWindowBreakComponent::BreakWindows(const FVector& SpawnLocation, int32 MaxWindows)

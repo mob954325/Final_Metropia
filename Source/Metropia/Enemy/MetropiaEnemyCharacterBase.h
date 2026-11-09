@@ -89,7 +89,7 @@ public:
 	// 풀에서 다시 나온 적. 서버와 클라이언트 모두에서 불린다. 새로 스폰된 적은 월드 스폰 이벤트로 알려지므로 여기에 오지 않는다.
 	static FMetropiaEnemyPoolEvent& OnEnemyActivated();
 
-	// 사망 후 SetLifeSpan(5)가 만료되면 풀 적은 파괴하지 않고 풀로 돌려보낸다.
+	// 사망 후 수명(디졸브 길이 + DissolveRemoveMargin, 커브가 없으면 5초)이 만료되면 풀 적은 파괴하지 않고 풀로 돌려보낸다.
 	virtual void LifeSpanExpired() override;
 
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
@@ -431,6 +431,17 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat", meta = (AllowPrivateAccess = true))
 	FRuntimeFloatCurve DissolveCurve;
+
+	// 디졸브가 끝난 뒤 액터를 제거(풀 반환)하기까지 더 기다리는 시간(초).
+	// 사망 후 제거 시점 = 디졸브 길이(커브 시작~끝 키 간격) + 이 값. 커브가 비어 있으면 기존 5초를 쓴다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat", meta = (AllowPrivateAccess = true, ClampMin = "0.0", Units = "s"))
+	float DissolveRemoveMargin = 0.5f;
+
+	// UpdateDissolve가 실제로 도는 시간(초). 커브가 없거나 키가 없으면 음수.
+	float GetDissolveDuration() const;
+
+	// 사망으로 걸린 5초 고정 수명을 디졸브 길이 + 여유로 다시 잡는다. 서버에서만 의미 있다.
+	void ApplyDissolveLifeSpan();
 	
 	// === Debug ===
 	void DrawAttackRangeDebug() const;

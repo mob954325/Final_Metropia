@@ -944,6 +944,38 @@ void AMetropiaEnemyCharacterBase::StartDissolve()
 		true);
 }
 
+float AMetropiaEnemyCharacterBase::GetDissolveDuration() const
+{
+	const FRichCurve* Curve = DissolveCurve.GetRichCurveConst();
+	if (!Curve || Curve->GetNumKeys() == 0)
+	{
+		return -1.f;
+	}
+
+	float CurveStartTime = 0.0f;
+	float CurveEndTime = 0.0f;
+	Curve->GetTimeRange(CurveStartTime, CurveEndTime);
+	return FMath::Max(CurveEndTime - CurveStartTime, 0.f);
+}
+
+void AMetropiaEnemyCharacterBase::ApplyDissolveLifeSpan()
+{
+	if (!HasAuthority() || !IsValid(LifeStateComponent) || !LifeStateComponent->IsDestroyOnDead())
+	{
+		return;
+	}
+
+	const float DissolveDuration = GetDissolveDuration();
+	if (DissolveDuration < 0.f)
+	{
+		return; // 커브가 없으면 LifeStateComponent가 건 기존 수명을 그대로 둔다.
+	}
+
+	// SetLifeSpan(0)은 "수명 없음"이라 영원히 남는다. 길이와 여유가 모두 0이어도 0이 되지 않게 막는다.
+	const float LifeSpan = FMath::Max(DissolveDuration + FMath::Max(DissolveRemoveMargin, 0.f), KINDA_SMALL_NUMBER);
+	SetLifeSpan(LifeSpan);
+}
+
 void AMetropiaEnemyCharacterBase::UpdateDissolve()
 {
 	UWorld* World = GetWorld();
@@ -997,6 +1029,9 @@ void AMetropiaEnemyCharacterBase::Die_Implementation(AActor* SourceActor)
 		LifeStateComponent->Die();
 		if (!bWasDead)
 		{
+			// Die()가 건 5초 고정 수명을 디졸브 길이 + 여유로 바꿔, 디졸브가 끝난 뒤에 제거되게 한다.
+			ApplyDissolveLifeSpan();
+
 			if (!bSkipDropOnDead)
 			{
 				SetRandomDropOnDead();
@@ -1482,6 +1517,14 @@ void AMetropiaEnemyCharacterBase::SyncCapsuleLocationToMesh()
 	FVector NewActorLocation = GetActorLocation();
 	NewActorLocation.X = MeshCenter.X;
 	NewActorLocation.Y = MeshCenter.Y;
+
+	// 스켈레탈 메시는 래그돌이 되어도 캡슐에 붙은 채로 남는다(엔진이 bPreserveExistingAttachment로 시뮬레이션을 켠다).
+	// 붙은 채로 캡슐을 옮기면 메시가 (메시 - 캡슐) 거리만큼 한 번 더 끌려가 한 프레임 튄다.
+	// 월드 변환을 유지한 채 먼저 떼고 옮긴다. 풀 재사용 때는 RestoreVisualsForReuse가 다시 붙인다.
+	if (SkeletalMesh->GetAttachParent())
+	{
+		SkeletalMesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+	}
 
 	SetActorLocation(NewActorLocation);
 }

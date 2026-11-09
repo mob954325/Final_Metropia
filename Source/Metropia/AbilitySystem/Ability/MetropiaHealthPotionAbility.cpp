@@ -2,6 +2,7 @@
 
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "Animation/AnimMontage.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Items/Inv_InventoryItem.h"
 #include "Metropia/Character/MetropiaCharacter.h"
@@ -84,6 +85,7 @@ void UMetropiaHealthPotionAbility::ActivateAbility(
 	PendingHealthPotionItem = HealthPotionItem;
 	bHealthPotionAppliedForCurrentActivation = false;
 	StartHealthPotionProcessHUD(MontageTagContainer.Montage->GetPlayLength());
+	HideWeaponWhileDrinking();
 }
 
 void UMetropiaHealthPotionAbility::EndAbility(
@@ -93,6 +95,7 @@ void UMetropiaHealthPotionAbility::EndAbility(
 	bool bReplicateEndAbility,
 	bool bWasCancelled)
 {
+	RestoreWeaponAfterDrinking();
 	StopHealthPotionProcessHUD(true);
 	bHealthPotionAppliedForCurrentActivation = false;
 	PendingHealthPotionItem.Reset();
@@ -257,4 +260,31 @@ void UMetropiaHealthPotionAbility::StopHealthPotionProcessHUD(bool bHideWidget)
 
 	HealthPotionProcessDuration = 0.0f;
 	HealthPotionProcessStartTime = 0.0f;
+}
+
+void UMetropiaHealthPotionAbility::HideWeaponWhileDrinking()
+{
+	RestoreWeaponAfterDrinking();
+
+	AMetropiaCharacter* MetropiaCharacter = Cast<AMetropiaCharacter>(GetAvatarActorFromActorInfo());
+	USkeletalMeshComponent* WeaponMesh = IsValid(MetropiaCharacter) ? MetropiaCharacter->GetWeaponMeshComponent() : nullptr;
+	if (!IsValid(WeaponMesh) || !WeaponMesh->IsVisible())
+	{
+		return;
+	}
+
+	WeaponMesh->SetVisibility(false, true);
+	HiddenWeaponMeshComponent = WeaponMesh;
+}
+
+void UMetropiaHealthPotionAbility::RestoreWeaponAfterDrinking()
+{
+	USkeletalMeshComponent* WeaponMesh = HiddenWeaponMeshComponent.Get();
+	HiddenWeaponMeshComponent.Reset();
+
+	// 마시는 도중 무기가 해제됐다면(메시 없음) 다시 켜지 않는다.
+	if (IsValid(WeaponMesh) && IsValid(WeaponMesh->GetSkeletalMeshAsset()))
+	{
+		WeaponMesh->SetVisibility(true, true);
+	}
 }

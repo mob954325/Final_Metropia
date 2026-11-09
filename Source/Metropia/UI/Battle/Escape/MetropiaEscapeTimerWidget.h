@@ -1,4 +1,8 @@
 /*
+* [261104] 기존 그라데이션을 보존하며 DT 기반 안내 문구와 효과 재생
+* @date 2026-11-04
+*/
+/*
 * [261026] 시간 없이 안내 문구만 띄우는 StartMessage, 도착 문구를 받는 ShowArrivalMessage 추가(KAN-1057)
 * @date 2026-10-26
 * [261014] 디자이너 위젯을 BindWidget으로 연결하고 C++ 생성·배치 제거
@@ -10,6 +14,7 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Metropia/UI/Common/Interaction/MetropiaInteractionNoticeTypes.h"
 #include "MetropiaEscapeTimerWidget.generated.h"
 
 class AMetropiaExitCallButtonActor;
@@ -23,6 +28,10 @@ class METROPIA_API UMetropiaEscapeTimerWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	void StartNotice(AActor* TargetActor, const FText& Message,
+		const FMetropiaInteractionNoticeEffectRow& Effect);
+	AActor* GetNoticeTarget() const { return NoticeTarget.Get(); }
+
 	UMetropiaEscapeTimerWidget(const FObjectInitializer& ObjectInitializer);
 
 	UFUNCTION(BlueprintCallable, Category="Escape Timer")
@@ -67,6 +76,12 @@ protected:
 	TObjectPtr<UTextBlock> Txt_Sub;
 
 private:
+	UPROPERTY(Transient)
+	FMetropiaInteractionNoticeEffectRow NoticeEffect;
+	TWeakObjectPtr<AActor> NoticeTarget;
+	bool bNoticeActive = false;
+	double NoticeStartTime = 0.0;
+
 	void UpdateCountdown(double RemainingSeconds, bool bTimed);
 	void UpdateDigits(const FString& Value, const FLinearColor& Color);
 	void UpdateDangerBlend(float DeltaSeconds);

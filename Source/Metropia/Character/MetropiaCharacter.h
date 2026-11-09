@@ -1,4 +1,6 @@
 /*
+* [261106] 벽에 가려진 정도로 실루엣 밝기를 바꾸는 OccludedSilhouetteComponent 추가
+* @date 2026-11-06
 * [261029] 마지막 방향 유지 변수 설명에 몸 중심 바로 위에서만 유지하는 조건 추가
 * @date 2026-10-29
 * [261028] 조준점과 탄 방향 불일치로 고정 조준 기준 변경 취소, 기존 실제 총구 기준 복원
@@ -45,6 +47,7 @@ class UMetropiaInteractionComponent;
 class UMetropiaLifeStateComponent;
 class UMetropiaRoutingRangeComponent;
 class UMetropiaVisionVignetteComponent;
+class UMetropiaOccludedSilhouetteComponent;
 class UMetropiaDeathGrayscaleComponent;
 class UMetropiaHitVignetteComponent;
 class UMetropiaHitBlurComponent;
@@ -581,6 +584,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaVisionVignetteComponent> VisionVignetteComponent;
+
+	// 벽에 가려진 정도를 MPC_OccludedSilhouette에 써서 실루엣 밝기·진하기를 바꾼다. ( 261106 )
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
+	TObjectPtr<UMetropiaOccludedSilhouetteComponent> OccludedSilhouetteComponent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components")
 	TObjectPtr<UMetropiaDeathGrayscaleComponent> DeathGrayscaleComponent;

@@ -1,4 +1,16 @@
 /*
+* [261104] 화면 고정 알림에도 효과 DT의 ScreenOffset 적용
+* @date 2026-11-04
+*/
+/*
+* [261104] 위치 설정 뒤 앵커를 적용하고 DT 페이드 계산을 안내 박스와 공유
+* @date 2026-11-04
+*/
+/*
+* [261104] 화면 고정 경고는 상단 중앙 앵커를 사용하고 액터 위치 투영 생략
+* @date 2026-11-04
+*/
+/*
 * [261006] DT 효과 적용, 호출기 화면 투영, 반복 페이드 및 수명 정리 구현
 * [261006] InteractionBar 위치 기준을 제거하고 부모 액터 위치 기준으로 투영
 * [261006] 아이콘 컴포넌트의 기준점 위치를 알림 투영 원점으로 사용
@@ -17,11 +29,12 @@
 #include "TimerManager.h"
 
 void UMetropiaInteractionNoticeWidget::InitializeNotice(AActor* InTargetActor, const FText& InText,
-	const FMetropiaInteractionNoticeEffectRow& InEffect)
+	const FMetropiaInteractionNoticeEffectRow& InEffect, bool bInFixedToScreen)
 {
 	TargetActor = InTargetActor;
 	NoticeText = InText;
 	Effect = InEffect;
+	bFixedToScreen = bInFixedToScreen;
 }
 
 TSharedRef<SWidget> UMetropiaInteractionNoticeWidget::RebuildWidget()
@@ -50,7 +63,17 @@ void UMetropiaInteractionNoticeWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
 	SetVisibility(ESlateVisibility::HitTestInvisible);
-	SetAlignmentInViewport(FVector2D(0.5f, 1.f));
+	if (bFixedToScreen)
+	{
+		// 화면 높이의 10% 지점을 기준으로 DT의 화면 오프셋을 적용한다.
+		SetPositionInViewport(Effect.ScreenOffset, false);
+		SetAnchorsInViewport(FAnchors(0.5f, 0.1f));
+		SetAlignmentInViewport(FVector2D(0.5f, 0.f));
+	}
+	else
+	{
+		SetAlignmentInViewport(FVector2D(0.5f, 1.f));
+	}
 	StartTime = GetWorld()->GetTimeSeconds();
 	GetWorld()->GetTimerManager().SetTimer(LifetimeTimer, this,
 		&ThisClass::FinishNotice, Effect.Duration, false);
@@ -87,6 +110,11 @@ void UMetropiaInteractionNoticeWidget::UpdateNotice()
 		FinishNotice();
 		return;
 	}
+	if (bFixedToScreen)
+	{
+		SetRenderOpacity(CalculateOpacity(Elapsed));
+		return;
+	}
 	// 부모 액터의 위치를 원점으로 DT의 로컬 오프셋만 적용한다.
 	// [261006] 아이콘 컴포넌트가 있으면 DT_InteractionData의 기준점 오프셋이 적용된 그 위치를 원점으로 쓴다.
 	FVector Origin = Target->GetActorLocation();
@@ -112,6 +140,12 @@ void UMetropiaInteractionNoticeWidget::UpdateNotice()
 }
 
 float UMetropiaInteractionNoticeWidget::CalculateOpacity(float Elapsed) const
+{
+	return CalculateEffectOpacity(Effect, Elapsed);
+}
+
+float UMetropiaInteractionNoticeWidget::CalculateEffectOpacity(
+	const FMetropiaInteractionNoticeEffectRow& Effect, float Elapsed)
 {
 	float Opacity = 1.f;
 	if (Effect.bBlink)

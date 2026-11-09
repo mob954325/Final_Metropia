@@ -1,4 +1,6 @@
 /*
+* [261105] 화면 위치 추종을 제거하고 소프트웨어 커서 위치 제어 사용
+* @date 2026-11-05
 * [261029] 정조준 상태에 맞춰 명중 위젯 회전
 * [261029] 크로스헤어 명중 위젯 풀 추가
 * @date 2026-10-29
@@ -26,6 +28,7 @@
  * @class : 마우스 커서를 따라다니며 탄 분산도를 표현하는 조준선 위젯
  * @author : 강성근
  * @details :
+ * 		- [261105] 위치는 소프트웨어 커서가 제어하며, 플레이어 컨트롤러가 단일 인스턴스를 소유한다.
  * 		- Canvas_Spread는 반드시 CanvasPanel 안의 자식이어야 하며(슬롯이 CanvasPanelSlot), 슬롯 정렬(0.5,0.5)로 두면
  * 		  중심을 기준으로 대칭 확장된다. 조준선 라인은 이 캔버스의 각 모서리/변에 앵커시켜 두면 캔버스가
  * 		  커질수록 센터에서 멀어진다.
@@ -115,7 +118,6 @@ protected:
 	TObjectPtr<UWidgetAnimation> Animation_Aim;
 
 private:
-	void UpdatePosition();
 	void UpdateSpreadCanvas();
 
 	// 전체 배율(CrosshairScale)을 값이 바뀐 경우에만 SetRenderScale로 적용한다. 매 틱 Slate 무효화를 피한다.
@@ -136,6 +138,7 @@ private:
 	void HandleEquippedItemChanged(UInv_InventoryItem* Item);
 
 	// 캔버스에 실제 적용되는 누적 렌더 스케일(CrosshairScale + Animation_Aim이 바꾼 스케일 포함, DPI 제외)을 구한다.
+	// [261105] 소프트웨어 커서 전환 후에는 Slate 누적 스케일을 그대로 사용해 실제 픽셀 벌어짐을 보정한다.
 	// 지오메트리 미확보 시 CrosshairScale 프로퍼티로 폴백.
 	float GetSpreadCompensationScale() const;
 

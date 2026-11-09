@@ -1,4 +1,16 @@
 /*
+* [261104] 경고와 준비 알림에 호출기별 추가 화면 오프셋 전달
+* @date 2026-11-04
+*/
+/*
+* [261104] 탈출 준비 알림도 화면 고정 그라데이션과 DT 효과 경로 사용
+* @date 2026-11-04
+*/
+/*
+* [261104] 호출 경고 문구를 액터 위치 대신 화면 중앙 위쪽에 고정
+* @date 2026-11-04
+*/
+/*
 * [261023] 월드 상호작용 대상에 퀘스트 ID 컴포넌트 기본 부착
 * [261023] 중복 include 정리
 * [261023] 스포너가 없으면 경고 로그 후 즉시 OnExitReady 호출
@@ -154,7 +166,7 @@ bool AMetropiaExitCallButtonActor::TryWorldInteract_Implementation(AActor* Inter
 		if (bUseTimerAndWarningWidgets)
 		{
 			UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(this,
-				UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, CallWarningTextRow), CallWarningEffectRow);
+				UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, CallWarningTextRow), CallWarningEffectRow, true, NoticeScreenOffset);
 		}
 		StartWaitingSequence();
 	}
@@ -221,7 +233,7 @@ void AMetropiaExitCallButtonActor::CompleteExitCall()
 	if (bUseExitReadyNotice)
 	{
 		UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(this,
-			UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, ExitReadyTextRow), ExitReadyEffectRow);
+			UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, ExitReadyTextRow), ExitReadyEffectRow, true, NoticeScreenOffset);
 	}
 }
 

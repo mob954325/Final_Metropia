@@ -1,4 +1,10 @@
 /*
+* [261106] 장사 시작 환경음을 AMB_Kitchen에서 지하철 환경음(AMB_Subway)으로 변경
+* [261106] 영업 시작·종료·정산·중복 통지 차단 진단 로그 추가
+* [261106] 수익 정산과 퀘스트 이벤트를 실제 영업 종료 시 처리하고 종료 버튼 중복 통지 방지
+* @date 2026-11-06
+* [261105] 영업 종료 시 개별 퀘스트 ID 대신 플로우 이벤트 통지
+* @date 2026-11-05
 * [261022] 영업 종료 버튼의 게임 완료 확정에서 진행 초기화를 분리, 완료 연출 후 FinishGameCompletion으로 초기화
 * [261020] 플레이 테스트용 재료 재고 999 채우기 옵션(bUnlimitedIngredientStock) 추가
 * [261020] 요리 레벨의 상호작용 DT 초기화 컴포넌트(InteractionDataInitializerComponent)와 BeginPlay 초기화 호출 제거
@@ -29,7 +35,7 @@
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingClockSubsystem.h"
 #include "Metropia/GameInstance/SubSystem/MeropiaCookingIngredientStockSubsystem.h"
 #include "Metropia/GameInstance/SubSystem/MetropiaGameProgressSubsystem.h"
-#include "Metropia/Quest/MetropiaQuestSettings.h"
+#include "Metropia/Quest/MetropiaQuestLog.h"
 
 namespace MeropiaCookingGameMode_Private
 {
@@ -145,7 +151,7 @@ void AMeropiaCookingGameMode::BeginPlay()
 	StartClock();
 
 	UMetropiaSoundFunctionLibrary::PlayBGM(this, MetropiaCookingSoundIds::BGM_Before);
-	UMetropiaSoundFunctionLibrary::PlayAMB(this, MetropiaCookingSoundIds::AMB_Kitchen);
+	UMetropiaSoundFunctionLibrary::PlayAMB(this, MetropiaCookingSoundIds::AMB_Subway);
 }
 
 /**
@@ -213,6 +219,8 @@ FMetropiaCookingItemSales& AMeropiaCookingGameMode::FindOrAddItemSales(FName Ite
 
 void AMeropiaCookingGameMode::ResetItemSales(const TArray<FMetropiaCookingOrderDef>& Orders)
 {
+	bBusinessFinishedNotified = false;
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[BusinessStart] result=READY ownedMoney=%d world=%s"), GetMoney(), *GetNameSafe(GetWorld()));
 	ItemSales.Reset();
 	for (const FMetropiaCookingOrderDef& Order : Orders)
 	{
@@ -274,20 +282,44 @@ UMetropiaGameProgressSubsystem* AMeropiaCookingGameMode::GetProgressSubsystem() 
 		? OwningGameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>() : nullptr;
 }
 
+void AMeropiaCookingGameMode::NotifyBusinessFinished()
+{
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[BusinessEnd] result=RECEIVED alreadyNotified=%d ownedMoney=%d world=%s"),
+		bBusinessFinishedNotified, GetMoney(), *GetNameSafe(GetWorld()));
+	if (bBusinessFinishedNotified)
+	{
+		UE_LOG(LogMetropiaQuest, Log, TEXT("[BusinessEnd] result=SKIP reason=AlreadyNotified"));
+		return;
+	}
+	UMetropiaGameProgressSubsystem* Progress = GetProgressSubsystem();
+	if (!IsValid(Progress))
+	{
+		UE_LOG(LogMetropiaQuest, Warning, TEXT("[BusinessEnd] result=FAIL reason=MissingProgressSubsystem"));
+		return;
+	}
+	// 흡수된 판매 보상은 이미 소유금에 포함되어 있다. 남은 확정 보상만 지급해 수익을 중복 합산하지 않는다.
+	const int32 MoneyBeforeSettlement = Progress->GetMoney();
+	const int32 PendingRevenue = CoinRewardComponent->GetPendingRewardMoney();
+	bBusinessFinishedNotified = true;
+	CoinRewardComponent->FlushPendingRewards();
+	int64 SalesRevenue = 0;
+	for (const FMetropiaCookingItemSales& Sales : ItemSales)
+	{
+		SalesRevenue += Sales.EarnedMoney;
+	}
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[Settlement] result=SUCCESS ownedBeforeFlush=%d pendingRevenue=%d totalMoney=%d salesRevenue=%lld note=SalesAlreadyIncludedInTotal"),
+		MoneyBeforeSettlement, PendingRevenue, Progress->GetMoney(), SalesRevenue);
+	UE_LOG(LogTemp, Log, TEXT("Cooking Business Settlement: owned=%d pendingRevenue=%d totalMoney=%d"),
+		MoneyBeforeSettlement, PendingRevenue, Progress->GetMoney());
+	// 미달 영업도 완료를 통지해 반복 분기로 보낸다. 결과창 표시와 업그레이드 지출 전에 확정한다.
+	UMetropiaQuestFunctionLibrary::NotifyQuestFlowEvent(this, EMetropiaQuestFlowEvent::BusinessFinished);
+}
+
 bool AMeropiaCookingGameMode::TryCompleteGameAfterBusiness()
 {
-	// 완료 판정과 소지금 초기화 전에 남은 확정 보상을 먼저 반영한다.
-	CoinRewardComponent->FlushPendingRewards();
+	// 기존 호출자도 정산을 보장하되 이미 종료된 영업의 이벤트를 다음 퀘스트에 다시 적용하지 않는다.
+	NotifyBusinessFinished();
 	UMetropiaGameProgressSubsystem* Progress = GetProgressSubsystem();
-	// 미달 영업도 완료를 통지해 반복 분기로 보낸다. 소지금 초기화보다 먼저 확정해야 한다.
-	if (IsValid(Progress))
-	{
-		// 비활성 ID는 SetQuestFinished가 무시하므로 목록 전체에 통지한다.
-		for (const FName BusinessQuestId : GetDefault<UMetropiaQuestSettings>()->BusinessFinishedQuestIds)
-		{
-			UMetropiaQuestFunctionLibrary::SetQuestFinished(this, BusinessQuestId, true);
-		}
-	}
 	if (!IsValid(Progress) || !Progress->TryCompleteGame(CompletionTargetMoney))
 	{
 		return false;

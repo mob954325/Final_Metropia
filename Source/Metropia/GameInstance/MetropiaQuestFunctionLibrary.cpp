@@ -1,4 +1,6 @@
 /*
+* [261105] 영업·탈출 종료 이벤트를 퀘스트 플로우로 전달
+* @date 2026-11-05
 * [261001] 퀘스트 발급·달성 카운트 조작용 정적 함수 라이브러리 추가
 * [261015] 트리거 도달 알림을 퀘스트 서브시스템으로 전달
 * [261015] 상호작용 완료 여부 설정을 퀘스트 서브시스템으로 전달
@@ -107,6 +109,14 @@ bool UMetropiaQuestFunctionLibrary::SetQuestFinished(const UObject* WorldContext
 {
 	UMetropiaQuestSubsystem* QuestSubsystem = GetMetropiaQuestSubsystem(WorldContextObject);
 	return QuestSubsystem && QuestSubsystem->SetQuestFinished(QuestId, bFinished);
+}
+
+void UMetropiaQuestFunctionLibrary::NotifyQuestFlowEvent(const UObject* WorldContextObject, EMetropiaQuestFlowEvent Event)
+{
+	if (UMetropiaQuestFlowSubsystem* FlowSubsystem = GetMetropiaQuestFlowSubsystem(WorldContextObject))
+	{
+		FlowSubsystem->NotifyFlowEvent(Event);
+	}
 }
 
 void UMetropiaQuestFunctionLibrary::NotifyQuestFadeOutFinished(const UObject* WorldContextObject, FName QuestId)

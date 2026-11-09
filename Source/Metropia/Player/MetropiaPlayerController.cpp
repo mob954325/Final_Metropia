@@ -1,4 +1,8 @@
 /*
+* [261105] 마우스 입력 없이 UI 전환 시 커서 재조회, 전투 복귀 시 뷰포트 포커스 복원
+* [261105] 크로스헤어 인스턴스를 생성해 Crosshairs 소프트웨어 커서로 등록
+* [261105] 던전 전투 중 기본 포인터를 숨기고 UI 조작 시 복원
+* @date 2026-11-05
 * [261102] 시작 연출 중 입력을 막는 Cinematic 입력 상태와 SetCinematicInputLocked 추가
 * [261015] 퀘스트 아이템 보유 수량 집계용 플레이어 인벤토리 등록
 * [261008] Nakama 로그인·UID 등록 기능 제거
@@ -34,6 +38,13 @@
 #include "Metropia/Player/MetropiaPlayerState.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/DataTable.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/GameViewportClient.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
+#include "UnrealClient.h"
+#include "Widgets/SViewport.h"
+#include "GameFramework/GameStateBase.h"
 #include "InventoryManagement/Components/Inv_InventoryComponent.h"
 #include "Items/Fragments/Inv_ItemFragment.h"
 #include "Items/Inv_InventoryItem.h"
@@ -54,10 +65,19 @@
 #include "Metropia/Components/Cheat/MetropiaCheatControllerComponent.h"
 #include "Metropia/Components/Combat/CombatDeathEffectController.h"
 #include "Metropia/Components/UI/Common/Interaction/MetropiaInteractionWidgetController.h"
+#include "Metropia/Game/Dungeon/MetropiaDungeonGameMode.h"
+#include "Metropia/UI/Battle/BattleMainWidget.h"
+#include "Metropia/UI/Battle/Crosshair/MetropiaCrosshairWidget.h"
+#include "Metropia/UI/HUD/MetropiaHUD.h"
+#include "Widgets/CommonActivatableWidgetContainer.h"
 #include "UObject/ConstructorHelpers.h"
 
 AMetropiaPlayerController::AMetropiaPlayerController()
 {
+	static ConstructorHelpers::FClassFinder<UMetropiaCrosshairWidget> CrosshairClass(
+		TEXT("/Game/Blueprints/UI/Battle/Crosshair/WBP_BaseCrosshair"));
+	BattleCrosshairCursorClass = CrosshairClass.Class;
+
 	// 커서 조준이 카메라 셰이크에 흔들리지 않도록 셰이크 전 시점을 남기는 매니저를 쓴다. ( KAN-944 )
 	PlayerCameraManagerClass = AMetropiaPlayerCameraManager::StaticClass();
 
@@ -101,6 +121,120 @@ void AMetropiaPlayerController::PostInitializeComponents()
 	}
 }
 
+EMouseCursor::Type AMetropiaPlayerController::GetMouseCursor() const
+{
+	// Default는 인벤토리의 드래그 커서와 일반 화살표가 계속 사용한다.
+	return ShouldShowMouseCursor() && IsBattleCrosshairCursorActive()
+		? EMouseCursor::Crosshairs : Super::GetMouseCursor();
+}
+
+bool AMetropiaPlayerController::IsDungeonWorld() const
+{
+	// GameMode 인스턴스가 없는 클라이언트에서도 복제된 클래스 정보로 판정한다.
+	const AGameStateBase* GameState = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+	return IsValid(GameState) && GameState->GameModeClass &&
+		GameState->GameModeClass->IsChildOf(AMetropiaDungeonGameMode::StaticClass());
+}
+
+void AMetropiaPlayerController::InitializeBattleCrosshairCursor()
+{
+	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	if (IsValid(BattleCrosshairCursor) || !IsLocalController() || !IsDungeonWorld() ||
+		!BattleCrosshairCursorClass || !LocalPlayer || !LocalPlayer->ViewportClient)
+	{
+		return;
+	}
+
+	BattleCrosshairCursor = CreateWidget<UMetropiaCrosshairWidget>(this, BattleCrosshairCursorClass);
+	if (IsValid(BattleCrosshairCursor))
+	{
+		SetMouseCursorWidget(EMouseCursor::Crosshairs, BattleCrosshairCursor);
+	}
+}
+
+void AMetropiaPlayerController::PlayerTick(float DeltaTime)
+{
+	Super::PlayerTick(DeltaTime);
+	// 클라이언트의 GameModeClass 복제가 늦는 경우에도 한 번만 생성한다.
+	InitializeBattleCrosshairCursor();
+}
+
+void AMetropiaPlayerController::RefreshBattleCursorOnSlateTick(float DeltaTime)
+{
+	const ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	if (!IsLocalController() || !IsDungeonWorld() || !LocalPlayer || !LocalPlayer->ViewportClient)
+	{
+		return;
+	}
+
+	FSlateApplication& SlateApplication = FSlateApplication::Get();
+	const TSharedPtr<const FSlateUser> SlateUser = LocalPlayer->GetSlateUser();
+	const EMouseCursor::Type DesiredCursor = GetMouseCursor();
+	if (!SlateUser.IsValid() ||
+		(LastQueriedBattleCursor.IsSet() && LastQueriedBattleCursor.GetValue() == DesiredCursor))
+	{
+		return;
+	}
+
+	// 옵션의 UI 전용 포커스가 남으면 뷰포트가 PC 커서 대신 Default를 반환한다.
+	UGameViewportClient* ViewportClient = LocalPlayer->ViewportClient;
+	if (DesiredCursor == EMouseCursor::Crosshairs && SlateApplication.IsActive() &&
+		ViewportClient->Viewport && ViewportClient->Viewport->IsForegroundWindow())
+	{
+		const TSharedPtr<SViewport> ViewportWidget = ViewportClient->GetGameViewportWidget();
+		if (ViewportWidget.IsValid())
+		{
+			SlateApplication.SetUserFocus(SlateUser->GetUserIndex(), ViewportWidget, EFocusCause::SetDirectly);
+		}
+	}
+
+	LastQueriedBattleCursor = DesiredCursor;
+	// UI 배치가 끝난 Slate 틱에서 새 히트 테스트 경로로 재조회한다. 마우스 이동/클릭은 필요 없다.
+	SlateApplication.QueryCursor();
+}
+
+void AMetropiaPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().OnPostTick().Remove(BattleCursorSlateTickHandle);
+	}
+	BattleCursorSlateTickHandle.Reset();
+	LastQueriedBattleCursor.Reset();
+	if (IsValid(BattleCrosshairCursor))
+	{
+		SetMouseCursorWidget(EMouseCursor::Crosshairs, nullptr);
+		BattleCrosshairCursor = nullptr;
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+bool AMetropiaPlayerController::IsBattleCrosshairCursorActive() const
+{
+	if (!IsLocalController() || !IsDungeonWorld() || !IsValid(BattleCrosshairCursor) ||
+		InputState != EMetropiaPlayerControllerState::ECombat || bCinematicInputLocked)
+	{
+		return false;
+	}
+	if (IsValid(PlayerInventoryComponent) && PlayerInventoryComponent->IsMenuOpen())
+	{
+		return false;
+	}
+
+	const AMetropiaHUD* MetropiaHUD = Cast<AMetropiaHUD>(GetHUD());
+	const UBattleMainWidget* BattleWidget = IsValid(MetropiaHUD)
+		? Cast<UBattleMainWidget>(MetropiaHUD->WidgetOverlay) : nullptr;
+	if (!IsValid(BattleWidget) || !BattleWidget->IsInViewport() || !BattleWidget->IsVisible())
+	{
+		return false;
+	}
+
+	const UCommonActivatableWidgetStack* MenuStack = BattleWidget->GetMenuWidgetStack();
+	const UCommonActivatableWidgetStack* GameHUDStack = BattleWidget->GetGameHUDWidgetStack();
+	return !(IsValid(MenuStack) && MenuStack->GetActiveWidget()) &&
+		!(IsValid(GameHUDStack) && GameHUDStack->GetActiveWidget());
+}
+
 void AMetropiaPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
@@ -114,12 +248,20 @@ void AMetropiaPlayerController::BeginPlay()
 
 	bShowMouseCursor = true;
 	DefaultMouseCursor = EMouseCursor::Default;
+	InitializeBattleCrosshairCursor();
 
 	// 인풋 모드 관련 블루프린트에서 설정하던 내용을 여기서 한다
 	FInputModeGameAndUI inputModeData;
 	inputModeData.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	inputModeData.SetHideCursorDuringCapture(false);
 	SetInputMode(inputModeData);
+
+	if (IsLocalController() && FSlateApplication::IsInitialized())
+	{
+		// 옵션이 게임을 일시정지하면 PlayerTick은 생략되므로 Slate 틱에서 전환을 감지한다.
+		BattleCursorSlateTickHandle = FSlateApplication::Get().OnPostTick().AddUObject(
+			this, &ThisClass::RefreshBattleCursorOnSlateTick);
+	}
 
 	TrySubmitLocalPlayerInfo();
 	BindInventoryEquipmentEvents();

@@ -1,4 +1,8 @@
 /*
+* [261105] 후처리 포커스 외곽선을 레벨 시작 때 카메라에 미리 붙임(KAN-1131)
+* @date 2026-11-05
+*/
+/*
 * [261027] 포커스 안내 숨김 전에 애니메이션 정지 및 상태 복원
 * @date 2026-10-27
 */
@@ -14,6 +18,7 @@
 */
 
 #include "MetropiaItemSpawner.h"
+#include "MetropiaCookingCameraPostProcess.h"
 #include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "Metropia/Components/Cooking/MeropiaCookingHeldItemComponent.h"
@@ -69,6 +74,9 @@ void AMetropiaItemSpawner::BeginPlay()
 	// 아이콘은 로컬 시각 요소다. HasAuthority()로 가드하면 클라이언트에서 빈 아이콘이 남는다.
 	RefreshItemIcon();
 	ApplyPromptContent();
+
+	// 포커스 외곽선이 후처리 머티리얼이면 레벨 시작 때 카메라에 미리 붙인다(재료 스포너). ( 261105 : KAN-1131 )
+	MetropiaCookingCameraPostProcess::WarmUp(this, FocusOverlayMaterial);
 }
 
 void AMetropiaItemSpawner::ApplyPromptContent()

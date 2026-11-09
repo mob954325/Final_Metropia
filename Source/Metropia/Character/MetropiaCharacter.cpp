@@ -1,4 +1,6 @@
 /*
+* [261106] 벽에 가려진 정도로 실루엣 밝기를 바꾸는 OccludedSilhouetteComponent 생성
+* @date 2026-11-06
 * [261029] 조준점이 MinAimDistance 원 안이어도 몸이 커서 쪽으로 돌도록 방향 유지를 몸 중심 바로 위(ScreenAimHoldDistance)로 한정
 * @date 2026-10-29
 * [261028] 조준점과 탄 방향 불일치로 고정 조준 기준 변경 취소, 기존 실제 총구 기준 복원
@@ -54,6 +56,7 @@
 #include "Metropia/Components/Character/MetropiaRoutingRangeComponent.h"
 #include "Metropia/Components/Inventory/MetropiaInventoryControllerComponent.h"
 #include "Metropia/Vision/MetropiaVisionVignetteComponent.h"
+#include "Metropia/Vision/MetropiaOccludedSilhouetteComponent.h"
 #include "Metropia/Vision/MetropiaDeathGrayscaleComponent.h"
 #include "Metropia/Vision/MetropiaHitVignetteComponent.h"
 #include "Metropia/Components/Character/MetropiaHitBlurComponent.h"
@@ -172,6 +175,7 @@ AMetropiaCharacter::AMetropiaCharacter()
 	CameraDeadZoneComponent = CreateDefaultSubobject<UMetropiaCameraDeadZoneComponent>("CameraDeadZoneComponent"); // ( 260918 : KAN-723 )
 	RoutingRangeComponent = CreateDefaultSubobject<UMetropiaRoutingRangeComponent>("RoutingRangeComponent");
 	VisionVignetteComponent = CreateDefaultSubobject<UMetropiaVisionVignetteComponent>("VisionVignetteComponent");
+	OccludedSilhouetteComponent = CreateDefaultSubobject<UMetropiaOccludedSilhouetteComponent>("OccludedSilhouetteComponent"); // ( 261106 )
 	DeathGrayscaleComponent = CreateDefaultSubobject<UMetropiaDeathGrayscaleComponent>("DeathGrayscaleComponent");
 	HitVignetteComponent = CreateDefaultSubobject<UMetropiaHitVignetteComponent>("HitVignetteComponent");
 	HitBlurComponent = CreateDefaultSubobject<UMetropiaHitBlurComponent>("HitBlurComponent");

@@ -1,4 +1,8 @@
 ﻿/*
+* [261106] 치트(Alt+J) 체크박스로 일반/고급 그래픽 탭 버튼·Q/E 전환 활성화 제어 (비활성 시 탭 버튼 Collapsed)
+* @date 2026-11-06
+*/
+/*
 * [261104] 체크박스·콤보·슬라이더 호버(UI_Menu_Moving)/누름(UI_Menu_Enter) 효과음 추가
 * @date 2026-11-04
 */
@@ -133,6 +137,8 @@ private:
 	UFUNCTION()
 	void HandleTabGraphicsUnhovered();
 	void RefreshTabLabelColors();
+	// 치트 값에 따라 탭 버튼 2개를 보이거나 Collapsed 처리한다.
+	void ApplyOptionTabSwitchCheat();
 
 	int32 CurrentOptionTab = 0;
 	int32 HoveredOptionTab = INDEX_NONE;

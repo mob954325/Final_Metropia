@@ -1,4 +1,8 @@
 ﻿/*
+* [261106] 치트(Alt+J) 체크박스로 일반/고급 그래픽 탭 버튼·Q/E 전환 활성화 제어 (비활성 시 탭 버튼 Collapsed)
+* @date 2026-11-06
+*/
+/*
 * [261104] 체크박스·콤보·슬라이더 호버(UI_Menu_Moving)/누름(UI_Menu_Enter) 효과음 추가
 * @date 2026-11-04
 */
@@ -48,6 +52,7 @@
 #include "Components/Slider.h"
 #include "Blueprint/WidgetTree.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/Components/Cheat/MetropiaCheatControllerComponent.h"
 
 UMetropiaOptionWidget::UMetropiaOptionWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -119,6 +124,7 @@ void UMetropiaOptionWidget::SetExitButtonVisibility(const ESlateVisibility& InVi
 void UMetropiaOptionWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
+	ApplyOptionTabSwitchCheat();
 	SelectOptionTab(0);
 
 	if (UMetropiaOptionWidgetController* Controller = UMetropiaWidgetFunctionLibrary::GetOptionWidgetControllerComponent(this))
@@ -139,7 +145,8 @@ FReply UMetropiaOptionWidget::NativeOnPreviewKeyDown(const FGeometry& InGeometry
 		if (UWidgetSwitcher* Switcher = Cast<UWidgetSwitcher>(GetWidgetFromName(TEXT("WidgetSwitcher_Options"))))
 		{
 			const FKey Key = InKeyEvent.GetKey();
-			if ((Key == EKeys::Q || Key == EKeys::E) && Switcher->GetNumWidgets() > 0)
+			if ((Key == EKeys::Q || Key == EKeys::E) && Switcher->GetNumWidgets() > 0
+				&& UMetropiaCheatControllerComponent::IsOptionTabSwitchEnabled())
 			{
 				if (!InKeyEvent.IsRepeat())
 					SelectOptionTab(FMath::Clamp(Switcher->GetActiveWidgetIndex() + (Key == EKeys::E ? 1 : -1), 0, Switcher->GetNumWidgets() - 1)); // 양 끝에서 순환하지 않음
@@ -168,6 +175,16 @@ void UMetropiaOptionWidget::SelectOptionTab(int32 Index)
 		CurrentOptionTab = Index;
 		RefreshTabLabelColors();
 	}
+}
+
+void UMetropiaOptionWidget::ApplyOptionTabSwitchCheat()
+{
+	const ESlateVisibility TabVisibility = UMetropiaCheatControllerComponent::IsOptionTabSwitchEnabled()
+		? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+	const TCHAR* TabButtonNames[] = { TEXT("Button_TabGeneral"), TEXT("Button_TabGraphics") };
+	for (const TCHAR* Name : TabButtonNames)
+		if (UWidget* TabButton = GetWidgetFromName(Name))
+			TabButton->SetVisibility(TabVisibility);
 }
 
 void UMetropiaOptionWidget::RefreshTabLabelColors()

@@ -27,6 +27,7 @@
 #include "Metropia/Actor/Environment/MetropiaEnemySpawnerActor.h"
 #include "Metropia/Actor/BattleBoard/MetropiaExitCallButtonActor.h"
 #include "Metropia/Actor/BattleBoard/MetropiaTrainCallButtonActor.h"
+#include "Metropia/Actor/BattleBoard/MetropiaCorridorBase.h"
 #include "Metropia/Actor/Environment/MetropiaTrainArea.h"
 #include "Metropia/Actor/Environment/MetropiaTrainAutoArrivalActor.h"
 #include "LevelSequence.h"
@@ -36,6 +37,7 @@
 #include "MovieSceneObjectBindingID.h"
 #include "Tracks/MovieSceneFloatTrack.h"
 #include "Sections/MovieSceneFloatSection.h"
+#include "Components/BoxComponent.h"
 #include "Components/TimelineComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -1607,6 +1609,129 @@ bool FTrainAreaIgnorePlayerTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("Initially ignored occupancy"), Train->bInsideTrain);
 		TestFalse(TEXT("Initially no boarding timer"), Fixture.World->GetTimerManager().IsTimerActive(Train->BackEntryTimer));
 		TestFalse(TEXT("Initially no alighting timer"), Fixture.World->GetTimerManager().IsTimerActive(Train->FrontEntryTimer));
+	}
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrainAreaCarryPassengerTest,
+	"Metropia.TrainArea.CarryPassengers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTrainAreaCarryPassengerTest::RunTest(const FString& Parameters)
+{
+	FMetropiaEnemySpawnerTestWorld Fixture;
+
+	APlayerController* Controller = Fixture.World->SpawnActor<APlayerController>();
+	Fixture.World->AddController(Controller);
+	Controller->PlayerState = Fixture.World->SpawnActor<APlayerState>();
+	Controller->Possess(Fixture.Player);
+	if (!TestTrue(TEXT("Player pawn is player controlled"), Fixture.Player->IsPlayerControlled())) return false;
+
+	const FVector Step(400.f, 0.f, 0.f);
+
+	// 열차 안(점유 볼륨 안)에 있는 플레이어는 열차와 같은 이동량만큼 함께 옮겨진다.
+	{
+		const FVector TrainLocation(1000.f, 0.f, 100.f);
+		Fixture.Player->SetActorLocation(TrainLocation);
+		AMetropiaTrainArea* Train = Fixture.World->SpawnActor<AMetropiaTrainArea>(TrainLocation, FRotator::ZeroRotator);
+
+		Train->MoveWithPassengers(TrainLocation + Step);
+		TestTrue(TEXT("Train moves"), Train->GetActorLocation().Equals(TrainLocation + Step, 0.1f));
+		TestTrue(TEXT("Passenger inside is carried by the same delta"), Fixture.Player->GetActorLocation().Equals(TrainLocation + Step, 0.1f));
+	}
+
+	// 열차 밖에 있는 플레이어는 옮기지 않는다.
+	{
+		const FVector TrainLocation(50000.f, 0.f, 100.f);
+		const FVector PlayerLocation(0.f, 0.f, 100.f);
+		Fixture.Player->SetActorLocation(PlayerLocation);
+		AMetropiaTrainArea* Train = Fixture.World->SpawnActor<AMetropiaTrainArea>(TrainLocation, FRotator::ZeroRotator);
+
+		Train->MoveWithPassengers(TrainLocation + Step);
+		TestTrue(TEXT("Train moves"), Train->GetActorLocation().Equals(TrainLocation + Step, 0.1f));
+		TestTrue(TEXT("Passenger outside stays"), Fixture.Player->GetActorLocation().Equals(PlayerLocation, 0.1f));
+	}
+
+	// bCarryPassengers를 끄면 안에 있어도 옮기지 않는다.
+	{
+		const FVector TrainLocation(100000.f, 0.f, 100.f);
+		Fixture.Player->SetActorLocation(TrainLocation);
+		AMetropiaTrainArea* Train = Fixture.World->SpawnActor<AMetropiaTrainArea>(TrainLocation, FRotator::ZeroRotator);
+		Train->bCarryPassengers = false;
+
+		Train->MoveWithPassengers(TrainLocation + Step);
+		TestTrue(TEXT("Passenger stays when carrying is off"), Fixture.Player->GetActorLocation().Equals(TrainLocation, 0.1f));
+	}
+
+	// 열차 바닥에 Base로 걸린 플레이어는 같이 옮긴 뒤 이동 컴포넌트가 Base 이동량을 한 번 더 적용하지 않는다.
+	{
+		const FVector TrainLocation(150000.f, 0.f, 100.f);
+		Fixture.Player->SetActorLocation(TrainLocation);
+		AMetropiaTrainArea* Train = Fixture.World->SpawnActor<AMetropiaTrainArea>(TrainLocation, FRotator::ZeroRotator);
+		UCharacterMovementComponent* Movement = Fixture.Player->GetCharacterMovement();
+		if (!TestNotNull(TEXT("Player has movement"), Movement)) return false;
+		Fixture.Player->SetBase(Train->GetWalkableCollider());
+		if (!TestTrue(TEXT("Player is based on the train floor"), Fixture.Player->GetMovementBase() == Train->GetWalkableCollider())) return false;
+
+		Train->MoveWithPassengers(TrainLocation + Step);
+		Movement->UpdateBasedMovement(0.016f);
+		TestTrue(TEXT("Based movement is not applied twice"), Fixture.Player->GetActorLocation().Equals(TrainLocation + Step, 0.1f));
+	}
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCorridorBaseAttachmentTest,
+	"Metropia.TrainArea.CorridorAttachment",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCorridorBaseAttachmentTest::RunTest(const FString& Parameters)
+{
+	FMetropiaEnemySpawnerTestWorld Fixture;
+	FHitResult Hit;
+
+	// 캐릭터가 아닌 액터는 점유 볼륨에 들어오면 붙고, 벗어나면 떨어지며 월드 위치는 그대로다.
+	{
+		AMetropiaCorridorBase* Corridor = Fixture.World->SpawnActor<AMetropiaCorridorBase>(FVector(1000.f, 0.f, 100.f), FRotator::ZeroRotator);
+		ATargetPoint* Prop = Fixture.World->SpawnActor<ATargetPoint>(FVector(5000.f, 0.f, 100.f), FRotator::ZeroRotator);
+
+		Corridor->OnActorTriggerBeginOverlap(nullptr, Prop, nullptr, 0, false, Hit);
+		TestTrue(TEXT("Prop is attached on begin"), Prop->GetAttachParentActor() == Corridor);
+		TestTrue(TEXT("Prop is tracked as overlapping"), Corridor->GetOverlappingCharacterCount() == 1);
+
+		Corridor->OnActorTriggerBeginOverlap(nullptr, Prop, nullptr, 0, false, Hit); // 같은 액터의 다른 컴포넌트가 겹친 경우
+		TestTrue(TEXT("Second component overlap does not duplicate"), Corridor->GetOverlappingCharacterCount() == 1);
+
+		Corridor->SetActorLocation(FVector(3000.f, 0.f, 100.f));
+		const FVector PropLocationBeforeEnd = Prop->GetActorLocation();
+		Corridor->OnActorTriggerEndOverlap(nullptr, Prop, nullptr, 0);
+		TestTrue(TEXT("Prop is detached on end"), Prop->GetAttachParentActor() == nullptr);
+		TestTrue(TEXT("Detach keeps the world location"), Prop->GetActorLocation().Equals(PropLocationBeforeEnd, 0.1f));
+		TestEqual(TEXT("Prop is no longer tracked"), Corridor->GetOverlappingCharacterCount(), 0);
+	}
+
+	// 이미 이 복도의 자식인 액터(BP_Train 아래 창문 등)는 들어와도 다시 붙이지 않고, 나가도 떼지 않는다.
+	{
+		AMetropiaCorridorBase* Corridor = Fixture.World->SpawnActor<AMetropiaCorridorBase>(FVector(20000.f, 0.f, 100.f), FRotator::ZeroRotator);
+		ATargetPoint* Child = Fixture.World->SpawnActor<ATargetPoint>(FVector(20000.f, 0.f, 100.f), FRotator::ZeroRotator);
+		Child->AttachToActor(Corridor, FAttachmentTransformRules::KeepWorldTransform);
+
+		Corridor->OnActorTriggerBeginOverlap(nullptr, Child, nullptr, 0, false, Hit);
+		Corridor->OnActorTriggerEndOverlap(nullptr, Child, nullptr, 0);
+		TestTrue(TEXT("Original child stays attached"), Child->GetAttachParentActor() == Corridor);
+	}
+
+	// 복도가 붙인 것이 아니라 다른 곳이 부모를 바꾼 액터는 건드리지 않는다.
+	{
+		AMetropiaCorridorBase* Corridor = Fixture.World->SpawnActor<AMetropiaCorridorBase>(FVector(40000.f, 0.f, 100.f), FRotator::ZeroRotator);
+		AMetropiaCorridorBase* OtherParent = Fixture.World->SpawnActor<AMetropiaCorridorBase>(FVector(45000.f, 0.f, 100.f), FRotator::ZeroRotator);
+		ATargetPoint* Prop = Fixture.World->SpawnActor<ATargetPoint>(FVector(60000.f, 0.f, 100.f), FRotator::ZeroRotator);
+
+		Corridor->OnActorTriggerBeginOverlap(nullptr, Prop, nullptr, 0, false, Hit);
+		Prop->AttachToActor(OtherParent, FAttachmentTransformRules::KeepWorldTransform); // 예: 다른 열차나 플레이어가 집음
+		Corridor->OnActorTriggerEndOverlap(nullptr, Prop, nullptr, 0);
+		TestTrue(TEXT("Actor re-parented elsewhere is left alone"), Prop->GetAttachParentActor() == OtherParent);
 	}
 	return true;
 }

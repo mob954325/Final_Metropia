@@ -1,4 +1,20 @@
 /*
+* [261104] 열차 도착 안내도 그라데이션 배경과 문구/효과 DT를 사용하는 공통 경로로 통일
+* @date 2026-11-04
+*/
+/*
+* [261104] 열차 호출 경고를 기존 알림 위젯으로 복구하여 문구와 효과 DT를 함께 적용
+* @date 2026-11-04
+*/
+/*
+* [261104] 열차 대기 안내 박스에 DT 호출 경고 문구를 표시하고 중복 경고 생성 제거
+* @date 2026-11-04
+*/
+/*
+* [261104] 호출 경고 문구를 액터 위치 대신 화면 중앙 위쪽에 고정
+* @date 2026-11-04
+*/
+/*
 * [261029] 자동 도착 액터(AutoArrival)를 지정하면 호출과 동시에 몬스터 열차를 움직이고, 웨이브와 열차 몬스터를 모두 처치해야 TargetTrain이 도착
 * [261029] TargetTrain 도착 시점에 스크린도어를 여는 옵션(bOpenScreenDoorOnArrival) 추가
 * [261026] 열차 진입 안내를 월드 알림 대신 탈출 타이머 박스에 표시, 호출 대기 문구 추가(KAN-1057)
@@ -127,8 +143,6 @@ bool AMetropiaTrainCallButtonActor::TryWorldInteract_Implementation(AActor* Inte
 
 		if (!bWaveCompleted)
 		{
-			UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(this,
-				UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, CallWarningTextRow), CallWarningEffectRow);
 			ShowTrainWaitingMessage(Interactor);
 			StartWaitingSequence();
 		}
@@ -371,35 +385,19 @@ UMetropiaEscapeTimerWidget* AMetropiaTrainCallButtonActor::CreateEscapeTimer(AAc
 	return EscapeTimerWidget;
 }
 
-void AMetropiaTrainCallButtonActor::ShowTrainWaitingMessage(AActor* Interactor)
+void AMetropiaTrainCallButtonActor::ShowTrainWaitingMessage(AActor*)
 {
-	if (UMetropiaEscapeTimerWidget* Widget = CreateEscapeTimer(Interactor))
-	{
-		Widget->StartMessage(NSLOCTEXT("MetropiaTrainCall", "Waiting", "지하철이 오고 있습니다"));
-	}
+	const FText WarningText = UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(
+		this, CallWarningTextRow);
+	UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(
+		this, WarningText, CallWarningEffectRow, true);
 }
 
-void AMetropiaTrainCallButtonActor::ShowTrainReadyMessage(AActor* Interactor)
+void AMetropiaTrainCallButtonActor::ShowTrainReadyMessage(AActor*)
 {
-	// 박스가 이미 닫혔거나 처음부터 없으면(웨이브 없이 바로 오는 호출 등) 로컬 플레이어 화면에 새로 띄운다.
-	FText ReadyText = UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, TrainReadyTextRow);
-	if (ReadyText.IsEmpty())
-	{
-		ReadyText = NSLOCTEXT("MetropiaTrainCall", "Ready", "열차가 들어오고 있습니다");
-	}
-	UMetropiaEscapeTimerWidget* Widget = IsValid(EscapeTimerWidget) && EscapeTimerWidget->IsInViewport()
-		? EscapeTimerWidget.Get() : nullptr;
-	if (!Widget)
-	{
-		// 새 박스는 숫자 줄부터 숨겨야 도착 표시가 "00 : 00 : 00"과 함께 뜨지 않는다.
-		Widget = CreateEscapeTimer(Interactor);
-		if (!IsValid(Widget))
-		{
-			return;
-		}
-		Widget->StartMessage(ReadyText);
-	}
-	Widget->ShowArrivalMessage(ReadyText);
+	const FText ReadyText = UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, TrainReadyTextRow);
+	UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(
+		this, ReadyText, TrainReadyEffectRow, true);
 }
 
 void AMetropiaTrainCallButtonActor::RemoveEscapeTimer()

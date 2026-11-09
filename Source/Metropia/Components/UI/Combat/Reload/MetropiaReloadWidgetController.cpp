@@ -1,4 +1,6 @@
 /*
+* [261105] HUD 대신 컨트롤러 소유 크로스헤어 커서에 장전 연출 연결
+* @date 2026-11-05
 * [260812] 장전 위젯 컨트롤러 컴포넌트 작성: State.Reloading 태그 구독
 * [260812] 장전 시작/종료에 맞춘 조준선 아트 교체와 복원 추가
 * [260812] 남은 시간 비율(1→0) 계산을 이 컨트롤러가 직접 하도록 추가
@@ -16,7 +18,7 @@
 #include "Metropia/AbilitySystem/Ability/MetropiaReloadAbility.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
-#include "Metropia/UI/Battle/BattleMainWidget.h"
+#include "Metropia/Player/MetropiaPlayerController.h"
 #include "Metropia/UI/Battle/Crosshair/MetropiaCrosshairWidget.h"
 #include "Metropia/UI/Common/ThrottleBar/MetropiaThrottleBarWidget.h"
 
@@ -162,8 +164,8 @@ void UMetropiaReloadWidgetController::OnReloadingTagChanged(const FGameplayTag T
 
 UMetropiaCrosshairWidget* UMetropiaReloadWidgetController::GetCrosshairWidget()
 {
-	const UBattleMainWidget* BattleMainWidget = UMetropiaBlueprintFunctionLibrary::GetBattleMainWidget(this);
-	return IsValid(BattleMainWidget) ? BattleMainWidget->WBP_Crosshair.Get() : nullptr;
+	const AMetropiaPlayerController* PlayerController = Cast<AMetropiaPlayerController>(GetOwningPlayerController());
+	return IsValid(PlayerController) ? PlayerController->GetBattleCrosshairCursor() : nullptr;
 }
 
 void UMetropiaReloadWidgetController::BeginReloadDisplay()

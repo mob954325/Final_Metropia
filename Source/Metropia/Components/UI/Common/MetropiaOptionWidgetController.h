@@ -3,6 +3,10 @@
 * @date 2026-11-02
 */
 /*
+* [261105] 출력 모니터 선택 및 전체화면 모니터 이동 지원
+* @date 2026-11-05
+*/
+/*
 * [261030] 고급 그래픽 옵션 및 일반/고급 탭 연결
 * @date 2026-10-30
 */
@@ -55,6 +59,7 @@ class UMetropiaOptionWidget;
 class UTextBlock;
 class UWorld;
 class UMetropiaSystemDialogWidget;
+struct FMonitorInfo;
 
 UCLASS()
 class METROPIA_API UMetropiaOptionWidgetController : public UActorComponent
@@ -110,6 +115,11 @@ private:
 	void BindOptionWidgetEvents();
 	void UnbindOptionWidgetEvents();
 	void InitResolutionComboBox();
+	void InitMonitorComboBox();
+	FString GetCurrentMonitorId() const;
+	bool GetSelectedMonitor(FMonitorInfo& OutMonitor) const;
+	bool MoveToSelectedMonitor(const FIntPoint& Resolution);
+	UFUNCTION() void HandleMonitorSelectionChanged(FString Item, ESelectInfo::Type Type);
 	void InitGraphicsOptions();
 	int32 GetSelectedAntiAliasingMethod() const;
 	void UnbindGraphicsEvents();
@@ -167,6 +177,8 @@ private:
 
 	TWeakObjectPtr<UMetropiaOptionWidget> OptionWidget;
 	TWeakObjectPtr<UComboBoxString> OptionResolutionComboBox;
+	TWeakObjectPtr<UComboBoxString> OptionMonitorComboBox;
+	TArray<FString> MonitorIds;
 	TWeakObjectPtr<UCheckBox> OptionFullScreenCheckBox;
 	TWeakObjectPtr<UAnalogSlider> OptionVolumeSlider;
 	TWeakObjectPtr<UTextBlock> OptionVolumeText;

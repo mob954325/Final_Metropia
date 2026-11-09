@@ -1,4 +1,8 @@
 /*
+* [261105] Slate 틱에서 커서 전환을 감지해 재조회하고 전투 복귀 시 포커스 복원
+* [261105] 크로스헤어 인스턴스 소유 및 소프트웨어 커서 등록으로 전환
+* [261105] 던전 전투와 UI 상태에 따른 크로스헤어 커서 표시 판정 추가
+* @date 2026-11-05
 * [261102] Cinematic 입력 상태와 SetCinematicInputLocked 추가
 * @date 2026-11-02
 * [261008] Nakama 로그인·UID 등록 기능 제거
@@ -43,6 +47,7 @@ class UMetropiaCheatControllerComponent;
 class UMetropiaReloadWidgetController;
 class UMetropiaCombatSystemWidgetController;
 class UCombatDeathEffectController;
+class UMetropiaCrosshairWidget;
 
 UENUM(BlueprintType)
 enum class EMetropiaPlayerControllerState : uint8
@@ -61,6 +66,12 @@ class METROPIA_API AMetropiaPlayerController : public APlayerController
 	GENERATED_BODY()
 
 public:
+	virtual EMouseCursor::Type GetMouseCursor() const override;
+	bool IsBattleCrosshairCursorActive() const;
+
+	UFUNCTION(BlueprintPure, Category="UI|Crosshair")
+	UMetropiaCrosshairWidget* GetBattleCrosshairCursor() const { return BattleCrosshairCursor; }
+
 	UPROPERTY(BlueprintAssignable)
 	FOnLocalPlayerStateReadySignature OnLocalPlayerStateReady;
 
@@ -106,6 +117,8 @@ protected:
 	
 	//인풋 제어 및 마우스 제어
 	virtual void BeginPlay() override;
+	virtual void PlayerTick(float DeltaTime) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnRep_PlayerState() override;
 	virtual void SetupInputComponent() override;
@@ -114,6 +127,18 @@ protected:
 	TObjectPtr<UDataTable> ItemCatalog;
 	
 private:
+	bool IsDungeonWorld() const;
+	void InitializeBattleCrosshairCursor();
+	void RefreshBattleCursorOnSlateTick(float DeltaTime);
+	FDelegateHandle BattleCursorSlateTickHandle;
+	TOptional<EMouseCursor::Type> LastQueriedBattleCursor;
+
+	UPROPERTY(EditDefaultsOnly, Category="UI|Crosshair")
+	TSubclassOf<UMetropiaCrosshairWidget> BattleCrosshairCursorClass;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMetropiaCrosshairWidget> BattleCrosshairCursor;
+
 	// Pressed, Held, Released를 미리 바인딩 해놓고 코드를 짜기
 	UPROPERTY(EditAnywhere, Category="Input")
 	TObjectPtr<UInputMappingContext> CombatInputContext;

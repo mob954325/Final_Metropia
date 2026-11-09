@@ -1,4 +1,8 @@
 /*
+* [261104] ScreenOffset은 화면 고정 안내의 WBP 배치 기준 이동에도 적용
+* @date 2026-11-04
+*/
+/*
 * [261006] 상호작용 알림의 문구를 제외한 DT 효과 프리셋 정의
 * [261006] 알림 문구 DT 행 구조체 추가
 * [261006] LocalWorldOffset 원점에 아이콘 컴포넌트 기준점이 적용됨을 주석에 추가
@@ -60,6 +64,7 @@ struct METROPIA_API FMetropiaInteractionNoticeEffectRow : public FTableRowBase
 
 	// 기존 상호작용 UI의 화면 오프셋에 추가한다. Y 음수는 위쪽. UMG DPI 좌표.
 	// [261006 변경] InteractionBar 기준은 제거됨. 부모 액터의 화면 투영 위치에 더해지는 오프셋이다.
+	// [261104] 화면 고정 안내는 WBP의 상단 중앙 배치를 기준으로 배경과 글자를 함께 이동한다. X 양수는 오른쪽, Y 양수는 아래쪽이다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Notice")
 	FVector2D ScreenOffset = FVector2D(0.f, -100.f);
 };

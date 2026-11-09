@@ -23,6 +23,7 @@
 #include "Metropia/UI/Battle/Damage/BattleDamageWidget.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/Controller.h"
+#include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "VisualLogger/VisualLogger.h"
 
@@ -60,6 +61,47 @@ namespace MetropiaAttributeSetSound
 			Props.TargetAvatarActor,
 			SoundId,
 			FVector::ZeroVector);
+	}
+
+	// 적 사망음을 다시 재생하기까지의 최소 간격 (초). 광역기로 여러 마리가 한꺼번에 죽을 때 소리가 겹치지 않게 한다.
+	static constexpr double EnemyDieSoundMinInterval = 0.12;
+
+	// 마지막으로 적 사망음을 재생한 월드 시간. 한 번도 재생하지 않았으면 매우 작은 값이다.
+	static double LastEnemyDieSoundTime = -DBL_MAX;
+
+	static void PlayEnemyDieSFX(const FEffectProperties& Props)
+	{
+		if (!IsValid(Props.TargetAvatarActor))
+		{
+			return;
+		}
+
+		const UWorld* World = Props.TargetAvatarActor->GetWorld();
+		if (!World)
+		{
+			return;
+		}
+
+		// PIE를 다시 시작하면 월드 시간이 0부터 시작하므로, 시간이 거꾸로 갔으면 이전 세션의 값을 버린다.
+		const double Now = World->GetTimeSeconds();
+		if (Now < LastEnemyDieSoundTime)
+		{
+			LastEnemyDieSoundTime = -DBL_MAX;
+		}
+
+		if (Now - LastEnemyDieSoundTime < EnemyDieSoundMinInterval)
+		{
+			return;
+		}
+
+		// 데디케이티드 서버에서는 PlayEnemySFX가 재생하지 않으므로 시각도 갱신하지 않는다.
+		if (Props.TargetAvatarActor->GetNetMode() == NM_DedicatedServer)
+		{
+			return;
+		}
+
+		LastEnemyDieSoundTime = Now;
+		PlayEnemySFX(Props, EnemyDieSoundId);
 	}
 
 	static void PlayPlayerHitSFX(const FEffectProperties& Props)
@@ -267,7 +309,7 @@ void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props,
 		{
 			if (MetropiaAttributeSetSound::IsEnemyTarget(Props))
 			{
-				MetropiaAttributeSetSound::PlayEnemySFX(Props, MetropiaAttributeSetSound::EnemyDieSoundId);
+				MetropiaAttributeSetSound::PlayEnemyDieSFX(Props);
 			}
 
 			UE_VLOG_UELOG(Props.TargetAvatarActor, LogMetropiaCombat, Log, TEXT("%s 죽었습니다."), *GetNameSafe(Props.TargetAvatarActor));

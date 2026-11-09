@@ -1,4 +1,6 @@
 /*
+* [261105] 게임 이벤트를 퀘스트 플로우에 전달하는 NotifyQuestFlowEvent 추가
+* @date 2026-11-05
 * [261023] SetQuestFinished의 적용 대상을 수동 완료 타입으로 안내
 * [261001] 퀘스트 발급·달성 카운트 조작용 정적 함수 라이브러리 추가
 * [261015] COUNT 전용 조작 안내 및 트리거 도달 알림 추가
@@ -67,6 +69,10 @@ public:
 	// 활성 MANUAL(수동) 퀘스트를 완료(true)/미완료(false)로 설정한다. 반환값은 요청 처리 성공 여부다.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
 	static bool SetQuestFinished(const UObject* WorldContextObject, FName QuestId, bool bFinished);
+
+	// 완료 대상과 소유금 분기는 DA_QuestFlow의 이벤트 설정으로 결정한다.
+	UFUNCTION(BlueprintCallable, Category="Metropia|Quest|Flow", meta=(WorldContext="WorldContextObject"))
+	static void NotifyQuestFlowEvent(const UObject* WorldContextObject, EMetropiaQuestFlowEvent Event);
 
 	// 플레이어가 도달한 트리거 고유명을 전달한다. 새로 완료한 퀘스트 개수를 반환한다.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))

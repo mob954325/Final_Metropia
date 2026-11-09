@@ -1,5 +1,7 @@
 /**
  * [261026] 열차 창문 파괴 관리 컴포넌트 추가
+ * [261105] 도착 후 열차 유리와 창문 판을 모두 끄는 HideAllGlass 추가 (KAN-1134)
+ * [261106] 창문이 깨질 때 SFX 재생 추가 (연속 재생은 MinBreakSoundInterval로 제한)
  */
 
 #pragma once
@@ -48,6 +50,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "TrainWindow")
 	void PrepareGlass();
 
+	/**
+	 * 열차 메시의 유리를 투명으로 바꾸고 창문 액터의 온전한 판도 숨긴다. 깨진 파편은 건드리지 않는다.
+	 * 승강장에 도착하면 호출한다. 열차 유리와 스크린도어가 모두 반투명이라, 유리가 스크린도어보다 앞에 그려져
+	 * 스크린도어 너머 창이 비쳐 보이는 문제가 있다. ( 261105 : KAN-1134 )
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TrainWindow")
+	void HideAllGlass();
+
 	/** 지정한 충돌 지점과 방향(월드, 바깥 -> 안쪽)으로 창문 하나를 깨뜨린다. 몬스터가 부딪힌 위치를 그대로 쓸 때 사용한다. */
 	void BreakWindowAt(AMetropiaTrainWindow* Window, const FVector& WorldImpactPoint, const FVector& WorldImpactDir, float Strength);
 
@@ -87,6 +97,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow")
 	FVector2D ImpactScatter = FVector2D(30.0, 20.0);
 
+	/** 창문 깨짐 소리를 다시 재생하기까지의 최소 간격 (초). 여러 창이 연달아 깨질 때 소리가 겹치지 않게 한다. 0이면 매번 재생한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainWindow|Audio", meta = (ClampMin = "0.0", Units = "s"))
+	float MinBreakSoundInterval = 0.15f;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -97,6 +111,12 @@ private:
 	bool IsHiddenTarget(const UMaterialInterface* Material, const TArray<const UMaterialInterface*>& Targets) const;
 	void BreakWindow(AMetropiaTrainWindow* Window);
 	void BreakNextPending();
+
+	// 창문 깨짐 SFX를 재생한다. 마지막 재생 후 MinBreakSoundInterval이 지나지 않았으면 건너뛴다.
+	void PlayBreakSound();
+
+	// 마지막으로 깨짐 SFX를 재생한 월드 시간. 한 번도 재생하지 않았으면 매우 작은 값이다.
+	double LastBreakSoundTime = -DBL_MAX;
 
 	TArray<TWeakObjectPtr<AMetropiaTrainWindow>> Windows;
 

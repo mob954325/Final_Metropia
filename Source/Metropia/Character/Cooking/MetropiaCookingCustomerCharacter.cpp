@@ -1,4 +1,6 @@
 /*
+* [261106] 인내심 만료 시(테이블·대기열 공통) 화난 이모트와 함께 SFX_CustomerPatienceOut 재생
+* [261106] 테이블 도착 시 주문 표시와 함께 SFX_CustomerOrder 재생
 * [261030] 반응 재생 배율을 PlayReaction과 퇴장 대기 시간에 반영, 테이블 점유 해제를 반응이 끝나는 시점으로 이동(ReleaseTableSlot)
 * @date 2026-10-30
 */
@@ -60,6 +62,8 @@
 #include "Metropia/Animation/MetropiaCookingCustomerAnimInstance.h"
 #include "Metropia/Components/Character/MetropiaFootstepDustComponent.h"
 #include "Metropia/GameInstance/MetropiaBlueprintFunctionLibrary.h"
+#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
+#include "Metropia/Audio/MetropiaCookingSoundIds.h"
 #include "Metropia/UI/Cooking/WorldIconWidget.h"
 #include "Metropia/UI/Cooking/CustomerOrderWidget.h"
 #include "Metropia/UI/Cooking/OrderInteractionController.h"
@@ -609,6 +613,9 @@ void AMetropiaCookingCustomerCharacter::OnReachedTable()
 			OrderWidget->ShowOrder();
 		}
 	}
+
+	// 주문이 표시되는 시점의 사운드. 입장음(SFX_CustomerArrive)은 스포너가 따로 재생한다.
+	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CustomerOrder, FVector::ZeroVector);
 	OnCustomerReachedTableSignature.Broadcast(this, Order);
 	
 	AssignedTable->OnCustomerReached();
@@ -631,6 +638,8 @@ void AMetropiaCookingCustomerCharacter::OnPatienceExpired()
 	UE_LOG(LogTemp, Warning, TEXT("Patience Timer is Expired"));
 
 	ShowEmote(EMetropiaCookingEmote::Angry);
+	// 테이블에 앉은 손님과 대기열 손님 모두 화난 이모트와 함께 소리를 낸다.
+	UMetropiaSoundFunctionLibrary::PlaySFX(this, MetropiaCookingSoundIds::SFX_CustomerPatienceOut, FVector::ZeroVector);
 	SetState(EMetropiaCookingCustomerState::Leaving);
 
 	// AssignedTable은 TWeakObjectPtr다. 테이블이 먼저 파괴된 경우 역참조하면 크래시한다.

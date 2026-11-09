@@ -11,6 +11,7 @@
 #include "MetropiaHealthPotionAbility.generated.h"
 
 class UInv_InventoryItem;
+class USkeletalMeshComponent;
 
 UCLASS()
 class METROPIA_API UMetropiaHealthPotionAbility : public UMetropiaGameplayAbility
@@ -52,6 +53,11 @@ private:
 	void UpdateHealthPotionProcessHUD();
 	void StopHealthPotionProcessHUD(bool bHideWidget);
 
+	// 마시는 동안 손에 든 무기(권총 등)를 안 보이게 했다가, 어빌리티가 끝나면(완료·취소 모두) 다시 보이게 한다. ( 261104 : 음료 마시기 )
+	void HideWeaponWhileDrinking();
+	void RestoreWeaponAfterDrinking();
+
+	TWeakObjectPtr<USkeletalMeshComponent> HiddenWeaponMeshComponent;
 	TWeakObjectPtr<UInv_InventoryItem> PendingHealthPotionItem;
 	bool bHealthPotionAppliedForCurrentActivation = false;
 	FTimerHandle HealthPotionProcessTimerHandle;

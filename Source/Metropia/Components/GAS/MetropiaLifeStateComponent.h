@@ -34,6 +34,9 @@ public:
 	// 플레이어가 사망 연출 시퀀스의 사망 애니메이션으로 쓰러질 때 Die() 전에 끈다. 적은 그대로 래그돌이다.
 	void SetMeshRagdollOnDeath(bool bInRagdoll) { bMeshRagdollOnDeath = bInRagdoll; }
 
+	// 죽을 때 SetLifeSpan으로 액터를 제거하는지. 적이 디졸브 길이에 맞춰 제거 시점을 다시 잡을 때 확인한다.
+	bool IsDestroyOnDead() const { return bIsDestroyOnDead; }
+
 	// 풀에서 다시 꺼낸 적을 살아있는 상태로 되돌린다. 사망 처리 플래그만 푼다. 물리/충돌 복원은 적 쪽이 한다. ( 261022 )
 	void ResetForReuse();
 

@@ -1,4 +1,6 @@
 /*
+* [261105] 상호작용 시작 시 활성 목록을 기준으로 성공한 대상 ID의 INTERACT 퀘스트 완료
+* @date 2026-11-05
 * [261103] 진행 중인 퀘스트를 모두 비우는 ResetQuestProgress 추가
 * [261023] 수동 완료 타입으로 외부 완료 API 적용 대상 변경
 * [261001] 퀘스트 발급·달성 카운트 관리 서브시스템 추가
@@ -105,6 +107,9 @@ public:
 	// 트리거 고유명이 일치하는 활성 도달 퀘스트를 완료하고, 새로 완료한 개수를 반환한다.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest")
 	int32 NotifyQuestTriggerReached(FName TriggerId);
+
+	// 성공한 상호작용의 ID와 실행 직전 활성 목록을 전달한다. 실행 중 새로 발급된 퀘스트에는 소급하지 않는다.
+	int32 NotifyQuestInteractionSucceeded(FName InteractionId, const TArray<FMetropiaActiveQuest>& EligibleQuests);
 
 	// 진행 목록에서 퀘스트를 제거한다. 진행 중이 아니면 거짓.
 	// [261015] 완료 후 3초 대기 중에는 플로우 서브시스템만 제거할 수 있다.

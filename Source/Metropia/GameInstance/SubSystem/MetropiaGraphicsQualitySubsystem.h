@@ -1,4 +1,8 @@
 ﻿/*
+* [261106] 테두리 없는 전체화면에서 해상도 배율 × 고급 렌더 해상도로 최종 내부 해상도 결정
+* @date 2026-11-06
+*/
+/*
 * [261102] 시야거리·식생 제거, AA 방식 선택 및 아이콘 탭 지원
 * @date 2026-11-02
 */
@@ -28,6 +32,7 @@
  *		외장 GPU에서는 아무것도 바꾸지 않는다(기본 화면 유지). 저장하지 않고 실행할 때마다 판단하므로,
  *		GPU가 둘인 노트북에서 외장 GPU로 켜면 원래 화질이 나온다.
  *		끄려면 Metropia.Graphics.AutoIntegratedPreset 0.
+ * @note 해상도 배율 × 고급 렌더 해상도 곱셈은 GPU 종류와 관계없이 항상 적용한다.
  */
 UCLASS()
 class METROPIA_API UMetropiaGraphicsQualitySubsystem : public UGameInstanceSubsystem
@@ -48,6 +53,13 @@ public:
 	// 화면 크기에서 내부 해상도 비율(%). 픽셀 수를 약 960x540로 맞추고, 50~100%로 자른다. 월드 없이 테스트한다.
 	static float ComputeIntegratedScreenPercentage(int32 ViewportWidth, int32 ViewportHeight);
 
+	// 해상도 옵션으로 정해지는 렌더 배율(0~1). 선택 해상도 픽셀 수 / 실제 화면 픽셀 수의 제곱근이며, 선택 해상도가 화면 이상이면 1.
+	static float ComputeResolutionRenderScale(const FIntPoint& SelectedResolution, const FIntPoint& ViewportSize);
+
+	/* @Briefs 고급 옵션 렌더 해상도 × 해상도 배율을 r.ScreenPercentage에 넣는다
+	 * @Details 두 값은 별개로 저장한다. 고급 옵션 값은 게임 사용자 설정(sg.ResolutionQuality)에 그대로 두고, 곱한 결과만 화면 비율에 쓴다. */
+	static void ApplyCombinedScreenPercentage();
+
 	// 지금 내장 그래픽 프리셋이 적용돼 있는지.
 	UFUNCTION(BlueprintPure, Category="Metropia|Graphics")
 	bool IsIntegratedPresetActive() const { return bPresetActive; }
@@ -56,6 +68,8 @@ private:
 	void ApplyIntegratedPreset();
 	bool TickScreenPercentage(float DeltaTime);
 	void ApplyScreenPercentage(int32 Width, int32 Height) const;
+	// 게임 뷰포트 크기와 렌더 기준 해상도. 테두리 없는 전체화면이면 기준은 옵션의 선택 해상도, 그 외에는 뷰포트 크기다.
+	static bool GetGameViewportResolution(FIntPoint& OutViewportSize, FIntPoint& OutRenderResolution);
 
 	bool bPresetActive = false;
 	FTSTicker::FDelegateHandle ScreenPercentageTickerHandle;

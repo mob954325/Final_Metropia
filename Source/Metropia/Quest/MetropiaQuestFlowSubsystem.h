@@ -1,4 +1,6 @@
 /*
+* [261105] 플로우 에셋의 이벤트 설정으로 활성 퀘스트 완료 처리
+* @date 2026-11-05
 * [261103] 카테고리별 진행 상태를 처음으로 되돌리는 ResetFlow 추가
 * [261015] 레벨별 자동 발급·완료 3초 유지·금액 반복 분기 플로우 추가
 * [261015] 지정 레벨 진입 시 퀘스트 무조건 재발급 추가
@@ -59,6 +61,10 @@ public:
 
 	// [261103] 새 게임 시작 시 두 카테고리의 진행 상태와 완료 대기 타이머를 처음으로 되돌린다. 퀘스트 목록은 QuestSubsystem이 따로 비운다.
 	void ResetFlow();
+
+	// 알림 시점의 활성 퀘스트만 처리한다. 완료 이후의 금액 분기와 유지 연출은 기존 경로를 사용한다.
+	UFUNCTION(BlueprintCallable, Category="Metropia|Quest|Flow")
+	void NotifyFlowEvent(EMetropiaQuestFlowEvent Event);
 
 private:
 	bool ValidateFlow() const;

@@ -221,6 +221,18 @@ protected:
 private:
 	// 자동화 테스트에서 감지 상태를 직접 검증한다.
 	friend class FTrainAreaIgnorePlayerTest;
+	friend class FTrainAreaCarryPassengerTest;
+
+	// 열차를 NewLocation으로 옮기면서, 열차 안(또는 열차 바닥에 Base로 걸린) 플레이어 캐릭터를 같은 이동량만큼 함께 옮긴다.
+	// 열차는 스윕 없이 순간이동하므로 의자 같은 Pawn 차단 콜리전이 먼저 캡슐과 겹치고, 그 뒤에 캐릭터 이동 컴포넌트가
+	// Base 이동량을 스윕으로 따라가면 "의자가 진행 방향 쪽에 있는" 위치에서 겹침 방향 이동이 막혀 캐릭터가 제자리에서 밀린다.
+	// 그래서 열차와 승객을 같은 순간에 스윕 없이 같이 옮기고, 캐릭터 이동 컴포넌트가 같은 이동량을 한 번 더 적용하지 않도록 Base 기준 위치를 갱신한다.
+	// 열차 안 판정은 열차를 옮기기 전의 볼륨 위치로 한다. (bIgnorePlayerTriggers와 무관하게 태운다.)
+	void MoveWithPassengers(const FVector& NewLocation);
+
+	// true면 열차가 움직일 때 안에 있는 플레이어를 열차와 같은 순간에 같이 옮긴다. 끄면 캐릭터 이동 컴포넌트의 Base 추종에만 맡긴다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Move", meta = (AllowPrivateAccess = "true"))
+	bool bCarryPassengers = true;
 
 	// 로컬 플레이어의 시야각 덮어쓰기를 켜거나 푼다. (비네트는 로컬 화면 효과이므로 로컬 조종 폰에만 적용한다.)
 	// 끌 때는 켰던 컴포넌트를 기억해 그 컴포넌트에서 푼다. bImmediate가 true면 블렌드 없이 즉시 푼다.

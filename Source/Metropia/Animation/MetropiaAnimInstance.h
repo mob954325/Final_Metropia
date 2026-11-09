@@ -256,6 +256,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|WeaponAimRig", meta = (ClampMin = "0.0", ClampMax = "1.0", UIMin = "0.0", UIMax = "1.0"))
 	float IdleAimRigAlpha = 1.f;
 
+	// 마시기처럼 상체를 몽타주가 쓰는 동안 조준 리그를 끄고 켜는 데 걸리는 시간(초). 0이면 바로. ( 261104 : 음료 마시기 )
+	// 구르기·사망은 바로 끄지만, 마시기는 몽타주 블렌드에 맞춰 팔이 튀지 않게 천천히 뺀다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|WeaponAimRig", meta = (ClampMin = "0.0", UIMin = "0.0", UIMax = "1.0"))
+	float UpperBodyActionAimRigBlendSeconds = 0.2f;
+
+	// 상체 동작(마시기) 때문에 리그를 얼마나 끄고 있는지. 0 = 리그 그대로, 1 = 완전히 끔.
+	float UpperBodyActionAimRigSuppress = 0.f;
+
 	// 보간 중인 팔 목표(컴포넌트 공간)와 마지막으로 갱신한 프레임. 한 프레임 넘게 끊겼으면(조준 시작 등) 보간 없이 바로 잡는다.
 	FVector SmoothedAimRigTarget = FVector::ZeroVector;
 	uint64 SmoothedAimRigTargetFrame = 0;

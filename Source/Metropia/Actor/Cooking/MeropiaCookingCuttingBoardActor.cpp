@@ -1,4 +1,8 @@
 /*
+* [261105] 포커스 외곽선 후처리를 레벨 시작 때 카메라에 미리 붙여 첫 포커스 때 화면 번쩍임 제거(KAN-1131)
+* @date 2026-11-05
+*/
+/*
 * [261029] 영업 종료 시 도마 위 김밥과 완료 지연을 정리하고 진행도 위젯 즉시 숨김
 * @date 2026-10-29
 */
@@ -29,6 +33,7 @@
 * @date 2026-10-20
 */
 #include "MeropiaCookingCuttingBoardActor.h"
+#include "MetropiaCookingCameraPostProcess.h"
 #include "Metropia/Components/Interaction/QuestInteractionComponent.h"
 
 #include "Camera/CameraShakeBase.h"
@@ -107,6 +112,9 @@ void AMeropiaCookingCuttingBoardActor::BeginPlay()
 			[261028] 후처리 외곽선으로 전환하여 Nanite 폴백을 강제하지 않는다. */
 		}
 	}
+
+	// 포커스 외곽선 후처리를 레벨 시작 때 카메라에 미리 붙인다. 장사 중 첫 포커스에서 화면 가장자리가 번쩍이던 문제. ( 261105 : KAN-1131 )
+	MetropiaCookingCameraPostProcess::WarmUp(this, FocusOverlayMaterial);
 
 	// 포커스 표시는 각 머신의 로컬 시각 요소이므로 권한과 상관없이 바인딩한다.
 	BindCustomerSpawner();

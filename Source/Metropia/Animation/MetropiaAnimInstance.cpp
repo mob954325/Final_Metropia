@@ -20,6 +20,9 @@
 #include "MetropiaAnimInstance.h"
 
 #include "Metropia/Character/MetropiaCharacter.h"
+#include "Metropia/Tags/FMetropiaGameplayTags.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "KismetAnimationLibrary.h"
 #include "AnimationRuntime.h"
@@ -646,6 +649,18 @@ void UMetropiaAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		UpperBodyAimRotation = FRotator::ZeroRotator;
 	}
 
+	// 마시는 중(State.UsingHealthPotion)에는 몽타주가 상체를 쓰므로 조준 리그를 서서히 뺀다. ( 261104 : 음료 마시기 )
+	{
+		const UAbilitySystemComponent* ASC = IsValid(CombatCharacter)
+			? UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(const_cast<AMetropiaCharacter*>(CombatCharacter))
+			: nullptr;
+		const bool bUpperBodyAction = ASC && ASC->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_UsingHealthPotion);
+		const float Target = bUpperBodyAction ? 1.f : 0.f;
+		UpperBodyActionAimRigSuppress = UpperBodyActionAimRigBlendSeconds <= 0.f
+			? Target
+			: FMath::FInterpConstantTo(UpperBodyActionAimRigSuppress, Target, DeltaSeconds, 1.f / UpperBodyActionAimRigBlendSeconds);
+	}
+
 	UpdateWeaponAimIK(CombatCharacter);
 	UpdateWeaponAimRig(CombatCharacter);
 
@@ -803,7 +818,9 @@ void UMetropiaAnimInstance::UpdateWeaponAimRig(const AMetropiaCharacter* CombatC
 	AimRigLeftGripBlend = bAimRigHasGrip ? Settings.LeftGripBlend : 0.f;
 	// 평소에는 IdleAimRigAlpha, 조준 포즈가 켜질수록 최대 세기. 사망·구르기 중에는 팔을 당기지 않는다. ( 261029 )
 	const bool bSuppressAimRig = IMetropiaCombatInterface::Execute_IsDead(CombatCharacter) || CombatCharacter->IsRollingVisually();
-	const float AimRigBlend = bSuppressAimRig ? 0.f : FMath::Lerp(IdleAimRigAlpha, 1.f, AimPoseBlendAlpha);
+	// 마시는 중에는 UpperBodyActionAimRigSuppress만큼 뺀다(1이면 완전히 끔). ( 261104 : 음료 마시기 )
+	const float AimRigBlend = bSuppressAimRig ? 0.f
+		: FMath::Lerp(IdleAimRigAlpha, 1.f, AimPoseBlendAlpha) * (1.f - UpperBodyActionAimRigSuppress);
 	AimRigRightAlpha = AimRigBlend * Settings.RightAlpha;
 	AimRigLeftAlpha = AimRigBlend * Settings.LeftAlpha;
 

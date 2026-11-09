@@ -1,4 +1,6 @@
 /*
+* [261105] 크로스헤어 조회 대상을 컨트롤러 소유 커서로 변경
+* @date 2026-11-05
 * [260812] 장전 위젯 컨트롤러 컴포넌트 작성: State.Reloading 태그 구독
 * [260812] 장전 시작/종료에 맞춘 조준선 아트 교체와 복원 추가
 * [260812] 남은 시간 비율(1→0) 계산을 이 컨트롤러가 직접 하도록 추가
@@ -72,7 +74,7 @@ private:
 	// State.Reloading 카운트 변화 콜백. NewCount > 0 장전 시작, 0 장전 종료.
 	void OnReloadingTagChanged(const FGameplayTag Tag, int32 NewCount);
 
-	// 소유 컨트롤러 HUD의 UBattleMainWidget에서 조준선 위젯을 얻는다. HUD가 아직 없으면 nullptr.
+	// 소유 컨트롤러의 크로스헤어 커서 인스턴스를 얻는다. 커서 준비 전이면 nullptr.
 	UMetropiaCrosshairWidget* GetCrosshairWidget();
 
 	// 조준선 아트를 장전 위젯으로 강제한다. 이전 아트는 조준선 위젯이 스스로 재계산하므로 캐싱하지 않는다.

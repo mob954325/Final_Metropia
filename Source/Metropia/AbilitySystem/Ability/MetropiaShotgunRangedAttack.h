@@ -44,11 +44,11 @@ protected:
 	// Each pellet rolls its integer body damage once when its params are created.
 	// Critical multipliers are still applied at impact; no distance falloff.
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Shotgun|Damage", meta=(ClampMin="0"))
-	int32 MinPelletDamage = 18;
+	int32 MinPelletDamage = 38;
 
-	// Keep the existing BP property as the maximum roll (default20).
+	// Keep the existing BP property as the maximum roll (default 40).
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Shotgun|Damage", meta=(ClampMin="0"))
-	float PelletDamage = 20.0f;
+	float PelletDamage = 40.0f;
 
 	virtual float GetResolvedDamage() const override
 	{

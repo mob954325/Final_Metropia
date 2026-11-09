@@ -72,6 +72,9 @@ public:
 	virtual void Tick(float DeltaTime) override;
 
 private:
+	// 자동화 테스트에서 Begin/End 오버랩 처리를 직접 검증한다.
+	friend class FCorridorBaseAttachmentTest;
+
 	UFUNCTION()
 	void OnActorTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,
 		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult);
@@ -86,6 +89,10 @@ private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Corridor", meta = (AllowPrivateAccess = "true"))
 	TArray<TObjectPtr<AActor>> OverlappingActors; // 현재 이동 플랫폼 안에 있는 엑터들 -> 이동 갱신하기 위함
 	
+	// 캐릭터가 아니라서 이 복도에 AttachToActor로 붙인 액터들. 점유 볼륨을 벗어날 때 이 목록에 있는 것만 뗀다.
+	// (BP_Train 아래 창문 같은 원래 자식 액터나 다른 곳이 붙인 액터는 건드리지 않기 위함)
+	TSet<TWeakObjectPtr<AActor>> AttachedByCorridor;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Corridor", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPrimitiveComponent> BaseMeshToAttach; // 이동 시 SetBase할 메쉬
 	
