@@ -1,4 +1,6 @@
 /*
+* [261109] 완료 퀘스트 UI 유지 시간(CompletedEntryHoldTime) 추가, FadeOutTimeout은 UI 연출 대기용으로 의미 변경
+* @date 2026-11-09
 * [261105] 영업·탈출 완료 대상 목록을 QuestFlowDataAsset으로 이전
 * @date 2026-11-05
 * [261023] 영업 종료·탈출 결과 알림의 완료 대상 타입을 MANUAL로 안내
@@ -43,8 +45,12 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest")
 	TSoftObjectPtr<UMetropiaQuestFlowDataAsset> FlowDataAsset;
 
-	// 완료한 퀘스트를 제거하기 전에 UI의 FadeOut이 끝나기를 기다리는 최대 시간(초). 이 시간이 지나면 연출이 끝나지 않아도 제거한다.
-	// 0 이하이면 기다리지 않고 바로 제거한다.
+	// 퀘스트는 완료 즉시 제거되고 다음 퀘스트가 발급된다. UI는 완료된 퀘스트를 이 시간(초) 동안 완료 상태로 보여준 뒤 FadeOut한다.
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest", meta=(ClampMin="0.0"))
+	float CompletedEntryHoldTime = 3.0f;
+
+	// UI의 FadeOut 연출이 끝나기를 기다리는 최대 시간(초). 이 시간이 지나면 연출이 끝나지 않아도 다음 퀘스트 표시로 넘어간다.
+	// 0 이하이면 FadeOut 없이 바로 넘어간다.
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Quest", meta=(ClampMin="0.0"))
 	float FadeOutTimeout = 2.0f;
 

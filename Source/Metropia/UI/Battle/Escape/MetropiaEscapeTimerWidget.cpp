@@ -1,4 +1,8 @@
 /*
+* [261109] DT 알림 재생 기능을 독립 WBP로 분리하여 타이머 의존 정리
+* @date 2026-11-09
+*/
+/*
 * [261104] DT ScreenOffset으로 안내 배경과 글자를 함께 이동
 * @date 2026-11-04
 */
@@ -20,8 +24,6 @@
 #include "Components/TextBlock.h"
 #include "Engine/World.h"
 #include "Metropia/Actor/BattleBoard/MetropiaExitCallButtonActor.h"
-#include "Metropia/UI/Common/Interaction/MetropiaInteractionNoticeWidget.h"
-#include "Styling/CoreStyle.h"
 
 UMetropiaEscapeTimerWidget::UMetropiaEscapeTimerWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -31,10 +33,6 @@ UMetropiaEscapeTimerWidget::UMetropiaEscapeTimerWidget(const FObjectInitializer&
 
 void UMetropiaEscapeTimerWidget::StartCountdown(AMetropiaExitCallButtonActor* CallActor)
 {
-	SetRenderTranslation(FVector2D::ZeroVector);
-	bNoticeActive = false;
-	NoticeTarget.Reset();
-	if (IsValid(Txt_Sub)) Txt_Sub->SetRenderOpacity(1.f);
 	SourceCallActor = CallActor;
 	bCounting = true;
 	bArrived = false;
@@ -52,10 +50,6 @@ void UMetropiaEscapeTimerWidget::StartCountdown(AMetropiaExitCallButtonActor* Ca
 
 void UMetropiaEscapeTimerWidget::StartMessage(const FText& Message)
 {
-	SetRenderTranslation(FVector2D::ZeroVector);
-	bNoticeActive = false;
-	NoticeTarget.Reset();
-	if (IsValid(Txt_Sub)) Txt_Sub->SetRenderOpacity(1.f);
 	SourceCallActor.Reset();
 	bCounting = false;
 	bArrived = false;
@@ -70,30 +64,6 @@ void UMetropiaEscapeTimerWidget::StartMessage(const FText& Message)
 	{
 		Txt_Sub->SetText(Message);
 		Txt_Sub->SetColorAndOpacity(FSlateColor(FLinearColor::FromSRGBColor(FColor(235, 235, 230))));
-	}
-}
-
-void UMetropiaEscapeTimerWidget::StartNotice(AActor* TargetActor, const FText& Message,
-	const FMetropiaInteractionNoticeEffectRow& Effect)
-{
-	StartMessage(Message);
-	NoticeTarget = TargetActor;
-	NoticeEffect = Effect;
-	// WBP의 상단 중앙 배치를 기준으로 배경과 글자 전체에 같은 화면 오프셋을 적용한다.
-	SetRenderTranslation(Effect.ScreenOffset);
-	bNoticeActive = true;
-	NoticeStartTime = GetWorld()->GetTimeSeconds();
-	if (IsValid(Txt_Sub))
-	{
-		FSlateFontInfo Font = Effect.Font;
-		if (!Font.FontObject)
-		{
-			Font = FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), Effect.FontSize);
-		}
-		Font.Size = Effect.FontSize;
-		Txt_Sub->SetFont(Font);
-		Txt_Sub->SetColorAndOpacity(FSlateColor(Effect.TextColor));
-		Txt_Sub->SetRenderOpacity(UMetropiaInteractionNoticeWidget::CalculateEffectOpacity(Effect, 0.f));
 	}
 }
 
@@ -170,8 +140,6 @@ void UMetropiaEscapeTimerWidget::ShowArrivalMessage(const FText& Message)
 
 void UMetropiaEscapeTimerWidget::CancelCountdown()
 {
-	bNoticeActive = false;
-	NoticeTarget.Reset();
 	bCounting = false;
 	bArrived = false;
 	SourceCallActor.Reset();
@@ -182,21 +150,6 @@ void UMetropiaEscapeTimerWidget::CancelCountdown()
 void UMetropiaEscapeTimerWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
-	if (bNoticeActive)
-	{
-		const float Elapsed = static_cast<float>(GetWorld()->GetTimeSeconds() - NoticeStartTime);
-		if (!NoticeTarget.IsValid() || NoticeTarget->IsActorBeingDestroyed() || Elapsed >= NoticeEffect.Duration)
-		{
-			CancelCountdown();
-			return;
-		}
-		if (IsValid(Txt_Sub))
-		{
-			Txt_Sub->SetRenderOpacity(
-				UMetropiaInteractionNoticeWidget::CalculateEffectOpacity(NoticeEffect, Elapsed));
-		}
-		return;
-	}
 	if (bCounting)
 	{
 		AMetropiaExitCallButtonActor* CallActor = SourceCallActor.Get();

@@ -3,6 +3,10 @@
 * @date 2026-11-06
 */
 /*
+* [261109] 음소거 시 비활성 틴트 대신 색상을 유지하는 볼륨 슬라이더 입력 잠금 적용
+* @date 2026-11-09
+*/
+/*
 * [261102] 시야거리·식생 제거, AA 방식 선택 및 아이콘 탭 지원
 * @date 2026-11-02
 */
@@ -595,13 +599,33 @@ void UMetropiaOptionWidgetController::InitVolumeOption()
 		MuteCheckBox->SetIsChecked(bIsMuted);
 	}
 
-	if (UAnalogSlider* VolumeSlider = OptionVolumeSlider.Get())
-	{
-		VolumeSlider->SetIsEnabled(!bIsMuted);
-	}
+	UpdateVolumeSliderMutedState(bIsMuted);
 
 	// 슬라이더·텍스트 갱신과 사운드 믹스 적용을 한 경로로 처리한다.
 	SetMasterVolume(CurrentVolume);
+}
+
+void UMetropiaOptionWidgetController::UpdateVolumeSliderMutedState(const bool bIsMuted) const
+{
+	if (UAnalogSlider* VolumeSlider = OptionVolumeSlider.Get())
+	{
+		// SetIsEnabled(false)는 Slate의 회색화 효과를 적용하므로 입력만 잠근다.
+		FSliderStyle Style = VolumeSlider->GetWidgetStyle();
+		Style.SetDisabledBarImage(Style.NormalBarImage);
+		Style.SetDisabledThumbImage(Style.NormalThumbImage);
+		VolumeSlider->SetWidgetStyle(Style);
+		VolumeSlider->SetLocked(bIsMuted);
+		VolumeSlider->SetVisibility(bIsMuted ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Visible);
+
+		// 잠금 직전의 포커스에 게임패드 입력이 전달되지 않게 한다.
+		if (bIsMuted && VolumeSlider->HasAnyUserFocus())
+		{
+			if (UCheckBox* MuteCheckBox = OptionMuteCheckBox.Get())
+			{
+				MuteCheckBox->SetUserFocus(VolumeSlider->GetOwningPlayer());
+			}
+		}
+	}
 }
 
 void UMetropiaOptionWidgetController::UpdateVolumeText(const float InVolume) const
@@ -824,11 +848,8 @@ void UMetropiaOptionWidgetController::HandleOptionMuteCheckStateChanged(const bo
 		SetMasterVolume(PreMuteVolume);
 	}
 
-	// 뮤트 중에는 슬라이더를 잠가 0에서 움직이지 못하게 한다.
-	if (UAnalogSlider* VolumeSlider = OptionVolumeSlider.Get())
-	{
-		VolumeSlider->SetIsEnabled(!bIsChecked);
-	}
+	// 뮤트 중에는 색상을 유지한 채 슬라이더를 잠가 0에서 움직이지 못하게 한다.
+	UpdateVolumeSliderMutedState(bIsChecked);
 }
 
 void UMetropiaOptionWidgetController::HandleOptionBackButtonClicked()

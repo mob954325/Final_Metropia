@@ -1,3 +1,7 @@
+﻿/*
+* [261109] 재고 스포너도 재료를 집으면 상호작용 소리 재생, 재고 없는 스포너는 성공 후 재고 경로로 내려가지 않음
+* @date 2026-11-09
+*/
 /*
 * [261029] 영업 종료 시 아이콘과 안내 위젯을 숨기고 시작 시 표시 조건 갱신
 * @date 2026-10-29
@@ -111,8 +115,10 @@ bool AMetropiaIngredientSpawner::TryWorldInteract_Implementation(AActor* Interac
 		bool isSuccessed = Super::TryWorldInteract_Implementation(Interactor);
 		if (isSuccessed)
 		{
-			UMetropiaSoundFunctionLibrary::PlaySFX(this, InteractSoundID, GetActorLocation());			
+			UMetropiaSoundFunctionLibrary::PlaySFX(this, InteractSoundID, GetActorLocation());
 		}
+		// 재고를 쓰지 않는 스포너는 여기서 끝낸다. 아래 재고 경로로 내려가면 아이템이 한 번 더 지급될 수 있다.
+		return isSuccessed;
 	}
 	
 	UGameInstance* GameInstance = GetGameInstance();	
@@ -139,6 +145,8 @@ bool AMetropiaIngredientSpawner::TryWorldInteract_Implementation(AActor* Interac
 
 	if (Super::TryWorldInteract_Implementation(Interactor))
 	{
+		// 재고를 쓰는 스포너(고기·야채 등)도 재료를 집으면 상호작용 소리를 낸다.
+		UMetropiaSoundFunctionLibrary::PlaySFX(this, InteractSoundID, GetActorLocation());
 		return true;
 	}
 

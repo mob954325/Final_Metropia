@@ -1,4 +1,6 @@
 /*
+* [261109] FadeOut 종료를 퀘스트 서브시스템 대신 엔트리 데이터의 OnFadeOutFinished로 알림
+* @date 2026-11-09
 * [261006] 리스트 아이템 데이터를 받아 제목/목표/카운트 텍스트 표시
 * [261006] 퀘스트 완료 시 색상 비활성화, Image_Check 표시, Image_Icon 숨김 처리
 * [261013] 설명 텍스트 표시 및 완료 상태 색상 적용
@@ -22,7 +24,6 @@
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "Metropia/GameInstance/MetropiaQuestFunctionLibrary.h"
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "MetropiaQuestEntryData.h"
 #include "UObject/ConstructorHelpers.h"
@@ -451,5 +452,8 @@ void UMetropiaQuestEntryWidget::HandleFadeOutFinished()
 		return;
 	}
 	bFadeOutPlaying = false;
-	UMetropiaQuestFunctionLibrary::NotifyQuestFadeOutFinished(this, BoundQuestId);
+	if (UMetropiaQuestEntryData* Data = BoundData.Get())
+	{
+		Data->OnFadeOutFinished.Broadcast(BoundQuestId);
+	}
 }

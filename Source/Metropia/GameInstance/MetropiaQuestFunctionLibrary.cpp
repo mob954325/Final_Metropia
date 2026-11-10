@@ -1,4 +1,6 @@
 /*
+* [261109] NotifyQuestFadeOutFinished 제거
+* @date 2026-11-09
 * [261105] 영업·탈출 종료 이벤트를 퀘스트 플로우로 전달
 * @date 2026-11-05
 * [261001] 퀘스트 발급·달성 카운트 조작용 정적 함수 라이브러리 추가
@@ -116,14 +118,6 @@ void UMetropiaQuestFunctionLibrary::NotifyQuestFlowEvent(const UObject* WorldCon
 	if (UMetropiaQuestFlowSubsystem* FlowSubsystem = GetMetropiaQuestFlowSubsystem(WorldContextObject))
 	{
 		FlowSubsystem->NotifyFlowEvent(Event);
-	}
-}
-
-void UMetropiaQuestFunctionLibrary::NotifyQuestFadeOutFinished(const UObject* WorldContextObject, FName QuestId)
-{
-	if (UMetropiaQuestSubsystem* QuestSubsystem = GetMetropiaQuestSubsystem(WorldContextObject))
-	{
-		QuestSubsystem->NotifyQuestFadeOutFinished(QuestId);
 	}
 }
 

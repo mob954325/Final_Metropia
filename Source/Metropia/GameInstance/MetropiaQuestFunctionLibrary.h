@@ -1,4 +1,6 @@
 /*
+* [261109] 완료 즉시 제거 방식으로 바뀌어 NotifyQuestFadeOutFinished 제거
+* @date 2026-11-09
 * [261105] 게임 이벤트를 퀘스트 플로우에 전달하는 NotifyQuestFlowEvent 추가
 * @date 2026-11-05
 * [261023] SetQuestFinished의 적용 대상을 수동 완료 타입으로 안내
@@ -57,10 +59,6 @@ public:
 	// [261015] ITEM_COUNT·KILL_COUNT에 적용한다. 그 외 타입은 거짓.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
 	static bool SetQuestProgress(const UObject* WorldContextObject, FName QuestId, int32 NewCount);
-
-	// 퀘스트 UI의 FadeOut 연출이 끝났음을 알린다. 이 알림이 와야 플로우가 완료한 퀘스트를 제거한다.
-	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))
-	static void NotifyQuestFadeOutFinished(const UObject* WorldContextObject, FName QuestId);
 
 	// 처치한 몬스터의 태그를 전달한다. 갱신한 KILL_COUNT 퀘스트 개수를 반환한다.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest", meta=(WorldContext="WorldContextObject"))

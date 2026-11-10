@@ -13,6 +13,12 @@ UMetropiaGrenadeAbility::UMetropiaGrenadeAbility()
 	AttackMontageTag = FGameplayTag::RequestGameplayTag(TEXT("Montage.Skill.Grenade"), false);
 	GrenadeItemType = TAG_GameItems_Consumables_Grenade;
 
+	// ( 261109 : KAN-1194 ) 피격 시 AMetropiaCharacter::OnHit이 어빌리티를 일괄 취소하는데, 그러면
+	// 수류탄은 이미 줄었고 몽타주·폭발 이펙트는 계속 나오는데 판정 노티파이만 끊겨 데미지가 안 들어간다.
+	// 몬스터에게 둘러싸여 던지는 동안 맞으면 항상 이렇게 됐다. 그래서 수류탄은 피격으로 취소되지 않게 한다.
+	// CancelAbilities()는 AssetTags로 제외 대상을 찾으므로 여기에 단다. (KAN-364 장전과 같은 방식)
+	SetAssetTags(FGameplayTagContainer(FMetropiaGameplayTags::Get().State_SkillCasting));
+
 	// AM_Byori_Granade에는 발밑 내려찍기(HitCheck)가 없고, 전방 폭발 하나만 있다.
 	FMetropiaSkillHitCheck Explosion;
 	Explosion.NotifyName = TEXT("HitCheck_Explosion01");

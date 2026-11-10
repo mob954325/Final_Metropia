@@ -3,6 +3,10 @@
 * @date 2026-11-02
 */
 /*
+* [261109] 음소거 시 볼륨 슬라이더 색상을 유지하는 입력 잠금 처리
+* @date 2026-11-09
+*/
+/*
 * [261105] 출력 모니터 선택 및 전체화면 모니터 이동 지원
 * @date 2026-11-05
 */
@@ -132,6 +136,7 @@ private:
 	UFUNCTION() void HandleGraphicsTabClicked();
 	void InitFullScreenCheckBox();
 	void InitVolumeOption();
+	void UpdateVolumeSliderMutedState(bool bIsMuted) const;
 	void UpdateVolumeText(float InVolume) const;
 	bool IsMuted() const;
 	bool IsAllowedAspectRatioResolution(const FIntPoint& Resolution) const;

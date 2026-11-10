@@ -1,4 +1,8 @@
 /*
+* [261109] 열차 안내의 탈출 타이머 클래스/인스턴스 의존 제거
+* @date 2026-11-09
+*/
+/*
 * [261104] 호출 대기 경고는 문구와 효과 DT를 사용하는 화면 고정 알림으로 표시
 * @date 2026-11-04
 */
@@ -37,7 +41,6 @@ class ULevelSequencePlayer;
 class AMetropiaEnemySpawnerActor;
 class AMetropiaTrainArea;
 class AMetropiaTrainAutoArrivalActor;
-class UMetropiaEscapeTimerWidget;
 /**
  * @brief TrainArea 엑터를 부르는 함수로 일정 시간 후 TrainArea가 온다.
  * @author 이성호
@@ -104,9 +107,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Train|Notice")
 	FName TrainReadyEffectRow = TEXT("Ready");
 
-	// 호출 대기·도착 안내를 띄울 위젯. 엘리베이터와 같은 WBP_EscapeTimer를 기본으로 쓴다.
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Train|Notice")
-	TSubclassOf<UMetropiaEscapeTimerWidget> EscapeTimerWidgetClass;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Train|Wave", meta = (ClampMin = "0.0", Units = "s"))
 	float TrainArriveDelay = 2.f;
@@ -123,15 +123,11 @@ public:
 	void PlayTrainOpen(bool isReverse);	
 	
 private:
-	// 기존 안내 박스 경로 대신 문구/효과 DT를 사용하는 경고를 화면 상단 중앙에 띄운다.
+	// 독립 알림 WBP에 문구/효과 DT를 적용하여 호출 경고를 띄운다.
 	void ShowTrainWaitingMessage(AActor* Interactor);
-	// 안내 박스에 열차 진입 문구를 띄운다. 박스가 없으면 만들어서 띄운다.
+	// 같은 독립 알림 WBP로 열차 진입 문구와 효과를 표시한다.
 	void ShowTrainReadyMessage(AActor* Interactor = nullptr);
-	UMetropiaEscapeTimerWidget* CreateEscapeTimer(AActor* Interactor);
-	void RemoveEscapeTimer();
 
-	UPROPERTY(Transient)
-	TObjectPtr<UMetropiaEscapeTimerWidget> EscapeTimerWidget;
 
 	void StartWaitingSequence();
 	void StopWaitingSequence();

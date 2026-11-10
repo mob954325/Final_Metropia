@@ -182,9 +182,11 @@ bool FMetropiaSimultaneousGoalOrderTest::RunTest(const FString& Parameters)
 	Session.Spawner->GameSuccessSequenceActor = Session.MakeSequence();
 	ULevelSequencePlayer* Additional = Session.Spawner->AdditionalGoalSequenceActor->GetSequencePlayer();
 	ULevelSequencePlayer* Success = Session.Spawner->GameSuccessSequenceActor->GetSequencePlayer();
-	Session.Progress->SetMoney(150000);
+	// 벽 교체 비용이 차감된 뒤에도 완료 목표를 넘어야 하므로 두 금액의 합이 필요하다.
+	const int32 CombinedMoney = Session.Mode->GetCompletionTargetMoney() + Session.Mode->GetAdditionalTargetMoney();
+	Session.Progress->SetMoney(CombinedMoney);
 	TestTrue(TEXT("Game completion confirmed"), Session.Mode->TryCompleteGameAfterBusiness());
-	Session.Exit(true, 150000);
+	Session.Exit(true, CombinedMoney);
 	TestTrue(TEXT("Simultaneous pending blocks elevator"), Blocker->GetActorEnableCollision());
 	TestFalse(TEXT("Exit waits for interaction"), Additional->IsPlaying());
 	Session.Spawner->StartGameClearSequence();
@@ -195,7 +197,9 @@ bool FMetropiaSimultaneousGoalOrderTest::RunTest(const FString& Parameters)
 	Additional->Stop();
 	TestTrue(TEXT("Success begins after additional"), Success->IsPlaying());
 	TestTrue(TEXT("Elevator stays blocked between goal sequences"), Blocker->GetActorEnableCollision());
-	TestEqual(TEXT("Additional goal cost is charged before success"), Session.Progress->GetMoney(), 150000 - 80000);
+	TestEqual(TEXT("Additional goal cost is charged before success"), Session.Progress->GetMoney(), CombinedMoney - 80000);
+	TestTrue(TEXT("Money left after the charge still meets the completion target"),
+		Session.Progress->GetMoney() >= Session.Mode->GetCompletionTargetMoney());
 	TestTrue(TEXT("Completion remains pending"), Session.Spawner->IsGameClearPending());
 	Success->Stop();
 	TestEqual(TEXT("Money resets after success"), Session.Progress->GetMoney(), 0);
@@ -205,6 +209,36 @@ bool FMetropiaSimultaneousGoalOrderTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaCompletionUsesPostChargeMoneyTest,
+	"Metropia.Cooking.GoalSequence.CompletionJudgedAfterAdditionalGoalCharge",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMetropiaCompletionUsesPostChargeMoneyTest::RunTest(const FString& Parameters)
+{
+	MetropiaCookingGoalSequenceTests::FSession Session;
+	const int32 Completion = Session.Mode->GetCompletionTargetMoney();
+	const int32 Cost = Session.Mode->GetAdditionalTargetMoney();
+
+	// 벽 교체가 아직 처리되지 않았으면 차감 뒤 잔액이 완료 목표를 넘어야 한다.
+	Session.Progress->SetMoney(Completion);
+	TestFalse(TEXT("Completion target alone is short once the wall cost is deducted"),
+		Session.Mode->TryCompleteGameAfterBusiness());
+	Session.Progress->SetMoney(Completion + Cost - 1);
+	TestFalse(TEXT("One below target plus cost does not complete"), Session.Mode->TryCompleteGameAfterBusiness());
+	TestFalse(TEXT("Rejected completion leaves the game uncompleted"), Session.Progress->IsGameCompleted());
+
+	// 이미 대기 중이어도 돈을 써서 비용 미만이 되면 완료되지 않는다.
+	Session.Progress->MarkAdditionalGoalPending();
+	Session.Progress->SetMoney(Completion);
+	TestFalse(TEXT("Pending wall cost is still deducted"), Session.Mode->TryCompleteGameAfterBusiness());
+
+	// 벽 교체가 이미 처리됐다면 소지금에 차감이 반영되어 있으므로 목표액 그대로 판정한다.
+	Session.Progress->MarkAdditionalGoalProcessed();
+	Session.Progress->SetMoney(Completion);
+	TestTrue(TEXT("After the wall is replaced the plain target completes"), Session.Mode->TryCompleteGameAfterBusiness());
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaAdditionalGoalPendingPersistenceTest,
 	"Metropia.Cooking.GoalSequence.PendingSurvivesReentryAndSpending",

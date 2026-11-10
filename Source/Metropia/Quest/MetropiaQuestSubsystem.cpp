@@ -1,4 +1,6 @@
 /*
+* [261109] 완료 즉시 제거(CompleteQuestWithPresentation)와 연출 없는 제거를 분리하고 완료 잠금·FadeOut 알림 제거
+* @date 2026-11-09
 * [261106] 퀘스트 발급과 수동 완료 요청의 성공·실패 원인 로그 추가
 * @date 2026-11-06
 * [261105] 상호작용 성공 ID와 일치하는 INTERACT 퀘스트 완료 처리 추가
@@ -168,12 +170,6 @@ bool UMetropiaQuestSubsystem::SetQuestFinished(FName QuestId, bool bFinished)
 	}
 
 	const int32 NewCount = bFinished ? 1 : 0;
-	if (Quest->bCompletionLocked)
-	{
-		UE_LOG(LogMetropiaQuest, Log, TEXT("[ManualCompletion] quest=%s result=%s reason=CompletionLocked current=%d requested=%d"),
-			*QuestId.ToString(), Quest->CurrentCount == NewCount ? TEXT("SUCCESS") : TEXT("FAIL"), Quest->CurrentCount, NewCount);
-		return Quest->CurrentCount == NewCount;
-	}
 	UE_LOG(LogMetropiaQuest, Log, TEXT("[ManualCompletion] quest=%s result=SUCCESS previous=%d requested=%d changed=%d"),
 		*QuestId.ToString(), Quest->CurrentCount, NewCount, Quest->CurrentCount != NewCount);
 	if (Quest->CurrentCount != NewCount)
@@ -190,19 +186,9 @@ int32 UMetropiaQuestSubsystem::NotifyQuestTriggerReached(FName TriggerId)
 	return CompleteEventQuests(EMetropiaQuestCompleteType::REACH_POSITION, TriggerId, GetActiveQuests());
 }
 
-void UMetropiaQuestSubsystem::NotifyQuestFadeOutStarted(FName QuestId)
-{
-	OnQuestFadeOutStarted.Broadcast(QuestId);
-}
-
 int32 UMetropiaQuestSubsystem::NotifyQuestInteractionSucceeded(FName InteractionId, const TArray<FMetropiaActiveQuest>& EligibleQuests)
 {
 	return CompleteEventQuests(EMetropiaQuestCompleteType::INTERACT, InteractionId, EligibleQuests);
-}
-
-void UMetropiaQuestSubsystem::NotifyQuestFadeOutFinished(FName QuestId)
-{
-	OnQuestFadeOutFinished.Broadcast(QuestId);
 }
 
 int32 UMetropiaQuestSubsystem::NotifyMonsterKilled(FGameplayTag MonsterTag)
@@ -216,7 +202,7 @@ int32 UMetropiaQuestSubsystem::NotifyMonsterKilled(FGameplayTag MonsterTag)
 	for (FMetropiaActiveQuest& Quest : ProgressDataAsset->ActiveQuests)
 	{
 		const FMetropiaQuestTableRow* Row = FindQuestRow(Quest.QuestId);
-		if (Row == nullptr || Row->CompleteType != EMetropiaQuestCompleteType::KILL_COUNT || Quest.bCompletionLocked ||
+		if (Row == nullptr || Row->CompleteType != EMetropiaQuestCompleteType::KILL_COUNT ||
 			Quest.CurrentCount >= GetRequiredCount(*Row))
 		{
 			continue;
@@ -298,7 +284,7 @@ void UMetropiaQuestSubsystem::RefreshItemCountQuests()
 	for (FMetropiaActiveQuest& Quest : ProgressDataAsset->ActiveQuests)
 	{
 		const FMetropiaQuestTableRow* Row = FindQuestRow(Quest.QuestId);
-		if (Row == nullptr || Row->CompleteType != EMetropiaQuestCompleteType::ITEM_COUNT || Quest.bCompletionLocked)
+		if (Row == nullptr || Row->CompleteType != EMetropiaQuestCompleteType::ITEM_COUNT)
 		{
 			continue;
 		}
@@ -320,24 +306,23 @@ void UMetropiaQuestSubsystem::RefreshItemCountQuests()
 
 bool UMetropiaQuestSubsystem::RemoveQuest(FName QuestId)
 {
-	return RemoveQuestInternal(QuestId, false);
+	return RemoveQuestWithoutPresentation(QuestId);
 }
 
-bool UMetropiaQuestSubsystem::LockQuestCompletion(FName QuestId)
+bool UMetropiaQuestSubsystem::CompleteQuestWithPresentation(FName QuestId)
 {
-	FMetropiaActiveQuest* Quest = FindActiveQuest(QuestId);
-	if (Quest == nullptr || !IsQuestCompleted(QuestId))
+	if (!IsQuestCompleted(QuestId))
 	{
 		return false;
 	}
-	Quest->bCompletionLocked = true;
-	return true;
+	// 제거 후에는 UI가 목록에서 이 퀘스트를 찾을 수 없으므로 먼저 알린다.
+	OnQuestCompleted.Broadcast(QuestId);
+	return RemoveQuestWithoutPresentation(QuestId);
 }
 
-bool UMetropiaQuestSubsystem::RemoveQuestInternal(FName QuestId, bool bAllowLocked)
+bool UMetropiaQuestSubsystem::RemoveQuestWithoutPresentation(FName QuestId)
 {
-	const FMetropiaActiveQuest* ActiveQuest = FindActiveQuest(QuestId);
-	if (ActiveQuest == nullptr || (ActiveQuest->bCompletionLocked && !bAllowLocked))
+	if (FindActiveQuest(QuestId) == nullptr)
 	{
 		return false;
 	}
@@ -480,10 +465,6 @@ bool UMetropiaQuestSubsystem::ApplyQuestCount(FName QuestId, int64 NewCount)
 	const int32 PreviousCount = Quest->CurrentCount;
 	const int32 RequiredCount = GetRequiredCount(*Row);
 	const int32 ClampedCount = static_cast<int32>(FMath::Clamp<int64>(NewCount, 0, RequiredCount));
-	if (Quest->bCompletionLocked)
-	{
-		return Quest->CurrentCount == ClampedCount;
-	}
 	Quest->CurrentCount = ClampedCount;
 
 	UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Progress: %s (%d/%d)"), *QuestId.ToString(), Quest->CurrentCount, RequiredCount);
@@ -512,7 +493,7 @@ int32 UMetropiaQuestSubsystem::CompleteEventQuests(EMetropiaQuestCompleteType Co
 	{
 		FMetropiaActiveQuest* Quest = FindActiveQuest(EligibleQuest.QuestId);
 		const FMetropiaQuestTableRow* Row = FindQuestRow(EligibleQuest.QuestId);
-		if (Quest == nullptr || Row == nullptr || Row->CompleteType != CompleteType || Quest->bCompletionLocked || Quest->CurrentCount >= 1)
+		if (Quest == nullptr || Row == nullptr || Row->CompleteType != CompleteType || Quest->CurrentCount >= 1)
 		{
 			continue;
 		}

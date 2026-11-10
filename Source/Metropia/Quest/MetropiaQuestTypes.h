@@ -1,4 +1,6 @@
 /*
+* [261109] 완료 즉시 제거 방식으로 바뀌어 완료 잠금(bCompletionLocked) 제거
+* @date 2026-11-09
 * [261106] 벽 교체 비용 차감 후 알리는 플로우 이벤트 AdditionalGoalApplied 추가
 * @date 2026-11-06
 * [261105] 플로우에서 처리할 영업 종료·탈출 종료 이벤트 구분 추가
@@ -133,8 +135,4 @@ struct METROPIA_API FMetropiaActiveQuest
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
 	int32 CurrentCount = 0;
-
-	// 플로우가 완료 후 제거를 기다리는 동안에는 진행값과 완료 상태를 고정한다.
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly)
-	bool bCompletionLocked = false;
 };

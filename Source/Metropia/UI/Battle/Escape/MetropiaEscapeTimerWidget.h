@@ -1,4 +1,8 @@
 /*
+* [261109] 독립 알림 WBP 분리에 따라 타이머의 일반 알림 상태와 API 제거
+* @date 2026-11-09
+*/
+/*
 * [261104] 기존 그라데이션을 보존하며 DT 기반 안내 문구와 효과 재생
 * @date 2026-11-04
 */
@@ -14,7 +18,6 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
-#include "Metropia/UI/Common/Interaction/MetropiaInteractionNoticeTypes.h"
 #include "MetropiaEscapeTimerWidget.generated.h"
 
 class AMetropiaExitCallButtonActor;
@@ -28,10 +31,6 @@ class METROPIA_API UMetropiaEscapeTimerWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	void StartNotice(AActor* TargetActor, const FText& Message,
-		const FMetropiaInteractionNoticeEffectRow& Effect);
-	AActor* GetNoticeTarget() const { return NoticeTarget.Get(); }
-
 	UMetropiaEscapeTimerWidget(const FObjectInitializer& ObjectInitializer);
 
 	UFUNCTION(BlueprintCallable, Category="Escape Timer")
@@ -76,12 +75,6 @@ protected:
 	TObjectPtr<UTextBlock> Txt_Sub;
 
 private:
-	UPROPERTY(Transient)
-	FMetropiaInteractionNoticeEffectRow NoticeEffect;
-	TWeakObjectPtr<AActor> NoticeTarget;
-	bool bNoticeActive = false;
-	double NoticeStartTime = 0.0;
-
 	void UpdateCountdown(double RemainingSeconds, bool bTimed);
 	void UpdateDigits(const FString& Value, const FLinearColor& Color);
 	void UpdateDangerBlend(float DeltaSeconds);

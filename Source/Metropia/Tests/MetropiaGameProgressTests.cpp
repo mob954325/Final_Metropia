@@ -141,7 +141,8 @@ bool FMetropiaGameProgressCompletionTest::RunTest(const FString& Parameters)
 	UMetropiaCookingResultWidget* Result = Fixture.CreateResult(ExitButton);
 	// 전달받은 누적 돈을 기존 점수 함수에 기록해 실제 델리게이트 호출 횟수와 인자를 검증한다.
 	Result->OnGameCompleted.AddDynamic(Fixture.GameMode, &AMeropiaCookingGameMode::AddScore);
-	const int32 Target = Fixture.GameMode->GetCompletionTargetMoney();
+	// 벽 교체가 미처리면 차감 뒤 잔액으로 판정하므로 완료 목표에 벽 교체 비용을 더한 값이 기준이다.
+	const int32 Target = Fixture.GameMode->GetCompletionTargetMoney() + Fixture.GameMode->GetAdditionalTargetMoney();
 	Fixture.GameMode->SetMoney(Target + 1);
 	ExitButton->OnClicked.Broadcast();
 	TestFalse(TEXT("Hidden result cannot complete the game"), Fixture.Progress->IsGameCompleted());
@@ -183,7 +184,8 @@ bool FMetropiaGameProgressBusinessExitTest::RunTest(const FString& Parameters)
 	Presenter.BindUFunction(Spawner, TEXT("HandleResultExit"));
 	Result->OnCookingExit.Add(Presenter);
 
-	const int32 Target = Fixture.GameMode->GetCompletionTargetMoney();
+	// 벽 교체가 미처리면 차감 뒤 잔액으로 판정하므로 완료 목표에 벽 교체 비용을 더한 값이 기준이다.
+	const int32 Target = Fixture.GameMode->GetCompletionTargetMoney() + Fixture.GameMode->GetAdditionalTargetMoney();
 	Fixture.GameMode->SetMoney(Target - 1);
 	Result->Show();
 	ExitButton->OnClicked.Broadcast();
@@ -221,7 +223,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetropiaGameProgressResetTest,
 bool FMetropiaGameProgressResetTest::RunTest(const FString& Parameters)
 {
 	MetropiaGameProgressTests::FScopedSession Fixture;
-	const int32 Target = Fixture.GameMode->GetCompletionTargetMoney();
+	const int32 Target = Fixture.GameMode->GetCompletionTargetMoney() + Fixture.GameMode->GetAdditionalTargetMoney();
 	Fixture.GameMode->SetMoney(Target + 1);
 	TestFalse(TEXT("Invalid negative target cannot complete the game"), Fixture.Progress->TryCompleteGame(-1));
 	TestTrue(TEXT("First completion succeeds"), Fixture.GameMode->TryCompleteGameAfterBusiness());

@@ -1,4 +1,8 @@
 /*
+* [261109] 열차 호출기에서 탈출 타이머 생성/참조를 제거하고 독립 알림 정리 API 사용
+* @date 2026-11-09
+*/
+/*
 * [261104] 열차 도착 안내도 그라데이션 배경과 문구/효과 DT를 사용하는 공통 경로로 통일
 * @date 2026-11-04
 */
@@ -40,12 +44,7 @@
 #include "Metropia/GameInstance/MetropiaInteractionNoticeFunctionLibrary.h"
 #include "Metropia/Actor/Environment/MetropiaTrainTrailActor.h"
 #include "Metropia/Character/MetropiaCharacter.h"
-#include "Metropia/UI/Battle/Escape/MetropiaEscapeTimerWidget.h"
-#include "GameFramework/Pawn.h"
-#include "GameFramework/PlayerController.h"
-#include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
-#include "UObject/ConstructorHelpers.h"
 
 AMetropiaTrainCallButtonActor::AMetropiaTrainCallButtonActor()
 {
@@ -53,14 +52,7 @@ AMetropiaTrainCallButtonActor::AMetropiaTrainCallButtonActor()
 
 	PrimaryActorTick.bCanEverTick = false;
 
-	static ConstructorHelpers::FClassFinder<UMetropiaEscapeTimerWidget> EscapeTimerClassFinder(
-		TEXT("/Game/Blueprints/UI/Battle/EscapeTimer/WBP_EscapeTimer"));
-	if (EscapeTimerClassFinder.Succeeded())
-	{
-		EscapeTimerWidgetClass = EscapeTimerClassFinder.Class;
-	}
-	
-	
+
 }
 
 void AMetropiaTrainCallButtonActor::BeginPlay()
@@ -72,7 +64,7 @@ void AMetropiaTrainCallButtonActor::BeginPlay()
 void AMetropiaTrainCallButtonActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	StopWaitingSequence();
-	RemoveEscapeTimer();
+	UMetropiaInteractionNoticeFunctionLibrary::HideInteractionNotice(this);
 	GetWorldTimerManager().ClearTimer(WaveCompleteTimerHandle);
 	GetWorldTimerManager().ClearTimer(DoorSequenceTimerHandle);
 	GetWorldTimerManager().ClearTimer(PassengerClearTimerHandle);
@@ -185,7 +177,7 @@ void AMetropiaTrainCallButtonActor::OnWaveSpawnFailed(FName Reason)
 	bCallFailed = true;
 	GetWorldTimerManager().ClearTimer(PassengerClearTimerHandle);
 	UnbindAutoArrival();
-	RemoveEscapeTimer();
+	UMetropiaInteractionNoticeFunctionLibrary::HideInteractionNotice(this);
 	StopWaitingSequence();
 }
 
@@ -357,34 +349,6 @@ void AMetropiaTrainCallButtonActor::OnWaveCompleteTimerEnd()
 	}
 }
 
-UMetropiaEscapeTimerWidget* AMetropiaTrainCallButtonActor::CreateEscapeTimer(AActor* Interactor)
-{
-	if (IsActorBeingDestroyed())
-	{
-		return nullptr;
-	}
-	const APawn* Pawn = Cast<APawn>(Interactor);
-	APlayerController* PlayerController = Pawn ? Cast<APlayerController>(Pawn->GetController())
-		: UGameplayStatics::GetPlayerController(this, 0);
-	if (!IsValid(PlayerController) || !PlayerController->IsLocalController())
-	{
-		return nullptr;
-	}
-	UClass* WidgetClass = EscapeTimerWidgetClass.Get();
-	if (!IsValid(WidgetClass) || WidgetClass->HasAnyClassFlags(CLASS_Abstract))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("열차 호출 안내 위젯 블루프린트를 지정해야 합니다: %s"), *GetName());
-		return nullptr;
-	}
-	RemoveEscapeTimer();
-	EscapeTimerWidget = CreateWidget<UMetropiaEscapeTimerWidget>(PlayerController, WidgetClass);
-	if (IsValid(EscapeTimerWidget))
-	{
-		EscapeTimerWidget->AddToPlayerScreen(20);
-	}
-	return EscapeTimerWidget;
-}
-
 void AMetropiaTrainCallButtonActor::ShowTrainWaitingMessage(AActor*)
 {
 	const FText WarningText = UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(
@@ -398,15 +362,6 @@ void AMetropiaTrainCallButtonActor::ShowTrainReadyMessage(AActor*)
 	const FText ReadyText = UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(this, TrainReadyTextRow);
 	UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(
 		this, ReadyText, TrainReadyEffectRow, true);
-}
-
-void AMetropiaTrainCallButtonActor::RemoveEscapeTimer()
-{
-	if (IsValid(EscapeTimerWidget))
-	{
-		EscapeTimerWidget->CancelCountdown();
-	}
-	EscapeTimerWidget = nullptr;
 }
 
 void AMetropiaTrainCallButtonActor::StartWaitingSequence()

@@ -1,4 +1,4 @@
-/*
+﻿/*
 * [261106] 벽에 가려진 정도로 실루엣 밝기를 바꾸는 OccludedSilhouetteComponent 생성
 * @date 2026-11-06
 * [261029] 조준점이 MinAimDistance 원 안이어도 몸이 커서 쪽으로 돌도록 방향 유지를 몸 중심 바로 위(ScreenAimHoldDistance)로 한정
@@ -749,7 +749,11 @@ void AMetropiaCharacter::UpdateStamina(float DeltaTime)
 
 	const bool bIsRolling = AbilitySystemComponent && AbilitySystemComponent->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_Rolling);
 
-	if (bIsRunning)
+	// Shift만 누르고 서 있을 때는 달리기 상태여도 스태미너를 깎지 않는다. 실제로 수평 이동 중일 때만 소모한다. ( 261109 )
+	constexpr float RunStaminaDrainMinSpeed = 10.f;
+	const bool bIsActuallyMoving = GetVelocity().SizeSquared2D() > FMath::Square(RunStaminaDrainMinSpeed);
+
+	if (bIsRunning && bIsActuallyMoving)
 	{
 		AttributeSet->SetStamina(AttributeSet->GetStamina() - RunStaminaDrainPerSecond * DeltaTime);
 		TimeSinceLastStaminaConsumption = 0.f;
@@ -2220,6 +2224,8 @@ FGameplayTagContainer AMetropiaCharacter::GetHitAbilityCancelExclusionTags()
 {
 	FGameplayTagContainer ExcludedFromCancel;
 	ExcludedFromCancel.AddTag(FMetropiaGameplayTags::Get().State_Reloading);
+	// ( 261109 : KAN-1194 ) 수류탄(UMetropiaGrenadeAbility)이 AssetTags로 이 태그를 단다. 맞아도 폭발 판정까지 간다.
+	ExcludedFromCancel.AddTag(FMetropiaGameplayTags::Get().State_SkillCasting);
 	return ExcludedFromCancel;
 }
 

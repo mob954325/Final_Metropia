@@ -1,4 +1,8 @@
 /*
+* [261109] 호출 실패와 종료 시 독립 알림을 정리하는 API 추가
+* @date 2026-11-09
+*/
+/*
 * [261104] 효과 DT에 더할 호출기별 화면 오프셋 인자 추가
 * @date 2026-11-04
 */
@@ -23,6 +27,9 @@ class METROPIA_API UMetropiaInteractionNoticeFunctionLibrary : public UBlueprint
 	GENERATED_BODY()
 
 public:
+	UFUNCTION(BlueprintCallable, Category="Metropia|Interaction|Notice")
+	static void HideInteractionNotice(AActor* TargetActor);
+
 	// 현재 월드의 로컬 플레이어 화면에 표시한다. 같은 액터의 이전 알림은 교체한다.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Interaction|Notice")
 	static bool ShowInteractionNotice(AActor* TargetActor, const FText& Text, FName EffectRowName,

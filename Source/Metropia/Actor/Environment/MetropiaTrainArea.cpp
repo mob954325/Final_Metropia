@@ -1,6 +1,7 @@
 /*
 * [261105] 승강장·하차역으로 출발할 때 열차 유리와 창문 판을 모두 끔 (KAN-1134)
 * @date 2026-11-05
+* [261109] 문 차단을 Exit 역할 트리거 대신 전용 박스(Back/FrontDoorBlockVolume)로 분리 (구르기 승차 무시 대응)
 */
 #include "MetropiaTrainArea.h"
 
@@ -45,12 +46,22 @@ namespace
 		TriggerBox->SetGenerateOverlapEvents(true);
 	}
 
-	// 트리거 볼륨의 Pawn 응답을 Block(플레이어를 막는 콜리전) / Overlap(일반 트리거)으로 전환한다.
-	void SetTriggerVolumeBlockPawn(UBoxComponent* TriggerVolume, bool bBlock)
+	// 문 차단 전용 박스 설정. 평소에는 아무것도 막지 않고 감지도 하지 않는다.
+	void SetupDoorBlockBox(UBoxComponent* BlockBox, USceneComponent* Parent)
 	{
-		if (IsValid(TriggerVolume))
+		BlockBox->SetupAttachment(Parent);
+		BlockBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		BlockBox->SetCollisionResponseToAllChannels(ECR_Ignore);
+		BlockBox->SetGenerateOverlapEvents(false);
+		BlockBox->SetCanEverAffectNavigation(false);
+	}
+
+	// 문 차단 박스의 Pawn 응답을 Block(플레이어를 막음) / Ignore(통과)로 전환한다.
+	void SetDoorBlockBoxBlockPawn(UBoxComponent* BlockBox, bool bBlock)
+	{
+		if (IsValid(BlockBox))
 		{
-			TriggerVolume->SetCollisionResponseToChannel(ECC_Pawn, bBlock ? ECR_Block : ECR_Overlap);
+			BlockBox->SetCollisionResponseToChannel(ECC_Pawn, bBlock ? ECR_Block : ECR_Ignore);
 		}
 	}
 
@@ -85,6 +96,12 @@ AMetropiaTrainArea::AMetropiaTrainArea()
 	SetupPlayerTriggerBox(BackExitTriggerVolume, RootComponent);
 	FrontExitTriggerVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("FrontExitTriggerVolume"));
 	SetupPlayerTriggerBox(FrontExitTriggerVolume, RootComponent);
+
+	// 문 차단은 트리거가 아닌 전용 박스가 맡는다. (위치·크기는 BP에서 문 통로에 맞춘다)
+	BackDoorBlockVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("BackDoorBlockVolume"));
+	SetupDoorBlockBox(BackDoorBlockVolume, RootComponent);
+	FrontDoorBlockVolume = CreateDefaultSubobject<UBoxComponent>(TEXT("FrontDoorBlockVolume"));
+	SetupDoorBlockBox(FrontDoorBlockVolume, RootComponent);
 
 	MoveTimelineComponent = CreateDefaultSubobject<UTimelineComponent>(TEXT("MoveTimelineComponent"));
 
@@ -1072,7 +1089,7 @@ void AMetropiaTrainArea::OnFrontExitTriggerEndOverlap(UPrimitiveComponent* Overl
 
 void AMetropiaTrainArea::OnBackEntryTimerEnd()
 {
-	// 문이 닫히기 시작하면 이후에는 Exit로 빠져나가지 못하도록 먼저 막는다.
+	// 문이 닫히기 시작하면 이후에는 문으로 빠져나가지 못하도록 차단 박스로 먼저 막는다.
 	SetBackDoorBlockEnabled(true);
 
 	// 운행 중에는 앞문(출구)도 막는다. 원래는 앞문 앞에 서 있을 때만 막혀서, 뒷문으로 타면 운행 내내
@@ -1174,14 +1191,16 @@ UBoxComponent* AMetropiaTrainArea::GetFrontExitRoleVolume() const
 	return bReverseDirection ? FrontCharacterTriggerVolume.Get() : FrontExitTriggerVolume.Get();
 }
 
+// 차단 박스는 실제 문 위치에 붙어 있으므로 방향(bReverseDirection)에 따른 역할 전환이 필요 없다.
+// 예전에는 Exit 역할 트리거를 Block으로 바꿨는데, 그러면 트리거를 열차 안쪽으로 넓힐 수 없었다. ( 261109 : 구르기 승차 무시 )
 void AMetropiaTrainArea::SetBackDoorBlockEnabled(bool bEnabled)
 {
-	SetTriggerVolumeBlockPawn(GetBackExitRoleVolume(), bEnabled);
+	SetDoorBlockBoxBlockPawn(BackDoorBlockVolume, bEnabled);
 }
 
 void AMetropiaTrainArea::SetFrontDoorBlockEnabled(bool bEnabled)
 {
-	SetTriggerVolumeBlockPawn(GetFrontExitRoleVolume(), bEnabled);
+	SetDoorBlockBoxBlockPawn(FrontDoorBlockVolume, bEnabled);
 }
 
 bool AMetropiaTrainArea::IsDetectedPlayer(const AActor* Actor) const

@@ -1,4 +1,6 @@
 /*
+* [261109] 완료 즉시 제거 방식으로 변경: OnQuestCompleted 추가, FadeOut 알림·완료 잠금 제거, 연출 없는 제거 분리
+* @date 2026-11-09
 * [261105] 상호작용 시작 시 활성 목록을 기준으로 성공한 대상 ID의 INTERACT 퀘스트 완료
 * @date 2026-11-05
 * [261103] 진행 중인 퀘스트를 모두 비우는 ResetQuestProgress 추가
@@ -35,8 +37,8 @@ struct FWorldContext;
 // 퀘스트 발급, 제거, 달성 카운트가 실제로 바뀐 직후에 호출된다.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnMetropiaQuestUpdated);
 
-// 퀘스트 제거 직전의 FadeOut 연출 시작·종료를 알린다. 퀘스트 ID를 함께 전달한다.
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMetropiaQuestFadeOut, FName, QuestId);
+// 플로우가 완료한 퀘스트를 제거하기 직전에 호출된다. 퀘스트 ID를 함께 전달하며, UI는 이 알림으로 완료 연출을 이어간다.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMetropiaQuestCompleted, FName, QuestId);
 
 /**
  * @brief 퀘스트 발급과 달성 카운트를 관리하는 게임 인스턴스 서브시스템
@@ -61,20 +63,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="Metropia|Quest")
 	FOnMetropiaQuestUpdated OnQuestUpdated;
 
-	// 플로우가 퀘스트를 제거하기 직전에 보낸다. 퀘스트 UI는 이때 FadeOut을 재생하고 끝나면 NotifyQuestFadeOutFinished를 호출한다.
+	// 플로우가 완료한 퀘스트를 즉시 제거하기 직전에 보낸다. 제거된 퀘스트는 이미 활성 목록에서 빠지므로 UI가 이 알림으로 완료·FadeOut 연출을 따로 재생한다.
+	// 강제 제거·시작점 변경에는 보내지 않는다.
 	UPROPERTY(BlueprintAssignable, Category="Metropia|Quest")
-	FOnMetropiaQuestFadeOut OnQuestFadeOutStarted;
-
-	// UI의 FadeOut 연출이 끝났을 때 보낸다. 플로우가 이 알림을 받아 퀘스트를 제거한다.
-	UPROPERTY(BlueprintAssignable, Category="Metropia|Quest")
-	FOnMetropiaQuestFadeOut OnQuestFadeOutFinished;
-
-	// FadeOut 연출 시작을 알린다. 구독한 UI가 없어도 호출할 수 있으며, 종료 알림이 없으면 플로우의 제한 시간에 제거된다.
-	void NotifyQuestFadeOutStarted(FName QuestId);
-
-	// FadeOut 연출 종료를 알린다. 해당 퀘스트가 FadeOut 중이 아니면 플로우가 무시한다.
-	UFUNCTION(BlueprintCallable, Category="Metropia|Quest")
-	void NotifyQuestFadeOutFinished(FName QuestId);
+	FOnMetropiaQuestCompleted OnQuestCompleted;
 
 	// DT에 있는 퀘스트를 진행 목록에 추가한다. DT에 없거나 이미 진행 중이면 거짓.
 	// 실패하면 사유(세팅 미지정, 이미 진행 중, DT에 없음)를 PrintStringWithClass로 화면과 로그에 출력한다.
@@ -111,8 +103,7 @@ public:
 	// 성공한 상호작용의 ID와 실행 직전 활성 목록을 전달한다. 실행 중 새로 발급된 퀘스트에는 소급하지 않는다.
 	int32 NotifyQuestInteractionSucceeded(FName InteractionId, const TArray<FMetropiaActiveQuest>& EligibleQuests);
 
-	// 진행 목록에서 퀘스트를 제거한다. 진행 중이 아니면 거짓.
-	// [261015] 완료 후 3초 대기 중에는 플로우 서브시스템만 제거할 수 있다.
+	// 진행 목록에서 퀘스트를 연출 없이 제거한다. 진행 중이 아니면 거짓.
 	UFUNCTION(BlueprintCallable, Category="Metropia|Quest")
 	bool RemoveQuest(FName QuestId);
 
@@ -137,14 +128,17 @@ public:
 	UFUNCTION(BlueprintPure, Category="Metropia|Quest")
 	TArray<FMetropiaActiveQuest> GetActiveQuests() const;
 
-	// [261103] 진행 중인 퀘스트를 완료 잠금과 관계없이 모두 제거한다. 새 게임 시작 시 사용하며, 제거된 항목이 있으면 갱신 알림을 보낸다.
+	// [261103] 진행 중인 퀘스트를 모두 제거한다. 새 게임 시작 시 사용하며, 제거된 항목이 있으면 갱신 알림을 보낸다.
 	void ResetQuestProgress();
 
 private:
 	friend class UMetropiaQuestFlowSubsystem;
 
-	bool LockQuestCompletion(FName QuestId);
-	bool RemoveQuestInternal(FName QuestId, bool bAllowLocked);
+	// [261109] 플로우 전용. 완료된 퀘스트에 OnQuestCompleted를 보낸 뒤 즉시 제거한다. 완료 상태가 아니면 아무것도 하지 않고 거짓.
+	bool CompleteQuestWithPresentation(FName QuestId);
+
+	// [261109] 연출 알림 없이 제거한다. 강제 제거와 다른 카테고리 시작점 변경에 쓴다. 진행 중이 아니면 거짓.
+	bool RemoveQuestWithoutPresentation(FName QuestId);
 
 	const FMetropiaQuestTableRow* FindQuestRow(FName QuestId) const;
 	FMetropiaActiveQuest* FindActiveQuest(FName QuestId);
@@ -164,7 +158,7 @@ private:
 	// 지정 인벤토리에서 ItemType이 태그 중 하나와 계층 일치하는 아이템 수량을 합산한다. 태그가 비면 전체를 합산한다.
 	int32 CountOwnedItems(const FGameplayTagContainer& ItemTags) const;
 
-	// 활성 ITEM_COUNT의 진행값을 현재 보유 수량으로 맞춘다. 완료 잠금 중인 항목은 고정한다.
+	// 활성 ITEM_COUNT의 진행값을 현재 보유 수량으로 맞춘다.
 	void RefreshItemCountQuests();
 
 	UFUNCTION()

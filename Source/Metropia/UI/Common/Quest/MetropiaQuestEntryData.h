@@ -1,4 +1,6 @@
 /*
+* [261109] FadeOut 종료를 목록 위젯에 알리는 OnFadeOutFinished 추가
+* @date 2026-11-09
 * [261006] 퀘스트 목록 ListView 아이템용 데이터 객체 추가
 * [261013] 퀘스트 설명과 목표 표시 문구를 분리하여 전달
 * [261015] 완료타입·Count·완료 여부 전달 및 TargetCount 제거
@@ -40,7 +42,11 @@ public:
 	DECLARE_MULTICAST_DELEGATE(FOnChanged);
 	FOnChanged OnChanged;
 
-	// 제거 직전 FadeOut이 시작된 퀘스트면 참. 엔트리는 FadeOut 연출 중이거나 투명 상태를 유지한다.
+	// [261109] 엔트리 위젯의 FadeOut 연출이 끝나면 퀘스트 ID와 함께 알린다. 목록 위젯이 구독해 다음 퀘스트 표시로 넘어간다.
+	DECLARE_MULTICAST_DELEGATE_OneParam(FOnFadeOutFinished, FName);
+	FOnFadeOutFinished OnFadeOutFinished;
+
+	// 완료되어 FadeOut이 시작된 퀘스트면 참. 엔트리는 FadeOut 연출 중이거나 투명 상태를 유지한다.
 	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
 	bool bFadingOut = false;
 

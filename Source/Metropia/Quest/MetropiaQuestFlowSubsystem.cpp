@@ -1,4 +1,8 @@
 /*
+* [261109] 완료 즉시 제거·다음 퀘스트 발급(AdvanceAfterCompletion)으로 변경하고 3초 유지·FadeOut 대기·완료 잠금 제거
+* [261109] LevelEntryQuestIds 기반 레벨 진입 재발급 제거
+* [261109] OtherCategoryRestarts 검증 및 완료 시 다른 카테고리 시작점 강제 변경 적용
+* @date 2026-11-09
 * [261106] AdditionalGoalApplied 이벤트는 MoneyBranches 대상만 완료하도록 이벤트 목록 선택 보강
 * [261106] 금액 분기 원본의 일반 이벤트 목록 중복은 경고 후 무시하여 전체 플로우 중단 방지
 * [261106] 이벤트 수신·완료 검사·금액 분기·다음 단계 발급 진단 로그 추가
@@ -40,6 +44,10 @@ void UMetropiaQuestFlowSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 				*Branch.AfterQuestId.ToString(), *UEnum::GetValueAsString(Branch.CompletionEvent), Branch.RequiredMoney,
 				*Branch.BelowMoneyQuestId.ToString(), *Branch.AtLeastMoneyQuestId.ToString(), *Branch.RepeatOtherCategoryFromQuestId.ToString());
 		}
+		for (const FMetropiaQuestOtherRestart& Restart : FlowData->OtherCategoryRestarts)
+		{
+			UE_LOG(LogMetropiaQuest, Log, TEXT("[RestartConfig] quest=%s restartOther=%s"), *Restart.AfterQuestId.ToString(), *Restart.RestartQuestId.ToString());
+		}
 	}
 	if (!bFlowValid)
 	{
@@ -47,7 +55,6 @@ void UMetropiaQuestFlowSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 	}
 
 	QuestSubsystem->OnQuestUpdated.AddUniqueDynamic(this, &UMetropiaQuestFlowSubsystem::HandleQuestUpdated);
-	QuestSubsystem->OnQuestFadeOutFinished.AddUniqueDynamic(this, &UMetropiaQuestFlowSubsystem::HandleQuestFadeOutFinished);
 	WorldInitializedHandle = FWorldDelegates::OnWorldInitializedActors.AddUObject(this, &UMetropiaQuestFlowSubsystem::HandleWorldInitializedActors);
 	if (UWorld* World = GetWorld(); IsValid(World) && World->IsGameWorld() && World->HasBegunPlay())
 	{
@@ -63,10 +70,7 @@ void UMetropiaQuestFlowSubsystem::Deinitialize()
 	if (IsValid(QuestSubsystem))
 	{
 		QuestSubsystem->OnQuestUpdated.RemoveDynamic(this, &UMetropiaQuestFlowSubsystem::HandleQuestUpdated);
-		QuestSubsystem->OnQuestFadeOutFinished.RemoveDynamic(this, &UMetropiaQuestFlowSubsystem::HandleQuestFadeOutFinished);
 	}
-	ClearCompletionState(CookingState);
-	ClearCompletionState(DungeonState);
 	Super::Deinitialize();
 }
 
@@ -82,9 +86,6 @@ bool UMetropiaQuestFlowSubsystem::IsFlowFinished(EMetropiaQuestDisplayLevel Disp
 
 void UMetropiaQuestFlowSubsystem::ResetFlow()
 {
-	// 타이머를 먼저 해제한 뒤 상태를 덮어쓴다.
-	ClearCompletionState(CookingState);
-	ClearCompletionState(DungeonState);
 	CookingState = FMetropiaQuestCategoryFlowState();
 	DungeonState = FMetropiaQuestCategoryFlowState();
 }
@@ -121,11 +122,11 @@ void UMetropiaQuestFlowSubsystem::NotifyFlowEvent(EMetropiaQuestFlowEvent Event)
 				[&Quest](const FMetropiaQuestMoneyBranch& Candidate) { return Candidate.AfterQuestId == Quest.QuestId; });
 			const bool bMatchesEvent = Branch != nullptr
 				? Branch->CompletionEvent == Event : EventQuestIds.Contains(Quest.QuestId);
-			UE_LOG(LogMetropiaQuest, Log, TEXT("[EventCheck] quest=%s event=%s result=%s branch=%d expectedEvent=%s locked=%d progress=%d reason=%s"),
-				*Quest.QuestId.ToString(), *UEnum::GetValueAsString(Event), bMatchesEvent && !Quest.bCompletionLocked ? TEXT("MATCH") : TEXT("SKIP"),
+			UE_LOG(LogMetropiaQuest, Log, TEXT("[EventCheck] quest=%s event=%s result=%s branch=%d expectedEvent=%s progress=%d reason=%s"),
+				*Quest.QuestId.ToString(), *UEnum::GetValueAsString(Event), bMatchesEvent ? TEXT("MATCH") : TEXT("SKIP"),
 				Branch != nullptr, Branch ? *UEnum::GetValueAsString(Branch->CompletionEvent) : TEXT("EventQuestList"),
-				Quest.bCompletionLocked, Quest.CurrentCount, Quest.bCompletionLocked ? TEXT("CompletionLocked") : (bMatchesEvent ? TEXT("Eligible") : TEXT("EventMismatchOrNotRegistered")));
-			if (bMatchesEvent && !Quest.bCompletionLocked)
+				Quest.CurrentCount, bMatchesEvent ? TEXT("Eligible") : TEXT("EventMismatchOrNotRegistered"));
+			if (bMatchesEvent)
 			{
 				const bool bAccepted = QuestSubsystem->SetQuestFinished(Quest.QuestId, true);
 				UE_LOG(LogMetropiaQuest, Log, TEXT("[EventComplete] quest=%s event=%s result=%s"),
@@ -213,6 +214,21 @@ bool UMetropiaQuestFlowSubsystem::ValidateFlow() const
 		BranchSources.Add(Branch.AfterQuestId);
 	}
 
+	TSet<FName> RestartSources;
+	for (const FMetropiaQuestOtherRestart& Restart : FlowData->OtherCategoryRestarts)
+	{
+		FMetropiaQuestTableRow SourceRow;
+		FMetropiaQuestTableRow RestartRow;
+		if (!SeenIds.Contains(Restart.AfterQuestId) || RestartSources.Contains(Restart.AfterQuestId) || !SeenIds.Contains(Restart.RestartQuestId) ||
+			!QuestSubsystem->GetQuestRow(Restart.AfterQuestId, SourceRow) || !QuestSubsystem->GetQuestRow(Restart.RestartQuestId, RestartRow) ||
+			SourceRow.DisplayLevel == RestartRow.DisplayLevel)
+		{
+			UE_LOG(LogMetropiaQuest, Error, TEXT("Quest Flow: invalid other-category restart '%s' -> '%s'."), *Restart.AfterQuestId.ToString(), *Restart.RestartQuestId.ToString());
+			return false;
+		}
+		RestartSources.Add(Restart.AfterQuestId);
+	}
+
 	TSet<FName> EventSources;
 	for (const TArray<FName>* EventIds : {&FlowData->BusinessFinishedQuestIds, &FlowData->EscapeFinishedQuestIds})
 	{
@@ -235,14 +251,6 @@ bool UMetropiaQuestFlowSubsystem::ValidateFlow() const
 		}
 	}
 
-	for (const TPair<FName, FName>& Entry : FlowData->LevelEntryQuestIds)
-	{
-		if (Entry.Key.IsNone() || !SeenIds.Contains(Entry.Value))
-		{
-			UE_LOG(LogMetropiaQuest, Error, TEXT("Quest Flow: level entry quest '%s' for level '%s' is not in the flow."), *Entry.Value.ToString(), *Entry.Key.ToString());
-			return false;
-		}
-	}
 	return true;
 }
 
@@ -273,11 +281,6 @@ void UMetropiaQuestFlowSubsystem::HandleWorldBeginPlay(UWorld* World)
 	if (!bFlowValid || !IsValid(World) || World->GetGameInstance() != GetGameInstance())
 	{
 		return;
-	}
-	const FName LevelName(*UWorld::RemovePIEPrefix(World->GetMapName()));
-	if (const FName* EntryQuestId = FlowData->LevelEntryQuestIds.Find(LevelName))
-	{
-		ForceIssueQuest(*EntryQuestId);
 	}
 	EMetropiaQuestDisplayLevel Level;
 	if (UMetropiaQuestFunctionLibrary::TryGetCurrentQuestDisplayLevel(World, Level))
@@ -361,7 +364,6 @@ void UMetropiaQuestFlowSubsystem::UpdateCategory(EMetropiaQuestDisplayLevel Disp
 		if (!State.CurrentQuestId.IsNone())
 		{
 			UE_LOG(LogMetropiaQuest, Warning, TEXT("[FlowCheck] quest=%s result=STOP reason=ActiveQuestRemovedExternally"), *State.CurrentQuestId.ToString());
-			ClearCompletionState(State);
 			State.CurrentQuestId = NAME_None;
 			// 외부 수동 제거는 다음 단계 완료로 취급하지 않는다.
 			State.bFinished = true;
@@ -370,7 +372,6 @@ void UMetropiaQuestFlowSubsystem::UpdateCategory(EMetropiaQuestDisplayLevel Disp
 	}
 	if (State.CurrentQuestId != ActiveId)
 	{
-		ClearCompletionState(State);
 		State.CurrentQuestId = ActiveId;
 		State.QuestIndex = GetQuestIds(DisplayLevel).Find(ActiveId);
 		State.bStarted = true;
@@ -381,174 +382,76 @@ void UMetropiaQuestFlowSubsystem::UpdateCategory(EMetropiaQuestDisplayLevel Disp
 	int32 RequiredCount = 0;
 	const bool bProgressAvailable = QuestSubsystem->GetQuestProgress(ActiveId, CurrentCount, RequiredCount);
 	const bool bCompleted = QuestSubsystem->IsQuestCompleted(ActiveId);
-	UE_LOG(LogMetropiaQuest, Log, TEXT("[CompletionCheck] quest=%s result=%s progressAvailable=%d progress=%d/%d waitingRemoval=%d fading=%d index=%d next=%s money=%d"),
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[CompletionCheck] quest=%s result=%s progressAvailable=%d progress=%d/%d index=%d money=%d"),
 		*ActiveId.ToString(), bCompleted ? TEXT("SUCCESS") : TEXT("INCOMPLETE"), bProgressAvailable, CurrentCount, RequiredCount,
-		State.bWaitingForRemoval, State.bFadingOut, State.QuestIndex, *State.NextQuestId.ToString(), GameProgressSubsystem->GetMoney());
-	if (!State.bWaitingForRemoval && bCompleted)
+		State.QuestIndex, GameProgressSubsystem->GetMoney());
+	if (bCompleted)
 	{
-		BeginCompletionDelay(DisplayLevel);
+		AdvanceAfterCompletion(DisplayLevel);
 	}
 }
 
-void UMetropiaQuestFlowSubsystem::BeginCompletionDelay(EMetropiaQuestDisplayLevel DisplayLevel)
+void UMetropiaQuestFlowSubsystem::AdvanceAfterCompletion(EMetropiaQuestDisplayLevel DisplayLevel)
 {
 	FMetropiaQuestCategoryFlowState& State = GetState(DisplayLevel);
-	if (!QuestSubsystem->LockQuestCompletion(State.CurrentQuestId))
-	{
-		UE_LOG(LogMetropiaQuest, Warning, TEXT("[CompletionLock] quest=%s result=FAIL reason=NotActiveOrIncomplete"), *State.CurrentQuestId.ToString());
-		return;
-	}
+	const FName CompletedQuestId = State.CurrentQuestId;
 	const TArray<FName>& Ids = GetQuestIds(DisplayLevel);
-	State.NextQuestId = State.QuestIndex != INDEX_NONE && Ids.IsValidIndex(State.QuestIndex + 1) ? Ids[State.QuestIndex + 1] : NAME_None;
-	State.RepeatOtherCategoryFromQuestId = NAME_None;
+	FName NextId = State.QuestIndex != INDEX_NONE && Ids.IsValidIndex(State.QuestIndex + 1) ? Ids[State.QuestIndex + 1] : NAME_None;
+	FName RestartOtherId;
 	for (const FMetropiaQuestMoneyBranch& Branch : FlowData->MoneyBranches)
 	{
-		if (Branch.AfterQuestId != State.CurrentQuestId)
+		if (Branch.AfterQuestId != CompletedQuestId)
 		{
 			continue;
 		}
-		// 완료 시점의 보유 금액으로 분기를 확정한다. 3초 대기 중 금액 변경은 판정을 뒤집지 않는다.
+		// 완료 시점의 보유 금액으로 분기를 확정한다.
 		const int32 Money = GameProgressSubsystem->GetMoney();
 		if (Money < Branch.RequiredMoney)
 		{
-			State.NextQuestId = Branch.BelowMoneyQuestId;
-			State.RepeatOtherCategoryFromQuestId = Branch.RepeatOtherCategoryFromQuestId;
+			NextId = Branch.BelowMoneyQuestId;
+			RestartOtherId = Branch.RepeatOtherCategoryFromQuestId;
 		}
 		else if (!Branch.AtLeastMoneyQuestId.IsNone())
 		{
-			State.NextQuestId = Branch.AtLeastMoneyQuestId;
+			NextId = Branch.AtLeastMoneyQuestId;
 		}
-		UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Flow Money Branch: %s, money=%d target=%d next=%s"), *State.CurrentQuestId.ToString(), Money, Branch.RequiredMoney, *State.NextQuestId.ToString());
+		UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Flow Money Branch: %s, money=%d target=%d next=%s"), *CompletedQuestId.ToString(), Money, Branch.RequiredMoney, *NextId.ToString());
 		UE_LOG(LogMetropiaQuest, Log, TEXT("[MoneyBranch] quest=%s result=%s money=%d requiredMoney=%d shortfall=%lld next=%s repeatOther=%s reason=%s"),
-			*State.CurrentQuestId.ToString(), Money >= Branch.RequiredMoney ? TEXT("SUCCESS") : TEXT("FAIL"), Money, Branch.RequiredMoney,
-			FMath::Max<int64>(0, static_cast<int64>(Branch.RequiredMoney) - Money), *State.NextQuestId.ToString(), *State.RepeatOtherCategoryFromQuestId.ToString(),
+			*CompletedQuestId.ToString(), Money >= Branch.RequiredMoney ? TEXT("SUCCESS") : TEXT("FAIL"), Money, Branch.RequiredMoney,
+			FMath::Max<int64>(0, static_cast<int64>(Branch.RequiredMoney) - Money), *NextId.ToString(), *RestartOtherId.ToString(),
 			Money >= Branch.RequiredMoney ? TEXT("TargetReached") : TEXT("InsufficientMoney"));
 		break;
 	}
-	State.bWaitingForRemoval = true;
-	UE_LOG(LogMetropiaQuest, Log, TEXT("[CompletionDelay] quest=%s result=START seconds=3 next=%s"), *State.CurrentQuestId.ToString(), *State.NextQuestId.ToString());
-	GetGameInstance()->GetTimerManager().SetTimer(State.RemovalTimer,
-		FTimerDelegate::CreateUObject(this, &UMetropiaQuestFlowSubsystem::HandleCompletionDelayExpired, DisplayLevel, State.CurrentQuestId), 3.0f, false);
-}
-
-void UMetropiaQuestFlowSubsystem::ClearCompletionState(FMetropiaQuestCategoryFlowState& State)
-{
-	GetGameInstance()->GetTimerManager().ClearTimer(State.RemovalTimer);
-	State.bWaitingForRemoval = false;
-	State.bFadingOut = false;
-	State.NextQuestId = NAME_None;
-	State.RepeatOtherCategoryFromQuestId = NAME_None;
-	State.PendingRestartQuestId = NAME_None;
-}
-
-void UMetropiaQuestFlowSubsystem::HandleCompletionDelayExpired(EMetropiaQuestDisplayLevel DisplayLevel, FName CompletedQuestId)
-{
-	FMetropiaQuestCategoryFlowState& State = GetState(DisplayLevel);
-	if (!bFlowValid || !State.bWaitingForRemoval || State.bFadingOut || State.CurrentQuestId != CompletedQuestId)
+	// 금액 분기 결과와 별개로 지정된 퀘스트 완료 시 다른 카테고리 시작점을 강제로 바꾼다.
+	if (const FMetropiaQuestOtherRestart* Restart = FlowData->OtherCategoryRestarts.FindByPredicate(
+		[CompletedQuestId](const FMetropiaQuestOtherRestart& Candidate) { return Candidate.AfterQuestId == CompletedQuestId; }))
 	{
+		RestartOtherId = Restart->RestartQuestId;
+		UE_LOG(LogMetropiaQuest, Log, TEXT("[ForcedRestart] quest=%s result=SET restart=%s"), *CompletedQuestId.ToString(), *Restart->RestartQuestId.ToString());
+	}
+
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[Advance] quest=%s result=BEGIN next=%s repeatOther=%s"),
+		*CompletedQuestId.ToString(), *NextId.ToString(), *RestartOtherId.ToString());
+	// 완료 연출은 UI가 OnQuestCompleted로 따로 재생하므로 퀘스트는 바로 제거하고 다음 퀘스트를 발급한다.
+	if (!QuestSubsystem->CompleteQuestWithPresentation(CompletedQuestId))
+	{
+		UE_LOG(LogMetropiaQuest, Warning, TEXT("[Advance] quest=%s result=FAIL reason=NotActiveOrIncomplete next=%s"), *CompletedQuestId.ToString(), *NextId.ToString());
+		State.bFinished = true;
 		return;
 	}
-
-	// 3초 유지가 끝나면 바로 제거하지 않고 UI가 FadeOut을 마치기를 기다린다. UI가 없거나 연출이 끝나지 않으면 제한 시간에 제거한다.
-	const float FadeOutTimeout = GetDefault<UMetropiaQuestSettings>()->FadeOutTimeout;
-	if (FadeOutTimeout <= 0.0f)
+	State.CurrentQuestId = NAME_None;
+	State.QuestIndex = NextId.IsNone() ? INDEX_NONE : Ids.Find(NextId);
+	State.bFinished = NextId.IsNone();
+	UE_LOG(LogMetropiaQuest, Log, TEXT("[Advance] quest=%s result=REMOVED next=%s nextIndex=%d finished=%d"),
+		*CompletedQuestId.ToString(), *NextId.ToString(), State.QuestIndex, State.bFinished);
+	if (!RestartOtherId.IsNone())
 	{
-		FinishQuestRemoval(DisplayLevel, CompletedQuestId);
-		return;
+		RestartOtherCategory(RestartOtherId);
 	}
-	State.bFadingOut = true;
-	UE_LOG(LogMetropiaQuest, Log, TEXT("[FadeOut] quest=%s result=START timeout=%.2f"), *CompletedQuestId.ToString(), FadeOutTimeout);
-	GetGameInstance()->GetTimerManager().SetTimer(State.RemovalTimer,
-		FTimerDelegate::CreateUObject(this, &UMetropiaQuestFlowSubsystem::FinishQuestRemoval, DisplayLevel, CompletedQuestId), FadeOutTimeout, false);
-	QuestSubsystem->NotifyQuestFadeOutStarted(CompletedQuestId);
-}
-
-void UMetropiaQuestFlowSubsystem::HandleQuestFadeOutFinished(FName QuestId)
-{
-	for (EMetropiaQuestDisplayLevel Level : {EMetropiaQuestDisplayLevel::Cooking, EMetropiaQuestDisplayLevel::Dungeon})
+	if (!State.bFinished && !State.bWaitingForEntry)
 	{
-		const FMetropiaQuestCategoryFlowState& State = GetState(Level);
-		if (State.bFadingOut && State.CurrentQuestId == QuestId)
-		{
-			FinishQuestRemoval(Level, QuestId);
-			return;
-		}
+		IssueCurrentStep(DisplayLevel);
 	}
-}
-
-void UMetropiaQuestFlowSubsystem::FinishQuestRemoval(EMetropiaQuestDisplayLevel DisplayLevel, FName CompletedQuestId)
-{
-	FMetropiaQuestCategoryFlowState& State = GetState(DisplayLevel);
-	if (!bFlowValid || !State.bWaitingForRemoval || State.CurrentQuestId != CompletedQuestId)
-	{
-		return;
-	}
-	{
-		TGuardValue<bool> Guard(bUpdatingFlow, true);
-		const bool bDeferredRestart = !State.PendingRestartQuestId.IsNone();
-		const FName NextId = bDeferredRestart ? State.PendingRestartQuestId : State.NextQuestId;
-		const FName OtherRestartId = bDeferredRestart ? NAME_None : State.RepeatOtherCategoryFromQuestId;
-		UE_LOG(LogMetropiaQuest, Log, TEXT("[Advance] quest=%s result=BEGIN next=%s repeatOther=%s deferredRestart=%d"),
-			*CompletedQuestId.ToString(), *NextId.ToString(), *OtherRestartId.ToString(), bDeferredRestart);
-		ClearCompletionState(State);
-		if (!QuestSubsystem->RemoveQuestInternal(CompletedQuestId, true))
-		{
-			UE_LOG(LogMetropiaQuest, Warning, TEXT("[Advance] quest=%s result=FAIL reason=RemovalRejected next=%s"), *CompletedQuestId.ToString(), *NextId.ToString());
-			State.bFinished = true;
-			return;
-		}
-		State.CurrentQuestId = NAME_None;
-		State.QuestIndex = NextId.IsNone() ? INDEX_NONE : GetQuestIds(DisplayLevel).Find(NextId);
-		State.bFinished = NextId.IsNone();
-		UE_LOG(LogMetropiaQuest, Log, TEXT("[Advance] quest=%s result=REMOVED next=%s nextIndex=%d finished=%d"),
-			*CompletedQuestId.ToString(), *NextId.ToString(), State.QuestIndex, State.bFinished);
-		if (bDeferredRestart)
-		{
-			EMetropiaQuestDisplayLevel CurrentLevel;
-			State.bWaitingForEntry = !UMetropiaQuestFunctionLibrary::TryGetCurrentQuestDisplayLevel(GetGameInstance(), CurrentLevel) || CurrentLevel != DisplayLevel;
-		}
-		if (!OtherRestartId.IsNone())
-		{
-			RestartOtherCategory(OtherRestartId);
-		}
-		if (!State.bFinished && !State.bWaitingForEntry)
-		{
-			IssueCurrentStep(DisplayLevel);
-		}
-	}
-	HandleQuestUpdated();
-}
-
-void UMetropiaQuestFlowSubsystem::ForceIssueQuest(FName QuestId)
-{
-	FMetropiaQuestTableRow Row;
-	if (bUpdatingFlow || !QuestSubsystem->GetQuestRow(QuestId, Row))
-	{
-		return;
-	}
-	{
-		TGuardValue<bool> Guard(bUpdatingFlow, true);
-		// GetActiveQuests는 복사본이므로 순회 중 제거해도 안전하다.
-		for (const FMetropiaActiveQuest& Quest : QuestSubsystem->GetActiveQuests())
-		{
-			FMetropiaQuestTableRow ActiveRow;
-			if (QuestSubsystem->GetQuestRow(Quest.QuestId, ActiveRow) && ActiveRow.DisplayLevel == Row.DisplayLevel)
-			{
-				QuestSubsystem->RemoveQuestInternal(Quest.QuestId, true);
-			}
-		}
-
-		FMetropiaQuestCategoryFlowState& State = GetState(Row.DisplayLevel);
-		ClearCompletionState(State);
-		State.CurrentQuestId = NAME_None;
-		State.QuestIndex = GetQuestIds(Row.DisplayLevel).Find(QuestId);
-		State.bStarted = true;
-		State.bFinished = false;
-		State.bWaitingForEntry = false;
-		IssueCurrentStep(Row.DisplayLevel);
-		UE_LOG(LogMetropiaQuest, Log, TEXT("Quest Flow: re-issued '%s' on level entry."), *QuestId.ToString());
-	}
-	HandleQuestUpdated();
 }
 
 void UMetropiaQuestFlowSubsystem::RestartOtherCategory(FName QuestId)
@@ -559,17 +462,11 @@ void UMetropiaQuestFlowSubsystem::RestartOtherCategory(FName QuestId)
 		return;
 	}
 	FMetropiaQuestCategoryFlowState& State = GetState(Row.DisplayLevel);
-	if (State.bWaitingForRemoval)
-	{
-		// 다른 카테고리도 완료 표시를 3초 유지한 뒤 지정된 반복 단계로 돌아간다.
-		State.PendingRestartQuestId = QuestId;
-		return;
-	}
+	// 강제 변경이므로 진행 중이던 퀘스트는 완료 연출 없이 제거한다.
 	if (!State.CurrentQuestId.IsNone())
 	{
-		QuestSubsystem->RemoveQuestInternal(State.CurrentQuestId, false);
+		QuestSubsystem->RemoveQuestWithoutPresentation(State.CurrentQuestId);
 	}
-	ClearCompletionState(State);
 	State.CurrentQuestId = NAME_None;
 	State.QuestIndex = GetQuestIds(Row.DisplayLevel).Find(QuestId);
 	State.bFinished = false;

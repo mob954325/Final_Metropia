@@ -1,4 +1,12 @@
 /*
+* [261109] 사용자가 이동한 공통 Interaction 폴더의 알림 WBP 경로 반영
+* @date 2026-11-09
+*/
+/*
+* [261109] 화면 알림의 부모 타입과 기본 WBP를 독립 알림 클래스로 변경
+* @date 2026-11-09
+*/
+/*
 * [261104] 화면 고정 알림에 기존 그라데이션 안내 박스 클래스 지정
 * @date 2026-11-04
 */
@@ -14,7 +22,7 @@
 #include "MetropiaInteractionNoticeSettings.generated.h"
 
 class UDataTable;
-class UMetropiaEscapeTimerWidget;
+class UMetropiaInteractionNoticeWidget;
 
 UCLASS(Config=Game, DefaultConfig, meta=(DisplayName="Interaction Notice"))
 class METROPIA_API UMetropiaInteractionNoticeSettings : public UDeveloperSettings
@@ -23,9 +31,9 @@ class METROPIA_API UMetropiaInteractionNoticeSettings : public UDeveloperSetting
 
 public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Notice")
-	TSoftClassPtr<UMetropiaEscapeTimerWidget> ScreenNoticeWidgetClass =
-		TSoftClassPtr<UMetropiaEscapeTimerWidget>(FSoftObjectPath(
-			TEXT("/Game/Blueprints/UI/Battle/EscapeTimer/WBP_EscapeTimer.WBP_EscapeTimer_C")));
+	TSoftClassPtr<UMetropiaInteractionNoticeWidget> ScreenNoticeWidgetClass =
+		TSoftClassPtr<UMetropiaInteractionNoticeWidget>(FSoftObjectPath(
+			TEXT("/Game/Blueprints/UI/Common/Interaction/WBP_InteractionNotice.WBP_InteractionNotice_C")));
 
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category="Notice",
 		meta=(RequiredAssetDataTags="RowStructure=/Script/Metropia.MetropiaInteractionNoticeEffectRow"))

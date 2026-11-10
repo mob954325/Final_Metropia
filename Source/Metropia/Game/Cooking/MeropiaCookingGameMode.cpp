@@ -1,4 +1,6 @@
 /*
+* [261109] 게임 완료 판정에 벽 교체 비용(AdditionalTargetMoney) 차감 예정분을 포함
+* @date 2026-11-09
 * [261106] 장사 시작 환경음을 AMB_Kitchen에서 지하철 환경음(AMB_Subway)으로 변경
 * [261106] 영업 시작·종료·정산·중복 통지 차단 진단 로그 추가
 * [261106] 수익 정산과 퀘스트 이벤트를 실제 영업 종료 시 처리하고 종료 버튼 중복 통지 방지
@@ -320,7 +322,20 @@ bool AMeropiaCookingGameMode::TryCompleteGameAfterBusiness()
 	// 기존 호출자도 정산을 보장하되 이미 종료된 영업의 이벤트를 다음 퀘스트에 다시 적용하지 않는다.
 	NotifyBusinessFinished();
 	UMetropiaGameProgressSubsystem* Progress = GetProgressSubsystem();
-	if (!IsValid(Progress) || !Progress->TryCompleteGame(CompletionTargetMoney))
+	if (!IsValid(Progress))
+	{
+		return false;
+	}
+
+	// 벽 교체 비용은 연출이 끝날 때 차감되므로, 이번에 차감될 예정이면 차감 뒤 잔액이 목표를 넘는지로 판정한다.
+	// 이미 처리됐다면 소지금에 차감이 반영되어 있어 목표액을 그대로 쓴다.
+	int32 RequiredMoney = CompletionTargetMoney;
+	if (!Progress->IsAdditionalGoalProcessed()
+		&& (Progress->IsAdditionalGoalPending() || Progress->GetMoney() >= AdditionalTargetMoney))
+	{
+		RequiredMoney += AdditionalTargetMoney;
+	}
+	if (!Progress->TryCompleteGame(RequiredMoney))
 	{
 		return false;
 	}

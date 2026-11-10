@@ -1,4 +1,6 @@
 /*
+* [261109] FadeOut 종료 통지 대상을 퀘스트 서브시스템에서 엔트리 데이터의 OnFadeOutFinished로 변경
+* @date 2026-11-09
 * [261006] 퀘스트 목록 엔트리 위젯 베이스 클래스 추가 (IUserObjectListEntry 구현)
 * [261006] 리스트 아이템 데이터를 받아 제목/목표/카운트 텍스트 표시
 * [261006] 퀘스트 완료 시 색상 비활성화, Image_Check 표시, Image_Icon 숨김 처리
@@ -38,7 +40,7 @@ class UWidgetAnimation;
  *
  *			[261016] 연출은 WBP_QuestEntryWidget에 같은 이름으로 만든 애니메이션을 재생한다. 애니메이션이 없으면 연출 없이 처리한다.
  *			- Anim_FadeIn: 엔트리가 목록에 추가될 때. Horizontal_Title이 먼저 나타나고, 끝나면 Horizontal_Description과 Horizontal_Objective가 함께 나타난다.
- *			- Anim_FadeOut: 제거 직전. Vertical_Root 전체가 사라지고, 끝나면 퀘스트 서브시스템에 알려 그제서야 퀘스트가 제거된다.
+ *			- Anim_FadeOut: 완료 표시를 유지한 뒤 목록에서 빠지기 직전. Vertical_Root 전체가 사라지고, 끝나면 엔트리 데이터의 OnFadeOutFinished로 목록 위젯에 알려 다음 퀘스트를 표시한다.
  *			- Anim_HighlightStart: RetainerBox_Highlight의 투명도를 1로 올리고 Scale X를 0 -> 1로 키워 황금 그라데이션 배경이 좌에서 우로 뻗어 유지된다.
  *			  FadeIn 시작과 퀘스트 완료 즉시 재생한다.
  *			- Anim_HighlightEnd: RetainerBox_Highlight의 투명도만 1 -> 0으로 줄여 배경을 지운다. 퀘스트가 추가되어 시작한 하이라이트는
@@ -52,7 +54,7 @@ class METROPIA_API UMetropiaQuestEntryWidget : public UUserWidget, public IUserO
 public:
 	UMetropiaQuestEntryWidget(const FObjectInitializer& ObjectInitializer);
 
-	// Anim_FadeOut과 Anim_HighlightEnd를 함께 재생하고, FadeOut이 끝나면 퀘스트 서브시스템에 알린다. 애니메이션이 없으면 바로 알린다.
+	// Anim_FadeOut과 Anim_HighlightEnd를 함께 재생하고, FadeOut이 끝나면 엔트리 데이터의 OnFadeOutFinished로 알린다. 애니메이션이 없으면 바로 알린다.
 	void PlayFadeOut();
 
 protected:

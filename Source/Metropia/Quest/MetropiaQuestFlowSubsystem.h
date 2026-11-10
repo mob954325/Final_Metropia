@@ -1,4 +1,7 @@
 /*
+* [261109] 완료 즉시 제거·다음 퀘스트 발급 방식으로 변경하고 3초 유지·FadeOut 대기 상태 제거
+* [261109] 레벨 진입 시 퀘스트 재발급(ForceIssueQuest) 제거
+* @date 2026-11-09
 * [261105] 플로우 에셋의 이벤트 설정으로 활성 퀘스트 완료 처리
 * @date 2026-11-05
 * [261103] 카테고리별 진행 상태를 처음으로 되돌리는 ResetFlow 추가
@@ -12,7 +15,6 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
-#include "TimerManager.h"
 #include "MetropiaQuestTypes.h"
 #include "MetropiaQuestFlowSubsystem.generated.h"
 
@@ -30,19 +32,12 @@ struct FMetropiaQuestCategoryFlowState
 	bool bStarted = false;
 	bool bFinished = false;
 	bool bWaitingForEntry = false;
-	bool bWaitingForRemoval = false;
-	// 3초 유지가 끝나고 UI의 FadeOut이 끝나기를 기다리는 중이다. 이 동안에도 퀘스트는 제거하지 않는다.
-	bool bFadingOut = false;
-	FName NextQuestId;
-	FName RepeatOtherCategoryFromQuestId;
-	FName PendingRestartQuestId;
-	FTimerHandle RemovalTimer;
 };
 
 /**
  * @brief Cooking·Dungeon별 퀘스트 순서와 완료 후 전환을 관리한다.
- * @details 해당 종류의 레벨 최초 진입 시 시작한다. 완료 퀘스트는 게임 시간 3초 뒤 제거하고 다음을 발급한다.
- *          GameInstance 타이머를 사용하므로 일시정지 시 멈추며 레벨 전환에도 남은 시간이 유지된다.
+ * @details 해당 종류의 레벨 최초 진입 시 시작한다. 퀘스트가 완료되면 즉시 제거하고 다음 퀘스트를 발급한다.
+ *          완료·FadeOut 연출은 퀘스트 목록 UI가 OnQuestCompleted를 받아 따로 재생한다.
  */
 UCLASS()
 class METROPIA_API UMetropiaQuestFlowSubsystem : public UGameInstanceSubsystem
@@ -81,19 +76,12 @@ private:
 	void HandleQuestUpdated();
 
 	void UpdateCategory(EMetropiaQuestDisplayLevel DisplayLevel);
-	void BeginCompletionDelay(EMetropiaQuestDisplayLevel DisplayLevel);
-	void HandleCompletionDelayExpired(EMetropiaQuestDisplayLevel DisplayLevel, FName CompletedQuestId);
 
-	// FadeOut 종료 알림 또는 제한 시간 만료 시 퀘스트를 제거하고 다음 퀘스트를 발급한다.
-	void FinishQuestRemoval(EMetropiaQuestDisplayLevel DisplayLevel, FName CompletedQuestId);
+	// 완료된 현재 퀘스트의 다음 단계(금액 분기·강제 시작점 변경 포함)를 정해 즉시 제거하고 다음 퀘스트를 발급한다.
+	void AdvanceAfterCompletion(EMetropiaQuestDisplayLevel DisplayLevel);
 
-	UFUNCTION()
-	void HandleQuestFadeOutFinished(FName QuestId);
+	// 다른 카테고리의 현재 퀘스트를 연출 없이 제거하고 지정 퀘스트부터 다시 진행한다.
 	void RestartOtherCategory(FName QuestId);
-	void ClearCompletionState(FMetropiaQuestCategoryFlowState& State);
-
-	// 같은 카테고리의 활성 퀘스트를 완료 대기 여부와 관계없이 제거하고 지정 퀘스트부터 다시 진행한다.
-	void ForceIssueQuest(FName QuestId);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMetropiaQuestSubsystem> QuestSubsystem;

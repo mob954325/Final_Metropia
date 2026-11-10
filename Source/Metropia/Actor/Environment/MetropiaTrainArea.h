@@ -127,13 +127,13 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "TrainArea|Door")
 	void OnAlightingDelayCompleted();
 
-	// Back 문의 Exit 역할 볼륨을 플레이어를 막는 콜리전(Pawn Block)으로 전환/복귀한다.
-	// Back Entry 타이머 만료 시 자동으로 켜지고, Back 문이 열릴 때 꺼진다.
+	// Back 문 차단 박스(BackDoorBlockVolume)를 플레이어를 막는 콜리전(Pawn Block)으로 전환/해제한다.
+	// Back Entry 타이머 만료 시 자동으로 켜지고, Back 문이 열릴 때 꺼진다. (트리거 볼륨은 바꾸지 않는다)
 	UFUNCTION(BlueprintCallable, Category = "TrainArea|Door")
 	void SetBackDoorBlockEnabled(bool bEnabled);
 
-	// Front 문의 Exit 역할 볼륨을 플레이어를 막는 콜리전(Pawn Block)으로 전환/복귀한다.
-	// Front Entry 타이머 만료 시 자동으로 켜지고, Front 문이 열릴 때 꺼진다.
+	// Front 문 차단 박스(FrontDoorBlockVolume)를 플레이어를 막는 콜리전(Pawn Block)으로 전환/해제한다.
+	// Front Entry 타이머 만료 시 자동으로 켜지고, Front 문이 열릴 때 꺼진다. (트리거 볼륨은 바꾸지 않는다)
 	UFUNCTION(BlueprintCallable, Category = "TrainArea|Door")
 	void SetFrontDoorBlockEnabled(bool bEnabled);
 
@@ -201,7 +201,7 @@ protected:
 
 	// true면 이 열차의 진입/이탈 트리거와 내부 점유 판정, 하차 스크린도어 접촉이 플레이어를 감지하지 못한다.
 	// (문 닫기/출발 예약/하차 완료/시야각 제거가 플레이어에 반응하지 않는다. 몬스터 열차처럼 플레이어와 무관하게 움직이는 열차에 켠다.)
-	// 감지만 막는다. 플레이어를 열차 바닥에 태우는 동작과 Exit 볼륨의 Pawn Block 충돌은 그대로다.
+	// 감지만 막는다. 플레이어를 열차 바닥에 태우는 동작과 문 차단 박스의 Pawn Block 충돌은 그대로다.
 	// 런타임에 바꿀 때는 SetIgnorePlayerTriggers를 쓴다. (이미 쌓인 감지 상태를 정리해 준다.)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TrainArea|Trigger")
 	bool bIgnorePlayerTriggers = false;
@@ -457,8 +457,17 @@ private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UBoxComponent> FrontExitTriggerVolume;
 
-	// 문이 닫히기 시작하면 Exit 역할 볼륨의 Pawn 응답을 Block으로 바꿔 플레이어가 빠져나가지 못하게 한다.
-	// (별도 차단 박스 없음. Exit 볼륨은 통로 전체를 덮도록 배치할 것.)
+	// 문 차단 전용 박스. 문이 닫히기 시작하면 Pawn 응답을 Block으로, 문이 열리면 Ignore로 바꾼다. (평소에는 아무것도 막지 않는다)
+	// 트리거 볼륨은 항상 Overlap으로 남아 감지만 하므로, 트리거를 열차 안쪽으로 넓혀도 차단 범위가 바뀌지 않는다.
+	// 배치 조건 (문이 닫히는 순간 플레이어와 겹치지 않게): 각 문의 두 트리거(Character / Exit)가 정방향 기준으로 서로 겹치는
+	// 얇은 판 안에 두고, 통로 폭과 높이 전체를 덮는다. 문은 플레이어가 그 문의 Exit 역할 볼륨에서 완전히 벗어났을 때만 닫히므로
+	// (승차·하차 모두), 두 트리거가 겹치는 판 안의 차단 박스는 정방향/역방향 어느 쪽에서 닫혀도 플레이어 캡슐과 겹치지 않는다.
+	// 트리거를 넓힐 때도 문 쪽 경계(정방향 BackCharacter의 바깥 면, FrontExit의 바깥 면)는 이 판을 덮는 위치로 유지할 것.
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UBoxComponent> BackDoorBlockVolume;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UBoxComponent> FrontDoorBlockVolume;
 
 	// BackCharacterTriggerVolume 진입 후 OnBackEntryDelayCompleted 호출까지의 지연 시간 (초)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "TrainArea|Door", meta = (AllowPrivateAccess = "true"))

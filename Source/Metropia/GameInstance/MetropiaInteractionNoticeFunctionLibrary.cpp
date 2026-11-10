@@ -1,4 +1,8 @@
 /*
+* [261109] 독립 알림 WBP를 생성하며 탈출 타이머 의존 제거
+* @date 2026-11-09
+*/
+/*
 * [261104] DT 원본을 유지하며 호출기별 화면 오프셋을 복사한 효과에 합산
 * @date 2026-11-04
 */
@@ -25,7 +29,25 @@
 #include "Metropia/GameInstance/SubSystem/MetropiaInteractionNoticeSubsystem.h"
 #include "Metropia/UI/Common/Interaction/MetropiaInteractionNoticeSettings.h"
 #include "Metropia/UI/Common/Interaction/MetropiaInteractionNoticeWidget.h"
-#include "Metropia/UI/Battle/Escape/MetropiaEscapeTimerWidget.h"
+
+void UMetropiaInteractionNoticeFunctionLibrary::HideInteractionNotice(AActor* TargetActor)
+{
+	if (!IsValid(TargetActor))
+	{
+		return;
+	}
+	TArray<UUserWidget*> Widgets;
+	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(TargetActor, Widgets,
+		UMetropiaInteractionNoticeWidget::StaticClass(), false);
+	for (UUserWidget* Widget : Widgets)
+	{
+		UMetropiaInteractionNoticeWidget* Notice = Cast<UMetropiaInteractionNoticeWidget>(Widget);
+		if (Notice && Notice->GetNoticeTarget() == TargetActor)
+		{
+			Notice->RemoveFromParent();
+		}
+	}
+}
 
 FText UMetropiaInteractionNoticeFunctionLibrary::GetInteractionNoticeText(
 	const UObject* WorldContextObject, FName TextRowName)
@@ -75,42 +97,16 @@ bool UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(
 	}
 	FMetropiaInteractionNoticeEffectRow AppliedEffect = *Effect;
 	AppliedEffect.ScreenOffset += AdditionalScreenOffset;
+	UClass* WidgetClass = UMetropiaInteractionNoticeWidget::StaticClass();
 	if (bFixedToScreen)
 	{
-		UClass* WidgetClass = GetDefault<UMetropiaInteractionNoticeSettings>()->ScreenNoticeWidgetClass.LoadSynchronous();
-		if (!IsValid(WidgetClass) || WidgetClass->HasAnyClassFlags(CLASS_Abstract))
+		WidgetClass = GetDefault<UMetropiaInteractionNoticeSettings>()->ScreenNoticeWidgetClass.LoadSynchronous();
+		if (!IsValid(WidgetClass) || !WidgetClass->IsChildOf(UMetropiaInteractionNoticeWidget::StaticClass()) ||
+			WidgetClass->HasAnyClassFlags(CLASS_Abstract))
 		{
+			UE_LOG(LogTemp, Warning, TEXT("화면 알림 전용 위젯 클래스를 불러오지 못했습니다."));
 			return false;
 		}
-		TArray<UUserWidget*> ExistingBanners;
-		UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, ExistingBanners,
-			UMetropiaEscapeTimerWidget::StaticClass(), false);
-		bool bBannerShown = false;
-		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
-		{
-			APlayerController* PlayerController = It->Get();
-			if (!IsValid(PlayerController) || !PlayerController->IsLocalController() || !PlayerController->GetLocalPlayer())
-			{
-				continue;
-			}
-			UMetropiaEscapeTimerWidget* Banner = CreateWidget<UMetropiaEscapeTimerWidget>(PlayerController, WidgetClass);
-			if (!Banner || !Banner->AddToPlayerScreen(10))
-			{
-				continue;
-			}
-			// 위치와 배경은 기존 WBP 배치를 유지하고 문구 연출은 DT에서 적용한다.
-			Banner->StartNotice(TargetActor, Text, AppliedEffect);
-			for (UUserWidget* Existing : ExistingBanners)
-			{
-				UMetropiaEscapeTimerWidget* Previous = Cast<UMetropiaEscapeTimerWidget>(Existing);
-				if (Previous && Previous->GetOwningPlayer() == PlayerController && Previous->GetNoticeTarget() == TargetActor)
-				{
-					Previous->CancelCountdown();
-				}
-			}
-			bBannerShown = true;
-		}
-		return bBannerShown;
 	}
 	TArray<UUserWidget*> ExistingWidgets;
 	UWidgetBlueprintLibrary::GetAllWidgetsOfClass(World, ExistingWidgets,
@@ -124,7 +120,7 @@ bool UMetropiaInteractionNoticeFunctionLibrary::ShowInteractionNotice(
 			continue;
 		}
 		UMetropiaInteractionNoticeWidget* Widget = CreateWidget<UMetropiaInteractionNoticeWidget>(
-			PlayerController, UMetropiaInteractionNoticeWidget::StaticClass());
+			PlayerController, WidgetClass);
 		if (!Widget)
 		{
 			continue;

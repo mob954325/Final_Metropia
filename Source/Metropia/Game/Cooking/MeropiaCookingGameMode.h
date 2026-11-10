@@ -1,4 +1,6 @@
 /*
+* [261109] TryCompleteGameAfterBusiness 판정 기준에 벽 교체 비용 반영 설명 추가
+* @date 2026-11-09
 * [261106] 실제 영업 종료 시 정산 후 퀘스트 이벤트를 한 번 통지
 * @date 2026-11-06
 * [261022] 게임 완료 확정과 진행 초기화를 분리(TryCompleteGameAfterBusiness / FinishGameCompletion)
@@ -77,6 +79,7 @@ public:
 
 	// 결과창의 영업 종료 버튼에서 호출해 게임 완료를 확정한다. 소지금과 진행 정보는 유지하며,
 	// 완료 연출이 끝난 뒤 FinishGameCompletion으로 초기화한다.
+	// 벽 교체가 아직 처리되지 않았고 이번에 대기 상태가 되면 비용 차감 뒤 잔액(목표액 + 벽 교체 비용 이상)으로 판정한다.
 	bool TryCompleteGameAfterBusiness();
 
 	// 영업 종료 정산 후 호출한다. 결과창을 닫기 전에도 퀘스트 분기를 확정하며 같은 영업은 한 번만 통지한다.

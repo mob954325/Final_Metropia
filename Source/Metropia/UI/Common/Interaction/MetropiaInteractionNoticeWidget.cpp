@@ -1,4 +1,8 @@
 /*
+* [261109] 독립 WBP의 배경/텍스트 배치를 보존하고 알림 효과와 수명을 직접 관리
+* @date 2026-11-09
+*/
+/*
 * [261104] 화면 고정 알림에도 효과 DT의 ScreenOffset 적용
 * @date 2026-11-04
 */
@@ -41,8 +45,13 @@ TSharedRef<SWidget> UMetropiaInteractionNoticeWidget::RebuildWidget()
 {
 	if (!NoticeTextBlock)
 	{
-		NoticeTextBlock = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("NoticeText"));
-		WidgetTree->RootWidget = NoticeTextBlock;
+		NoticeTextBlock = Cast<UTextBlock>(WidgetTree->FindWidget(TEXT("NoticeTextBlock")));
+		if (!NoticeTextBlock)
+		{
+			// WBP를 사용하지 않는 월드 추적 알림의 기존 텍스트 전용 경로다.
+			NoticeTextBlock = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("NoticeText"));
+			WidgetTree->RootWidget = NoticeTextBlock;
+		}
 	}
 	FSlateFontInfo TextFont = Effect.Font;
 	if (!TextFont.FontObject)
@@ -65,10 +74,8 @@ void UMetropiaInteractionNoticeWidget::NativeConstruct()
 	SetVisibility(ESlateVisibility::HitTestInvisible);
 	if (bFixedToScreen)
 	{
-		// 화면 높이의 10% 지점을 기준으로 DT의 화면 오프셋을 적용한다.
-		SetPositionInViewport(Effect.ScreenOffset, false);
-		SetAnchorsInViewport(FAnchors(0.5f, 0.1f));
-		SetAlignmentInViewport(FVector2D(0.5f, 0.f));
+		// 상단 중앙 배치는 WBP에 저장하고 배경과 글자에 같은 오프셋을 적용한다.
+		SetRenderTranslation(Effect.ScreenOffset);
 	}
 	else
 	{
@@ -112,7 +119,10 @@ void UMetropiaInteractionNoticeWidget::UpdateNotice()
 	}
 	if (bFixedToScreen)
 	{
-		SetRenderOpacity(CalculateOpacity(Elapsed));
+		if (IsValid(NoticeTextBlock))
+		{
+			NoticeTextBlock->SetRenderOpacity(CalculateOpacity(Elapsed));
+		}
 		return;
 	}
 	// 부모 액터의 위치를 원점으로 DT의 로컬 오프셋만 적용한다.

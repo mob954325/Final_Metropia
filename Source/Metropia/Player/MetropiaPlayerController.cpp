@@ -1,4 +1,6 @@
 /*
+* [261106] 결과창 표시 태그가 있으면 크로스헤어 대신 일반 커서 사용
+* @date 2026-11-06
 * [261105] 마우스 입력 없이 UI 전환 시 커서 재조회, 전투 복귀 시 뷰포트 포커스 복원
 * [261105] 크로스헤어 인스턴스를 생성해 Crosshairs 소프트웨어 커서로 등록
 * [261105] 던전 전투 중 기본 포인터를 숨기고 UI 조작 시 복원
@@ -37,6 +39,8 @@
 #include "Metropia/Player/MetropiaPlayerCameraManager.h"
 #include "Metropia/Player/MetropiaPlayerState.h"
 #include "EnhancedInputSubsystems.h"
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
 #include "Engine/DataTable.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/GameViewportClient.h"
@@ -217,6 +221,14 @@ bool AMetropiaPlayerController::IsBattleCrosshairCursorActive() const
 		return false;
 	}
 	if (IsValid(PlayerInventoryComponent) && PlayerInventoryComponent->IsMenuOpen())
+	{
+		return false;
+	}
+	// 직접 AddToViewport로 표시되는 성공 결과창도 HUD 스택과 무관하게 처리한다.
+	const UAbilitySystemComponent* AbilitySystemComponent =
+		UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(GetPawn());
+	if (IsValid(AbilitySystemComponent) &&
+		AbilitySystemComponent->HasMatchingGameplayTag(FMetropiaGameplayTags::Get().State_BattleResultOpen))
 	{
 		return false;
 	}
