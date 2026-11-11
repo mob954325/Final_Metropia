@@ -1,4 +1,8 @@
 /*
+* [261110] 로딩 화면 위젯을 커서 매핑 래퍼로 감싸 커서 크기 배율 적용
+* @date 2026-11-10
+*/
+/*
 * [261103] 클릭 대기 여부를 DA 전환 규칙별 값으로 판단
 * [261103] 레벨 전환별 로딩 문구 구성, 로딩 완료 후 클릭 대기, 맵 로드 완료 시 위젯 전환 알림 추가
 * @date 2026-11-03
@@ -22,6 +26,8 @@
 #include "Engine/World.h"
 #include "Metropia/UI/Common/Loading/MetropiaLoadingScreenDataAsset.h"
 #include "Metropia/UI/Common/Loading/MetropiaLoadingWidget.h"
+#include "Metropia/UI/Common/Loading/SMetropiaLoadingCursorBox.h"
+#include "Metropia/UI/MetropiaGameViewportClient.h"
 
 void UMetropiaGameInstance::Init()
 {
@@ -278,7 +284,12 @@ void UMetropiaGameInstance::BeginLoadingScreen(const FString& MapName)
 				NextLoadingStatusName = NAME_None;
 
 				// 중요 🌟 : MoviePlayer는 UMG가 아니라 C++ Slate 위젯을 받기 때문에 TakeWidget()으로 변환해 줍니다.
-				LoadingScreen.WidgetLoadingScreen = LoadingWidget->TakeWidget();
+				// 로딩 화면은 게임 뷰포트 밖에 표시되므로 게임과 같은 커서 매핑(크기 배율 포함)을 거치도록 감싼다.
+				LoadingScreen.WidgetLoadingScreen = SNew(SMetropiaLoadingCursorBox)
+					.ViewportClient(Cast<UMetropiaGameViewportClient>(GetGameViewportClient()))
+					[
+						LoadingWidget->TakeWidget()
+					];
 			}
 		}
 

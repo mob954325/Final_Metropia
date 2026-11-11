@@ -176,6 +176,7 @@ void AMetropiaEnemyWildBoar::ClearRushWarning()
 
 void AMetropiaEnemyWildBoar::StartRush()
 {
+	bRushHitApplied = false;
 	RushBoxComponent->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	SetMaxSpeed(RushSpeed);
 }
@@ -223,6 +224,13 @@ void AMetropiaEnemyWildBoar::OnRushBoxOverlapBegin(UPrimitiveComponent* Overlapp
 	
 	MetropiaCharacter->LaunchCharacter(LaunchVelocity, true, false);
 	
+	// 한 번의 돌진에서는 처음 부딪혔을 때만 대미지를 준다. (넉백은 계속 적용)
+	if (bRushHitApplied)
+	{
+		return;
+	}
+	bRushHitApplied = true;
+
 	// 공격 실행 + 피격 대상 전달
 	const FGameplayTag AttackEventTag = FGameplayTag::RequestGameplayTag(TEXT("Enemy.Attack.1"));
 

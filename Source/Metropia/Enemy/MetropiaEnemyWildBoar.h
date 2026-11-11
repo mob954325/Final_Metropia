@@ -29,6 +29,9 @@ public:
 
 	float GetRushDelay() const { return RushDelay; }
 
+	// 이번 돌진에서 이미 플레이어에게 대미지를 줬는지
+	bool HasRushHitApplied() const { return bRushHitApplied; }
+
 	UFUNCTION()
 	void StartRush();
 	
@@ -85,6 +88,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UDecalComponent> RushWarningDecal = nullptr;
+
+	// 이번 돌진에서 이미 플레이어에게 대미지를 줬는지. StartRush에서 초기화한다. (서버 전용)
+	bool bRushHitApplied = false;
 
 	FTimerHandle RushWarningTimerHandle;
 	FVector RushWarningOrigin = FVector::ZeroVector;
