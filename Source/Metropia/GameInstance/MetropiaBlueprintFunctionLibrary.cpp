@@ -1,4 +1,8 @@
 /*
+* [261120] 아이템 타입·효과·설명 기본 문구 하드코딩 한국어를 NSLOCTEXT로 변경(다국어 지원)
+* @date 2026-11-20
+*/
+/*
 * [260729] PlayConversation 구현. HUD의 WidgetOverlay를 UBaseWidget으로 캐스팅해 대화를 재생한다
 * @date 2026-07-29
 */
@@ -615,7 +619,7 @@ FText UMetropiaBlueprintFunctionLibrary::MakeTypeText(const FInv_ItemManifest& M
 	const UEnum* CategoryEnum = StaticEnum<EInv_ItemCategory>();
 	return IsValid(CategoryEnum)
 		? CategoryEnum->GetDisplayNameTextByValue(static_cast<int64>(Manifest.GetItemCategory()))
-		: FText::FromString(TEXT("타입"));
+		: NSLOCTEXT("MetropiaItem", "TypeFallback", "타입");
 }
 
 FText UMetropiaBlueprintFunctionLibrary::MakeEffectText(const FInv_ItemManifest& Manifest)
@@ -630,7 +634,7 @@ FText UMetropiaBlueprintFunctionLibrary::MakeEffectText(const FInv_ItemManifest&
 		Manifest.GetFragmentOfTypeWithTag<FInv_LabeledNumberFragment>(FragmentTags::PrimaryStatFragment))
 	{
 		return FText::Format(
-			FText::FromString(TEXT("효과 : {0}")),
+			NSLOCTEXT("MetropiaItem", "EffectFormat", "효과 : {0}"),
 			FText::AsNumber(PrimaryStatFragment->GetValue())
 		);
 	}
@@ -641,7 +645,7 @@ FText UMetropiaBlueprintFunctionLibrary::MakeEffectText(const FInv_ItemManifest&
 		if (IdentityFragment->GetTier() > 0)
 		{
 			return FText::Format(
-				FText::FromString(TEXT("티어 : {0}")),
+				NSLOCTEXT("MetropiaItem", "TierFormat", "티어 : {0}"),
 				FText::AsNumber(IdentityFragment->GetTier())
 			);
 		}
@@ -662,7 +666,7 @@ FText UMetropiaBlueprintFunctionLibrary::MakeDescriptionText(
 	}
 
 	return FallbackDescription.IsEmpty()
-		? FText::FromString(TEXT("아이템 내용"))
+		? NSLOCTEXT("MetropiaItem", "DescriptionFallback", "아이템 내용")
 		: FallbackDescription;
 }
 
@@ -683,7 +687,7 @@ FText UMetropiaBlueprintFunctionLibrary::MakeCatalogTypeText(const FInv_ItemCata
 		return FText::FromName(ItemRow.DataType);
 	}
 
-	return FText::FromString(TEXT("타입"));
+	return NSLOCTEXT("MetropiaItem", "TypeFallback", "타입");
 }
 
 FText UMetropiaBlueprintFunctionLibrary::MakeCatalogEffectText(const FInv_ItemCatalogRow& ItemRow)
@@ -691,7 +695,7 @@ FText UMetropiaBlueprintFunctionLibrary::MakeCatalogEffectText(const FInv_ItemCa
 	if (ItemRow.Tier > 0)
 	{
 		return FText::Format(
-			FText::FromString(TEXT("티어 : {0}")),
+			NSLOCTEXT("MetropiaItem", "TierFormat", "티어 : {0}"),
 			FText::AsNumber(ItemRow.Tier)
 		);
 	}
@@ -699,7 +703,7 @@ FText UMetropiaBlueprintFunctionLibrary::MakeCatalogEffectText(const FInv_ItemCa
 	if (ItemRow.AttackPower > 0.0f || ItemRow.AmmoSize > 0 || ItemRow.AttackSpeed > 0.0f)
 	{
 		return FText::Format(
-			FText::FromString(TEXT("공격력 {0}, 탄창 {1}, 공격속도 {2}")),
+			NSLOCTEXT("MetropiaItem", "WeaponStatFormat", "공격력 {0}, 탄창 {1}, 공격속도 {2}"),
 			FText::AsNumber(ItemRow.AttackPower),
 			FText::AsNumber(ItemRow.AmmoSize),
 			FText::AsNumber(ItemRow.AttackSpeed)
@@ -709,7 +713,7 @@ FText UMetropiaBlueprintFunctionLibrary::MakeCatalogEffectText(const FInv_ItemCa
 	if (ItemRow.Defense > 0.0f || ItemRow.Hp > 0.0f)
 	{
 		return FText::Format(
-			FText::FromString(TEXT("방어력 {0}, 체력 {1}")),
+			NSLOCTEXT("MetropiaItem", "ArmorStatFormat", "방어력 {0}, 체력 {1}"),
 			FText::AsNumber(ItemRow.Defense),
 			FText::AsNumber(ItemRow.Hp)
 		);
@@ -718,7 +722,7 @@ FText UMetropiaBlueprintFunctionLibrary::MakeCatalogEffectText(const FInv_ItemCa
 	if (ItemRow.HealAmount > 0.0f)
 	{
 		return FText::Format(
-			FText::FromString(TEXT("회복량 {0}")),
+			NSLOCTEXT("MetropiaItem", "HealAmountFormat", "회복량 {0}"),
 			FText::AsNumber(ItemRow.HealAmount)
 		);
 	}

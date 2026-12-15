@@ -1,4 +1,6 @@
 /*
+* [261118] 소지금 표시 퀘스트는 Text_Count를 표시하고 현재 소지금과 목표 금액을 출력
+* @date 2026-11-18
 * [261109] FadeOut 종료를 퀘스트 서브시스템 대신 엔트리 데이터의 OnFadeOutFinished로 알림
 * @date 2026-11-09
 * [261006] 리스트 아이템 데이터를 받아 제목/목표/카운트 텍스트 표시
@@ -211,12 +213,15 @@ void UMetropiaQuestEntryWidget::RefreshFromData()
 	Text_Title->SetText(EntryData->Title);
 	Text_Description->SetText(EntryData->Description);
 	Text_Objective->SetText(EntryData->Objective);
-	const bool bShowCount = EntryData->CompleteType == EMetropiaQuestCompleteType::ITEM_COUNT ||
+	const bool bShowCount = EntryData->bMoneyView ||
+		EntryData->CompleteType == EMetropiaQuestCompleteType::ITEM_COUNT ||
 		EntryData->CompleteType == EMetropiaQuestCompleteType::KILL_COUNT;
 	Text_Count->SetVisibility(bShowCount ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (bShowCount)
 	{
-		Text_Count->SetText(FText::Format(NSLOCTEXT("MetropiaQuest", "QuestCount", "( {0} / {1} )"), EntryData->CurrentCount, EntryData->Count));
+		const int32 Current = EntryData->bMoneyView ? EntryData->CurrentMoney : EntryData->CurrentCount;
+		const int32 Target = EntryData->bMoneyView ? EntryData->TargetMoney : EntryData->Count;
+		Text_Count->SetText(FText::Format(NSLOCTEXT("MetropiaQuest", "QuestCount", "( {0} / {1} )"), Current, Target));
 	}
 
 	ApplyCompletionState(EntryData->bCompleted);

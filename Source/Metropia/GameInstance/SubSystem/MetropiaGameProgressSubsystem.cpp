@@ -51,6 +51,7 @@ void UMetropiaGameProgressSubsystem::ResetProgress()
 	bAdditionalGoalProcessed = false;
 	bAdditionalGoalPending = false;
 	CookingLevelVisitCount = 0;
+	bCookingBusinessStarted = false;
 	SetMoney(0);
 	OnProgressReset.Broadcast();
 }

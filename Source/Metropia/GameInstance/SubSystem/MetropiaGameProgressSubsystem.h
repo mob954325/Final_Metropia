@@ -70,6 +70,10 @@ public:
 	UFUNCTION(BlueprintPure, Category="Metropia|Progress")
 	bool IsFirstCookingLevelVisit() const { return CookingLevelVisitCount == 1; }
 
+	// 방문 횟수와 별개로 첫 영업의 시작 여부를 레벨 이동 동안 유지한다.
+	bool HasStartedCookingBusiness() const { return bCookingBusinessStarted; }
+	void MarkCookingBusinessStarted() { bCookingBusinessStarted = true; }
+
 	// 특정 진행 ID가 완료되었는지 확인
 	UFUNCTION(BlueprintCallable, Category="Metropia|Progress")
 	bool IsProgressCompleted(FName ProgressId) const;
@@ -99,6 +103,9 @@ private:
 
 	UPROPERTY(Transient)
 	int32 CookingLevelVisitCount = 0;
+
+	UPROPERTY(Transient)
+	bool bCookingBusinessStarted = false;
 
 	// 추가 목표 연출 처리 기록은 레벨 이동 동안 유지하고 새 게임에서 초기화한다.
 	UPROPERTY(Transient)

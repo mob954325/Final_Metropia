@@ -1,3 +1,7 @@
+/*
+* [261120] 회복 진행 표시 문구 하드코딩 한국어를 NSLOCTEXT로 변경(다국어 지원)
+* @date 2026-11-20
+*/
 #include "MetropiaHealthPotionAbility.h"
 
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
@@ -197,7 +201,7 @@ void UMetropiaHealthPotionAbility::StartHealthPotionProcessHUD(float Duration)
 	HealthPotionProcessDuration = FMath::Max(0.0f, Duration);
 	HealthPotionProcessStartTime = World->GetTimeSeconds();
 
-	UMetropiaWidgetFunctionLibrary::UBattleMainWidget_ShowProcessWaiting(HUDContextObject, FText::FromString(TEXT("회복")));
+	UMetropiaWidgetFunctionLibrary::UBattleMainWidget_ShowProcessWaiting(HUDContextObject, NSLOCTEXT("MetropiaProcess", "Heal", "회복"));
 	UMetropiaWidgetFunctionLibrary::UBattleMainWidget_UpdateProcessWaiting(
 		HUDContextObject,
 		CalculateProcessPercent(HealthPotionProcessDuration, 0.0f),

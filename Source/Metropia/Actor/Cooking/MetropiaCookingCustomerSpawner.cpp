@@ -33,7 +33,7 @@
 * [261019] CustomerClass/SecondCustomerClass 중 SecondCustomerSpawnChance 확률로 손님 클래스를 랜덤 선택
 * [261020] 안내 위젯(BP_InteractionActionWidget)에 키 행과 문장 전달
 * [261020] TableActors 배열 순서대로 테이블 표시 번호를 1부터 초기화
-* [261020] 요리 레벨 첫 방문 장사는 FirstStartTiming, 이후 장사는 기존 필드의 영업 시간/스폰 간격을 적용(GetActiveTiming)
+* [261020] 첫 영업은 FirstStartTiming, 이후 영업은 기존 필드의 영업 시간/스폰 간격을 적용(GetActiveTiming)
 * [261021] ShutterActors 배열의 가게 셔터를 시작 시 활성화, 영업 시작 시 비활성화하고 영업 종료 버튼 후 재생하는 시퀀스에서 활성화
 * [261021] 결과창의 영업 종료 버튼 후 RoundEndSequenceActor/GameSuccessSequenceActor를 재생하고 끝나면 게임 완료 위젯 표시
 * [261021] bSkipFirstVisitRestriction이 켜져 있으면 시작 시 가게 셔터를 비활성화
@@ -418,7 +418,16 @@ void AMetropiaCookingCustomerSpawner::StartSpawning()
 	LastWaitLineIndex = 0;
 	
 	// 이번 장사에 적용할 값을 한 번 읽어 영업 시간과 첫 스폰 방식에 쓴다.
-	const FMetropiaCookingSpawnTiming Timing = GetActiveTiming();
+	ActiveSpawnTiming = GetActiveTiming();
+	const FMetropiaCookingSpawnTiming Timing = ActiveSpawnTiming;
+	// 시작 알림에서 다른 처리가 실행되기 전에 첫 영업을 기록한다. 방문 횟수는 변경하지 않는다.
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UMetropiaGameProgressSubsystem* Progress = Instance->GetSubsystem<UMetropiaGameProgressSubsystem>())
+		{
+			Progress->MarkCookingBusinessStarted();
+		}
+	}
 	const float Duration = FMath::Max(0.0f, Timing.SpawnDuration);
 	if (Duration > 0.0f)
 	{
@@ -674,16 +683,16 @@ void AMetropiaCookingCustomerSpawner::ScheduleNextSpawn()
 
 /**
  * @brief 지금 장사에 적용할 영업 시간/스폰 간격을 고른다.
- * @details 요리 레벨 첫 방문이면 FirstStartTiming, 그렇지 않으면 기존 필드 값을 쓴다.
- *			방문 횟수는 레벨 진입 때만 바뀌므로 한 장사 안에서 값이 중간에 바뀌지 않는다.
- *			진행 정보를 얻을 수 없는 상황(테스트 등)은 첫 방문이 아닌 것으로 본다.
+ * @details 방문 횟수와 관계없이 첫 영업이면 FirstStartTiming, 그렇지 않으면 기존 필드 값을 쓴다.
+ *			선택한 값은 영업 시작 시 보관하여 첫 영업 기록 후에도 같은 스폰 간격을 유지한다.
+ *			진행 정보를 얻을 수 없는 상황(테스트 등)은 기존 필드 값을 쓴다.
  */
 FMetropiaCookingSpawnTiming AMetropiaCookingCustomerSpawner::GetActiveTiming() const
 {
 	const UGameInstance* OwningGameInstance = GetGameInstance();
 	const UMetropiaGameProgressSubsystem* Progress = IsValid(OwningGameInstance)
 		? OwningGameInstance->GetSubsystem<UMetropiaGameProgressSubsystem>() : nullptr;
-	if (IsValid(Progress) && Progress->IsFirstCookingLevelVisit())
+	if (IsValid(Progress) && !Progress->HasStartedCookingBusiness())
 	{
 		return FirstStartTiming;
 	}
@@ -698,7 +707,7 @@ FMetropiaCookingSpawnTiming AMetropiaCookingCustomerSpawner::GetActiveTiming() c
 
 float AMetropiaCookingCustomerSpawner::GetRandomSpawnDelay() const
 {
-	const FMetropiaCookingSpawnTiming Timing = GetActiveTiming();
+	const FMetropiaCookingSpawnTiming& Timing = ActiveSpawnTiming;
 	// 최솟값과 최댓값이 뒤집혀 설정되어도 동작하도록 정렬한다.
 	const float MinDelay = FMath::Min(Timing.SpawnDelayMin, Timing.SpawnDelayMax);
 	const float MaxDelay = FMath::Max(Timing.SpawnDelayMin, Timing.SpawnDelayMax);

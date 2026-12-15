@@ -1,3 +1,7 @@
+/*
+* [261120] 일자 표시 형식 하드코딩 한국어를 NSLOCTEXT로 변경(다국어 지원)
+* @date 2026-11-20
+*/
 #pragma once
 
 #include "CoreMinimal.h"
@@ -26,7 +30,7 @@ public:
 	void UpdateTimeOfDay(int32 NewMinuteOfDay);
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Clock")
-	FText DayTextFormat = FText::FromString(TEXT("{0} 일자"));
+	FText DayTextFormat = NSLOCTEXT("CookingDayTime", "DayFormat", "{0} 일자");
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Components", meta=(BindWidget))
 	TObjectPtr<UTextBlock> DayText;

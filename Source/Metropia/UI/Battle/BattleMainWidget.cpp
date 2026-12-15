@@ -1,4 +1,8 @@
 /*
+* [261120] 진행 대기 문구 하드코딩 한국어를 NSLOCTEXT로 변경(다국어 지원)
+* @date 2026-11-20
+*/
+/*
 * [261002] 인벤토리 수류탄 갯수를 TextBlock_SpecialAttackCount에 표시하는 RefreshSpecialAttackCount 추가
 * @date 2026-10-02
 */
@@ -203,17 +207,17 @@ float UBattleMainWidget::GetLocalPlayerHealthPercent() const
 
 FText UBattleMainWidget::FormatProcessShowText(const FText& ProcessLabel)
 {
-	return FText::Format(FText::FromString(TEXT("{0} 준비 중...")), ProcessLabel);
+	return FText::Format(NSLOCTEXT("BattleMainWidget", "ProcessReady", "{0} 준비 중..."), ProcessLabel);
 }
 
 FText UBattleMainWidget::FormatProcessUpdateText(const FText& ProcessLabel, int32 RemainingSeconds)
 {
 	if (RemainingSeconds > 0)
 	{
-		return FText::Format(FText::FromString(TEXT("{0} 중... {1}초")), ProcessLabel, FText::AsNumber(RemainingSeconds));
+		return FText::Format(NSLOCTEXT("BattleMainWidget", "ProcessRunning", "{0} 중... {1}초"), ProcessLabel, FText::AsNumber(RemainingSeconds));
 	}
 
-	return FText::Format(FText::FromString(TEXT("{0} 완료")), ProcessLabel);
+	return FText::Format(NSLOCTEXT("BattleMainWidget", "ProcessDone", "{0} 완료"), ProcessLabel);
 }
 
 void UBattleMainWidget::ShowProcessWaiting(const FText& ProcessLabel)

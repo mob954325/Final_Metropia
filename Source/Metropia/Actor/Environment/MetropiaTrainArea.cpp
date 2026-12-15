@@ -15,6 +15,7 @@
 #include "TimerManager.h"
 #include "Components/ArrowComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/LightComponent.h"
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TimelineComponent.h"
@@ -259,6 +260,7 @@ void AMetropiaTrainArea::MoveToEnemySpawnPoint()
 	bIsCallEndEvent = false;
 	bIsMoveToEnemySpawnArea = true;
 	ResetLightElapsedValue();
+	SetLightsEnabled(true); // 이전 End 도착에서 꺼졌던 빛을 다시 켠다.
 }
 
 void AMetropiaTrainArea::MoveToEndPoint()
@@ -429,6 +431,23 @@ void AMetropiaTrainArea::MoveLightAlongSpline(
 		ETeleportType::TeleportPhysics);
 }
 
+void AMetropiaTrainArea::SetLightsEnabled(bool bEnabled)
+{
+	for (AActor* LightActor : { lightActorA.Get(), lightActorB.Get() })
+	{
+		if (!IsValid(LightActor))
+		{
+			continue;
+		}
+
+		TInlineComponentArray<ULightComponent*> LightComponents(LightActor);
+		for (ULightComponent* LightComponent : LightComponents)
+		{
+			LightComponent->SetVisibility(bEnabled);
+		}
+	}
+}
+
 /**
  * @brief 적 스폰 지점으로 열차 출발 (기존 OnMoveSplineTriggerBeginOverlap 내용)
  * @details OnBackEntryDelayCompleted 호출 후 DepartureDelayAfterBackDoorClose초 뒤에 실행된다.
@@ -575,7 +594,9 @@ void AMetropiaTrainArea::OnMoveTimelineUpdate(float Alpha)
 		}
 		else if (TrainPositionState == ETrainPositionState::End)
 		{
-			bIsCallEndEvent = true;			
+			bIsCallEndEvent = true;
+			// EndTargetPoint에 도착하면 연출용 빛(A, B)을 즉시 끈다.
+			SetLightsEnabled(false);
 		}
 	}
 }

@@ -279,6 +279,9 @@ private:
 	
 	void ResetLightElapsedValue();
 
+	// lightActorA / lightActorB의 라이트 컴포넌트를 즉시 켜거나 끈다. (EndTargetPoint 도착 시 끄고, 재출발 시 다시 켠다.)
+	void SetLightsEnabled(bool bEnabled);
+
 	bool bIsMoveToEnemySpawnArea = false; // 적 스폰 지점으로 이동하는지 확인
 	bool bIsMovingAlongSpline = false;    // 빛이 움직이는지 확인 (true면 움직이고, false면 서서히 멈춤)
 	bool bIsPlaySound = false;

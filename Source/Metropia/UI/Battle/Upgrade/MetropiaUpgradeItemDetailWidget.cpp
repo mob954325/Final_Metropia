@@ -1,4 +1,8 @@
-﻿
+﻿/*
+* [261120] 아이템 상세 기본 문구 하드코딩 한국어를 NSLOCTEXT로 변경(다국어 지원)
+* @date 2026-11-20
+*/
+
 #include "MetropiaUpgradeItemDetailWidget.h"
 
 #include "Components/Button.h"
@@ -78,11 +82,11 @@ void UMetropiaUpgradeItemDetailWidget::SetItemDetail(FName ItemId)
 	CurrentDetailItemId = ItemId;
 	ApplyDetailText(
 		FText::FromName(ItemId),
-		FText::FromString(TEXT("타입")),
+		NSLOCTEXT("MetropiaItem", "TypeFallback", "타입"),
 		FText::FromString(TEXT("Effect")),
 		0,
-		FText::FromString(TEXT("아이템 내용")),
-		FText::FromString(TEXT("발견장소 : -")),
+		NSLOCTEXT("MetropiaItem", "DescriptionFallback", "아이템 내용"),
+		NSLOCTEXT("MetropiaItem", "FoundLocationEmpty", "발견장소 : -"),
 		nullptr
 	);
 }
@@ -110,7 +114,7 @@ void UMetropiaUpgradeItemDetailWidget::SetItemDetailFromManifest(const FInv_Item
 	CurrentDetailItemId = FallbackItemId;
 
 	FText NameText = FallbackItemId.IsNone()
-		? FText::FromString(TEXT("이름"))
+		? NSLOCTEXT("MetropiaItem", "NameFallback", "이름")
 		: FText::FromName(FallbackItemId);
 
 	if (const FInv_ItemIdentityFragment* IdentityFragment =
@@ -169,7 +173,7 @@ void UMetropiaUpgradeItemDetailWidget::SetItemDetailFromManifest(const FInv_Item
 		UMetropiaBlueprintFunctionLibrary::MakeEffectText(ItemManifest),
 		MaxStackCount,
 		UMetropiaBlueprintFunctionLibrary::MakeDescriptionText(ItemManifest, FallbackDescription),
-		FText::FromString(TEXT("발견장소 : -")),
+		NSLOCTEXT("MetropiaItem", "FoundLocationEmpty", "발견장소 : -"),
 		IconTexture
 	);
 }
@@ -189,7 +193,7 @@ void UMetropiaUpgradeItemDetailWidget::SetItemDetailFromCatalogRow(const FInv_It
 
 	if (DescriptionText.IsEmpty())
 	{
-		DescriptionText = FText::FromString(TEXT("아이템 내용"));
+		DescriptionText = NSLOCTEXT("MetropiaItem", "DescriptionFallback", "아이템 내용");
 	}
 
 	UTexture2D* IconTexture = nullptr;
@@ -255,7 +259,7 @@ void UMetropiaUpgradeItemDetailWidget::ApplyDetailText(
 
 	if (IsValid(TextBlock_DetectPosition))
 	{
-		TextBlock_DetectPosition->SetText(FText::FromString(TEXT("발견장소 :")));
+		TextBlock_DetectPosition->SetText(NSLOCTEXT("MetropiaItem", "FoundLocationLabel", "발견장소 :"));
 	}
 
 	if (IsValid(TextBlock_Description))
@@ -283,12 +287,12 @@ void UMetropiaUpgradeItemDetailWidget::ClearDetailText()
 	CurrentDetailItemId = NAME_None;
 
 	ApplyDetailText(
-		FText::FromString(TEXT("이름")),
-		FText::FromString(TEXT("타입")),
+		NSLOCTEXT("MetropiaItem", "NameFallback", "이름"),
+		NSLOCTEXT("MetropiaItem", "TypeFallback", "타입"),
 		FText::FromString(TEXT("Effect")),
 		0,
-		FText::FromString(TEXT("아이템 내용")),
-		FText::FromString(TEXT("발견장소 : -")),
+		NSLOCTEXT("MetropiaItem", "DescriptionFallback", "아이템 내용"),
+		NSLOCTEXT("MetropiaItem", "FoundLocationEmpty", "발견장소 : -"),
 		nullptr
 	);
 }

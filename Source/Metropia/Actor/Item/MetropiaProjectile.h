@@ -100,7 +100,7 @@ protected:
 	// 비행이 끝난 투사체는 액터 겹침 알림(BP의 ActorBeginOverlap)을 받지 않는다. 예전에는 파괴돼서 받지 않았다.
 	virtual void NotifyActorBeginOverlap(AActor* OtherActor) override;
 
-	UPROPERTY()
+	UPROPERTY(BlueprintReadWrite, EditDefaultsOnly)
 	TObjectPtr<USphereComponent> SphereComponent;
 
 	// 이펙트 남기기 용도로 풀링 대기시간을 설정할수 있다.

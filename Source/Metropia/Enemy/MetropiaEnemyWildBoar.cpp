@@ -8,6 +8,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "Materials/MaterialInterface.h"
 #include "Metropia/Character/MetropiaCharacter.h"
+#include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "MetropiaEnemyStatsDataAsset.h"
 #include "Abilities/GameplayAbilityTypes.h"
 #include "TimerManager.h"
@@ -179,6 +180,11 @@ void AMetropiaEnemyWildBoar::StartRush()
 	bRushHitApplied = false;
 	RushBoxComponent->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	SetMaxSpeed(RushSpeed);
+
+	if (!RushStartSoundId.IsNone())
+	{
+		UMetropiaSoundFunctionLibrary::PlaySFX(this, RushStartSoundId, GetActorLocation());
+	}
 }
 
 void AMetropiaEnemyWildBoar::StopRush()

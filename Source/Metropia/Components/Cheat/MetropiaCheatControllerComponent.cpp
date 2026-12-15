@@ -1,4 +1,8 @@
 /*
+* [261112] bool 체크박스로 제어하는 플레이어 무적 치트 추가
+* @date 2026-11-12
+*/
+/*
 * [261106] 옵션 위젯 일반/고급 그래픽 탭 전환 활성화 체크박스 치트 추가 (기본 false)
 */
 // @date 2026-11-06
@@ -21,6 +25,9 @@
 dbg::var<bool> UMetropiaCheatControllerComponent::OptionTabSwitchVar =
 	dbg::make_var<bool>(false, "/Metropia/Option/Enable Option Tab Switch", dbg::Toggle<bool>());
 
+dbg::var<bool> UMetropiaCheatControllerComponent::PlayerInvincibilityVar =
+	dbg::make_var<bool>(false, "/Metropia/Player/Invincibility", dbg::Toggle<bool>());
+
 UMetropiaCheatControllerComponent::UMetropiaCheatControllerComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
@@ -29,6 +36,11 @@ UMetropiaCheatControllerComponent::UMetropiaCheatControllerComponent()
 bool UMetropiaCheatControllerComponent::IsOptionTabSwitchEnabled()
 {
 	return dbg::value(OptionTabSwitchVar);
+}
+
+bool UMetropiaCheatControllerComponent::IsPlayerInvincibilityEnabled()
+{
+	return dbg::value(PlayerInvincibilityVar);
 }
 
 void UMetropiaCheatControllerComponent::BeginPlay()

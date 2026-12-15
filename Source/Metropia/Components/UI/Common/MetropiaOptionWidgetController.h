@@ -1,4 +1,8 @@
 ﻿/*
+* [261120] 언어 설정 콤보(ComboBoxString_Language) 추가, 콤보 라벨 LOCTEXT화
+* @date 2026-11-20
+*/
+/*
 * [261102] 시야거리·식생 제거, AA 방식 선택 및 아이콘 탭 지원
 * @date 2026-11-02
 */
@@ -63,6 +67,7 @@ class UMetropiaOptionWidget;
 class UTextBlock;
 class UWorld;
 class UMetropiaSystemDialogWidget;
+class UMetropiaLanguageSubsystem;
 struct FMonitorInfo;
 
 UCLASS()
@@ -134,6 +139,14 @@ private:
 	UFUNCTION() void HandleGraphicsScaleChanged(float Value);
 	UFUNCTION() void HandleGeneralTabClicked();
 	UFUNCTION() void HandleGraphicsTabClicked();
+	// 언어 콤보. 선택하면 바로 언어를 바꾸고, FText가 아닌 문자열 콤보 라벨을 다시 채운다.
+	void InitLanguageComboBox();
+	UFUNCTION() void HandleLanguageSelectionChanged(FString Item, ESelectInfo::Type Type);
+	UMetropiaLanguageSubsystem* GetLanguageSubsystem() const;
+	static FText GetAntiAliasingLabel(int32 Method);
+	static FText GetUnlimitedFrameRateLabel();
+	static void AddQualityOptions(UComboBoxString* ComboBox);
+	static void AddAntiAliasingOptions(UComboBoxString* ComboBox, int32 SelectedMethod);
 	void InitFullScreenCheckBox();
 	void InitVolumeOption();
 	void UpdateVolumeSliderMutedState(bool bIsMuted) const;
@@ -183,6 +196,7 @@ private:
 	TWeakObjectPtr<UMetropiaOptionWidget> OptionWidget;
 	TWeakObjectPtr<UComboBoxString> OptionResolutionComboBox;
 	TWeakObjectPtr<UComboBoxString> OptionMonitorComboBox;
+	TWeakObjectPtr<UComboBoxString> OptionLanguageComboBox;
 	TArray<FString> MonitorIds;
 	TWeakObjectPtr<UCheckBox> OptionFullScreenCheckBox;
 	TWeakObjectPtr<UAnalogSlider> OptionVolumeSlider;

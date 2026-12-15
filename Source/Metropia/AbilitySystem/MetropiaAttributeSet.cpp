@@ -1,8 +1,8 @@
 /*
-* [260929] 플레이어 최소 체력 제한 해제 및 체력 0 사망 처리 복구
-* @date 2026-09-29
-*/
-/**
+ * [261112] 무적 치트에서도 피격 연출과 사운드를 유지하고 체력 감소와 사망 판정만 생략
+ * @date 2026-11-12
+ * [260929] 플레이어 최소 체력 제한 해제 및 체력 0 사망 처리 복구
+ * @date 2026-09-29
  * @class : GAS에서 숫자관련 속성들을 관리하는 UMetropiaAttributeSet 클래스
  * @authors : 이창진
  */
@@ -18,6 +18,7 @@
 #include "Metropia/GameInstance/MetropiaSoundFunctionLibrary.h"
 #include "Metropia/Interface/MetropiaCombatInterface.h"
 #include "Metropia/Components/Character/MetropiaJustDodgeComponent.h"
+#include "Metropia/Components/Cheat/MetropiaCheatControllerComponent.h"
 #include "Metropia/Player/MetropiaPlayerController.h"
 #include "Metropia/Tags/FMetropiaGameplayTags.h"
 #include "Metropia/UI/Battle/Damage/BattleDamageWidget.h"
@@ -239,6 +240,7 @@ void UMetropiaAttributeSet::PostGameplayEffectExecute(const struct FGameplayEffe
  *				1. IncomingDamage는 데미지 전달용 임시 Attribute라서 사용 후 0으로 초기화합니다
  *				2. Health가 0 이하가 되면 CombatInterface를 통해 대상 캐릭터의 Die()를 호출합니다
  *				3. AttributeSet은 캐릭터 구현을 직접 몰라도 인터페이스만 보고 죽음 처리를 요청할 수 있습니다
+ *				4. 무적 치트는 체력 감소와 사망 판정만 생략하며 데미지 숫자, OnHit, 피격 사운드는 유지합니다
  */
 void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props, const FGameplayEffectSpec& Spec)
 {
@@ -254,9 +256,9 @@ void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props,
 	// [260929] 위 제한을 해제하고 플레이어도 체력이 0까지 감소하도록 변경한다.
 	const bool bIsPlayerCharacter = Props.TargetCharacter && Props.TargetCharacter->IsPlayerControlled();
 
-	const float NewHealth = GetHealth() - Damage;
+	// IncomingDamage는 위에서 비웠으므로 무적을 해제해도 무시한 피해가 누적되지 않는다.
+	const bool bIgnoreHealthDamage = bIsPlayerCharacter && UMetropiaCheatControllerComponent::IsPlayerInvincibilityEnabled();
 
-	SetHealth(FMath::Clamp(NewHealth, 0.f, GetMaxHealth()));
 	// 데미지 숫자 연출 ( 261021 : KAN-1025 )
 	// 헤드샷(치명타 존 적중)이면 빨간색·큰 글씨, 샷건/미니건처럼 분산 설정이 있는 무기면 숫자를 여러 개로 나눠 보여 준다.
 	// 체력 감소, 경직, 피격 이펙트는 이 데미지 한 번으로 그대로 처리한다.
@@ -277,8 +279,16 @@ void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props,
 		Enemy->SetIncomingKnockBack(KnockBackPower, AirKnockBack, Damage);
 	}
 
+	// 체력 변경과 피격 연출을 분리한다. 무적 치트에서는 체력을 읽거나 감소시키지 않는다.
+	if (!bIgnoreHealthDamage)
+	{
+		const float NewHealth = GetHealth() - Damage;
+		SetHealth(FMath::Clamp(NewHealth, 0.f, GetMaxHealth()));
+	}
+
 	// 피격했지만 살아있으면 OnHit을 호출한다. 죽는 타격은 아래 Die() 분기로 처리된다. - OnHit 배선
-	const bool bSurvives = GetHealth() > 0.f;
+	// 무적 치트는 체력 판정을 생략하고 OnHit의 피격 화면 효과를 그대로 실행한다.
+	const bool bSurvives = bIgnoreHealthDamage || GetHealth() > 0.f;
 	if (bSurvives
 		&& Props.TargetCharacter
 		&& Props.TargetCharacter->Implements<UMetropiaCombatInterface>())
@@ -299,6 +309,12 @@ void UMetropiaAttributeSet::HandleIncomingDamage(const FEffectProperties& Props,
 	if (bIsPlayerCharacter)
 	{
 		MetropiaAttributeSetSound::PlayPlayerHitSFX(Props);
+	}
+
+	// 무적 치트도 모든 피격 연출과 사운드를 마친 뒤 사망 판정 전에 종료한다.
+	if (bIgnoreHealthDamage)
+	{
+		return;
 	}
 
 	// 플레이어는 죽음 처리하지 않고, 적/AI만 기존처럼 죽음 처리한다. - 20260616 창진

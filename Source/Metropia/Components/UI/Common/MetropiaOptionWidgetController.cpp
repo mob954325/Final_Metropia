@@ -1,4 +1,8 @@
 ﻿/*
+* [261120] 언어 설정 콤보 추가, 콤보 라벨(품질·AA·FPS·주 모니터) 하드코딩 한국어를 LOCTEXT로 변경
+* @date 2026-11-20
+*/
+/*
 * [261106] 전체화면을 테두리 없는 창으로 되돌리고, 선택 해상도는 렌더 배율로 고급 렌더 해상도와 곱해 적용
 * @date 2026-11-06
 */
@@ -84,6 +88,9 @@
 #include "Metropia/UI/Overlay/BaseWidget.h"
 #include "Metropia/UI/Overlay/OptionMenu/MetropiaOptionButton.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
+#include "Metropia/Localization/MetropiaLanguageSubsystem.h"
+
+#define LOCTEXT_NAMESPACE "MetropiaOption"
 
 
 // 디자이너 이름과 엔진 품질 항목을 한 곳에서 연결한다.
@@ -103,14 +110,8 @@ static const FMetropiaGraphicsQualityBinding MetropiaGraphicsBindings[] = {
 	{ TEXT("ComboBox_GraphicsShading"), &UGameUserSettings::GetShadingQuality, &UGameUserSettings::SetShadingQuality },
 };
 
-struct FMetropiaAntiAliasingOption
-{
-	int32 Method;
-	const TCHAR* Label;
-};
-static const FMetropiaAntiAliasingOption MetropiaAntiAliasingOptions[] = {
-	{ 0, TEXT("사용 안 함") }, { 1, TEXT("FXAA") }, { 2, TEXT("TAA") }, { 3, TEXT("MSAA") }, { 4, TEXT("TSR") }
-};
+// 콤보에 넣는 AA 방식 순서. 라벨은 GetAntiAliasingLabel에서 언어에 맞춰 만든다.
+static const int32 MetropiaAntiAliasingMethods[] = { 0, 1, 2, 3, 4 };
 
 UMetropiaOptionWidgetController::UMetropiaOptionWidgetController()
 {
@@ -166,6 +167,7 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 	OptionWidget = InOptionWidget;
 	OptionResolutionComboBox = InResolutionComboBox;
 	OptionMonitorComboBox = InOptionWidget ? Cast<UComboBoxString>(InOptionWidget->FindOptionControl(TEXT("ComboBoxString_Monitor"))) : nullptr;
+	OptionLanguageComboBox = InOptionWidget ? Cast<UComboBoxString>(InOptionWidget->FindOptionControl(TEXT("ComboBoxString_Language"))) : nullptr;
 	OptionFullScreenCheckBox = InFullScreenCheckBox;
 	OptionVolumeSlider = InVolumeSlider;
 	OptionVolumeText = InVolumeText;
@@ -181,6 +183,7 @@ void UMetropiaOptionWidgetController::InitializeOptionWidget(
 	InitResolutionComboBox();
 	InitFullScreenCheckBox();
 	InitGraphicsOptions();
+	InitLanguageComboBox();
 	InitVolumeOption();
 	bIsInitializingOption = false;
 
@@ -213,6 +216,10 @@ void UMetropiaOptionWidgetController::BindOptionWidgetEvents()
 	if (UComboBoxString* ComboBox = OptionMonitorComboBox.Get())
 	{
 		ComboBox->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleMonitorSelectionChanged);
+	}
+	if (UComboBoxString* ComboBox = OptionLanguageComboBox.Get())
+	{
+		ComboBox->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleLanguageSelectionChanged);
 	}
 	if (UButton* GammaButton = OptionGammaButton.Get())
 	{
@@ -275,6 +282,10 @@ void UMetropiaOptionWidgetController::UnbindOptionWidgetEvents()
 	if (UComboBoxString* ComboBox = OptionMonitorComboBox.Get())
 	{
 		ComboBox->OnSelectionChanged.RemoveDynamic(this, &ThisClass::HandleMonitorSelectionChanged);
+	}
+	if (UComboBoxString* ComboBox = OptionLanguageComboBox.Get())
+	{
+		ComboBox->OnSelectionChanged.RemoveDynamic(this, &ThisClass::HandleLanguageSelectionChanged);
 	}
 	UnbindGraphicsEvents();
 	if (UButton* GammaButton = OptionGammaButton.Get())
@@ -381,7 +392,7 @@ void UMetropiaOptionWidgetController::InitMonitorComboBox()
 	for (const FMonitorInfo& Monitor : Metrics.MonitorInfo)
 	{
 		const int32 Index = MonitorIds.Add(Monitor.ID);
-		ComboBox->AddOption(FString::Printf(TEXT("%d: %s%s"), Index + 1, *Monitor.Name, Monitor.bIsPrimary ? TEXT(" (주 모니터)") : TEXT("")));
+		ComboBox->AddOption(FString::Printf(TEXT("%d: %s%s"), Index + 1, *Monitor.Name, Monitor.bIsPrimary ? *LOCTEXT("PrimaryMonitorSuffix", " (주 모니터)").ToString() : TEXT("")));
 		if (Monitor.ID == CurrentId) CurrentIndex = Index;
 	}
 	if (!MonitorIds.IsEmpty()) ComboBox->SetSelectedIndex(CurrentIndex);
@@ -1046,19 +1057,14 @@ void UMetropiaOptionWidgetController::InitGraphicsOptions()
 		if (UComboBoxString* C = Cast<UComboBoxString>(Widget->FindOptionControl(Binding.WidgetName)))
 		{
 			C->ClearOptions();
-			for (const TCHAR* Label : { TEXT("낮음"), TEXT("보통"), TEXT("높음"), TEXT("매우 높음"), TEXT("시네마틱") }) C->AddOption(Label);
+			AddQualityOptions(C);
 			C->SetSelectedIndex((Settings->*Binding.Get)());
 			C->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleGraphicsSelectionChanged);
 		}
 	if (UComboBoxString* C = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsAntiAliasing"))))
 	{
 		C->ClearOptions();
-		for (const auto& Option : MetropiaAntiAliasingOptions)
-			if (UMetropiaGraphicsQualitySubsystem::IsAntiAliasingMethodSupported(Option.Method))
-			{
-				C->AddOption(Option.Label);
-				if (Option.Method == UMetropiaGraphicsQualitySubsystem::GetAntiAliasingMethod()) C->SetSelectedOption(Option.Label);
-			}
+		AddAntiAliasingOptions(C, UMetropiaGraphicsQualitySubsystem::GetAntiAliasingMethod());
 		C->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleGraphicsSelectionChanged);
 	}
 	if (UCheckBox* C = Cast<UCheckBox>(Widget->FindOptionControl(TEXT("CheckBox_GraphicsVSync"))))
@@ -1069,9 +1075,11 @@ void UMetropiaOptionWidgetController::InitGraphicsOptions()
 	if (UComboBoxString* C = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsFPS"))))
 	{
 		C->ClearOptions();
-		for (const TCHAR* Label : { TEXT("제한 없음"), TEXT("30"), TEXT("60"), TEXT("90"), TEXT("120"), TEXT("144"), TEXT("165"), TEXT("240") }) C->AddOption(Label);
+		const FString Unlimited = GetUnlimitedFrameRateLabel().ToString();
+		C->AddOption(Unlimited);
+		for (const TCHAR* Label : { TEXT("30"), TEXT("60"), TEXT("90"), TEXT("120"), TEXT("144"), TEXT("165"), TEXT("240") }) C->AddOption(Label);
 		const float FPS = Settings->GetFrameRateLimit();
-		const FString Current = FPS <= 0.f ? TEXT("제한 없음") : FString::SanitizeFloat(FPS, 0);
+		const FString Current = FPS <= 0.f ? Unlimited : FString::SanitizeFloat(FPS, 0);
 		if (C->FindOptionIndex(Current) == INDEX_NONE) C->AddOption(Current);
 		C->SetSelectedOption(Current);
 		C->OnSelectionChanged.AddUniqueDynamic(this, &ThisClass::HandleGraphicsSelectionChanged);
@@ -1094,8 +1102,8 @@ int32 UMetropiaOptionWidgetController::GetSelectedAntiAliasingMethod() const
 	const UMetropiaOptionWidget* Widget = OptionWidget.Get();
 	if (Widget)
 		if (const auto* Combo = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsAntiAliasing"))))
-			for (const auto& Option : MetropiaAntiAliasingOptions)
-				if (Combo->GetSelectedOption() == Option.Label) return Option.Method;
+			for (const int32 Method : MetropiaAntiAliasingMethods)
+				if (Combo->GetSelectedOption() == GetAntiAliasingLabel(Method).ToString()) return Method;
 	return INDEX_NONE;
 }
 
@@ -1192,3 +1200,117 @@ void UMetropiaOptionWidgetController::HandleGraphicsTabClicked()
 {
 	if (auto* Widget = OptionWidget.Get()) Widget->SelectOptionTab(1);
 }
+
+FText UMetropiaOptionWidgetController::GetAntiAliasingLabel(int32 Method)
+{
+	switch (Method)
+	{
+	case 0: return LOCTEXT("AntiAliasingNone", "사용 안 함");
+	case 1: return FText::AsCultureInvariant(TEXT("FXAA"));
+	case 2: return FText::AsCultureInvariant(TEXT("TAA"));
+	case 3: return FText::AsCultureInvariant(TEXT("MSAA"));
+	case 4: return FText::AsCultureInvariant(TEXT("TSR"));
+	default: return FText::GetEmpty();
+	}
+}
+
+FText UMetropiaOptionWidgetController::GetUnlimitedFrameRateLabel()
+{
+	return LOCTEXT("FrameRateUnlimited", "제한 없음");
+}
+
+void UMetropiaOptionWidgetController::AddQualityOptions(UComboBoxString* ComboBox)
+{
+	// 엔진 품질 단계(0~4) 순서. 선택 인덱스가 곧 품질 값이다.
+	const FText Labels[] = {
+		LOCTEXT("QualityLow", "낮음"), LOCTEXT("QualityMedium", "보통"), LOCTEXT("QualityHigh", "높음"),
+		LOCTEXT("QualityEpic", "매우 높음"), LOCTEXT("QualityCinematic", "시네마틱")
+	};
+	for (const FText& Label : Labels) ComboBox->AddOption(Label.ToString());
+}
+
+void UMetropiaOptionWidgetController::AddAntiAliasingOptions(UComboBoxString* ComboBox, int32 SelectedMethod)
+{
+	for (const int32 Method : MetropiaAntiAliasingMethods)
+		if (UMetropiaGraphicsQualitySubsystem::IsAntiAliasingMethodSupported(Method))
+		{
+			const FString Label = GetAntiAliasingLabel(Method).ToString();
+			ComboBox->AddOption(Label);
+			if (Method == SelectedMethod) ComboBox->SetSelectedOption(Label);
+		}
+}
+
+UMetropiaLanguageSubsystem* UMetropiaOptionWidgetController::GetLanguageSubsystem() const
+{
+	const UWorld* World = GetWorld();
+	const UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+	return GameInstance ? GameInstance->GetSubsystem<UMetropiaLanguageSubsystem>() : nullptr;
+}
+
+void UMetropiaOptionWidgetController::InitLanguageComboBox()
+{
+	UComboBoxString* ComboBox = OptionLanguageComboBox.Get();
+	const UMetropiaLanguageSubsystem* LanguageSubsystem = GetLanguageSubsystem();
+	if (!ComboBox || !LanguageSubsystem) return;
+
+	TGuardValue<bool> Guard(bIsInitializingOption, true);
+	ComboBox->ClearOptions();
+	const TArray<FString>& Languages = UMetropiaLanguageSubsystem::GetSupportedLanguages();
+	for (const FString& Language : Languages)
+		ComboBox->AddOption(UMetropiaLanguageSubsystem::GetLanguageDisplayName(Language).ToString());
+	ComboBox->SetSelectedIndex(Languages.IndexOfByKey(LanguageSubsystem->GetCurrentLanguage()));
+}
+
+void UMetropiaOptionWidgetController::HandleLanguageSelectionChanged(FString Item, ESelectInfo::Type Type)
+{
+	const UComboBoxString* ComboBox = OptionLanguageComboBox.Get();
+	UMetropiaLanguageSubsystem* LanguageSubsystem = GetLanguageSubsystem();
+	const TArray<FString>& Languages = UMetropiaLanguageSubsystem::GetSupportedLanguages();
+	if (bIsInitializingOption || Type == ESelectInfo::Direct || !ComboBox || !LanguageSubsystem
+		|| !Languages.IsValidIndex(ComboBox->GetSelectedIndex()))
+	{
+		return;
+	}
+
+	// 라벨 비교로 찾는 선택값은 언어가 바뀌기 전에 읽어 둔다.
+	const int32 SelectedAntiAliasingMethod = GetSelectedAntiAliasingMethod();
+	const UMetropiaOptionWidget* Widget = OptionWidget.Get();
+	UComboBoxString* FPSCombo = Widget ? Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsFPS"))) : nullptr;
+	const int32 SelectedFPSIndex = FPSCombo ? FPSCombo->GetSelectedIndex() : INDEX_NONE;
+	const int32 SelectedMonitorIndex = OptionMonitorComboBox.IsValid() ? OptionMonitorComboBox->GetSelectedIndex() : INDEX_NONE;
+
+	// 언어는 적용 버튼 없이 바로 바꾸고 저장한다. FText로 만든 화면 글자는 엔진이 다시 그린다.
+	LanguageSubsystem->SetLanguage(Languages[ComboBox->GetSelectedIndex()]);
+
+	// 문자열 콤보 라벨은 FText가 아니라서 선택값을 유지한 채 다시 채운다.
+	TGuardValue<bool> Guard(bIsInitializingOption, true);
+	if (!Widget) return;
+	for (const auto& Binding : MetropiaGraphicsBindings)
+		if (UComboBoxString* C = Cast<UComboBoxString>(Widget->FindOptionControl(Binding.WidgetName)))
+		{
+			const int32 SelectedIndex = C->GetSelectedIndex();
+			C->ClearOptions();
+			AddQualityOptions(C);
+			C->SetSelectedIndex(SelectedIndex);
+		}
+	if (UComboBoxString* C = Cast<UComboBoxString>(Widget->FindOptionControl(TEXT("ComboBox_GraphicsAntiAliasing"))))
+	{
+		C->ClearOptions();
+		AddAntiAliasingOptions(C, SelectedAntiAliasingMethod);
+	}
+	if (FPSCombo && FPSCombo->GetOptionCount() > 0)
+	{
+		// 0번은 항상 "제한 없음"이다. 나머지 숫자 항목은 그대로 둔다.
+		TArray<FString> Options;
+		for (int32 Index = 0; Index < FPSCombo->GetOptionCount(); ++Index) Options.Add(FPSCombo->GetOptionAtIndex(Index));
+		Options[0] = GetUnlimitedFrameRateLabel().ToString();
+		FPSCombo->ClearOptions();
+		for (const FString& Option : Options) FPSCombo->AddOption(Option);
+		FPSCombo->SetSelectedIndex(SelectedFPSIndex);
+	}
+	InitMonitorComboBox();
+	if (UComboBoxString* MonitorCombo = OptionMonitorComboBox.Get())
+		if (SelectedMonitorIndex >= 0 && SelectedMonitorIndex < MonitorCombo->GetOptionCount()) MonitorCombo->SetSelectedIndex(SelectedMonitorIndex);
+}
+
+#undef LOCTEXT_NAMESPACE

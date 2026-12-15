@@ -1,4 +1,8 @@
 /*
+* [261112] bool 체크박스로 제어하는 플레이어 무적 치트 추가
+* @date 2026-11-12
+*/
+/*
 * [261106] 옵션 위젯 일반/고급 그래픽 탭 전환 활성화 체크박스 치트 추가 (기본 false)
 */
 // @date 2026-11-06
@@ -35,6 +39,9 @@ public:
 	// 옵션 위젯의 일반/고급 그래픽 탭 버튼·Q/E 전환 사용 여부 (Alt+J 치트 체크박스 값)
 	static bool IsOptionTabSwitchEnabled();
 
+	// GAS IncomingDamage 처리 시 플레이어 무적 여부를 조회한다. 기본값은 false.
+	static bool IsPlayerInvincibilityEnabled();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -67,4 +74,5 @@ private:
 
 	// --- 치트: 옵션 탭 전환 (타이틀처럼 이 컴포넌트가 없는 맵에서도 보이도록 모듈 로드 시 등록) ---
 	static dbg::var<bool> OptionTabSwitchVar;
+	static dbg::var<bool> PlayerInvincibilityVar;
 };

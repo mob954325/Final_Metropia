@@ -1,3 +1,7 @@
+/*
+* [261120] 제작·아이템 정보 기본 문구 하드코딩 한국어를 NSLOCTEXT로 변경(다국어 지원)
+* @date 2026-11-20
+*/
 #include "Metropia/UI/Battle/Upgrade/MetropiaUpgradeSpatial.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -145,10 +149,10 @@ void UMetropiaUpgradeSpatial::ShowHoveredItemDescription(FName ItemId)
 		ApplyCatalogDescriptionText(
 			DescriptionWidget,
 			FText::FromName(ItemId),
-			FText::FromString(TEXT("타입")),
+			NSLOCTEXT("MetropiaItem", "TypeFallback", "타입"),
 			FText::FromString(TEXT("Effect")),
 			0,
-			FText::FromString(TEXT("아이템 내용")),
+			NSLOCTEXT("MetropiaItem", "DescriptionFallback", "아이템 내용"),
 			GetItemIcon(ItemId)
 		);
 	}
@@ -567,7 +571,7 @@ void UMetropiaUpgradeSpatial::StartUpgradeProcess(FName RecipeRowName)
 	SetUpgradeInteractionLocked(true);
 	BP_OnUpgradeProcessStarted();
 
-	UMetropiaWidgetFunctionLibrary::UBattleMainWidget_ShowProcessWaiting(this, FText::FromString(TEXT("제작")));
+	UMetropiaWidgetFunctionLibrary::UBattleMainWidget_ShowProcessWaiting(this, NSLOCTEXT("MetropiaProcess", "Craft", "제작"));
 	UMetropiaWidgetFunctionLibrary::UBattleMainWidget_UpdateProcessWaiting(this, 0.0f, FMath::CeilToInt(UpgradeProcessDuration));
 
 	const float TimerInterval = FMath::Max(0.01f, UpgradeProcessTickInterval);
@@ -993,7 +997,7 @@ bool UMetropiaUpgradeSpatial::TryApplyDescriptionFromCatalog(FName ItemId, UInv_
 		: CatalogRow->DisplayName;
 
 	const FText DescriptionText = CatalogRow->Description.IsEmpty()
-		? FText::FromString(TEXT("아이템 내용"))
+		? NSLOCTEXT("MetropiaItem", "DescriptionFallback", "아이템 내용")
 		: CatalogRow->Description;
 
 	ApplyCatalogDescriptionText(
@@ -1088,7 +1092,7 @@ void UMetropiaUpgradeSpatial::ApplyCatalogDescriptionText(
 			{
 				if (UInv_Leaf_LabeledValue* LabeledValueLeaf = Cast<UInv_Leaf_LabeledValue>(Widget))
 				{
-					LabeledValueLeaf->SetText_Label(FText::FromString(TEXT("최대 중첩 수량")), false);
+					LabeledValueLeaf->SetText_Label(NSLOCTEXT("MetropiaItem", "MaxStackLabel", "최대 중첩 수량"), false);
 					LabeledValueLeaf->SetText_Value(FText::AsNumber(MaxStackCount), false);
 					LabeledValueLeaf->Expand();
 				}

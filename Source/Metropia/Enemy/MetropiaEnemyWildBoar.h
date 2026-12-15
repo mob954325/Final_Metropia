@@ -56,6 +56,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Enemy|WildBoar")
 	float RushKnockBackPower = 3000.f; // 돌진 시 속도
 
+	// 돌진 시작 시 재생할 프로젝트 SFX ID. None이면 재생하지 않는다.
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Enemy|WildBoar|Sound")
+	FName RushStartSoundId = NAME_None;
+
 	// 돌진 예고선이 표시되는 시간(돌진 전 대기 시간). 0이면 예고 없이 바로 돌진한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Enemy|WildBoar|Rush Warning", meta=(ClampMin="0.0"))
 	float RushDelay = 1.f;

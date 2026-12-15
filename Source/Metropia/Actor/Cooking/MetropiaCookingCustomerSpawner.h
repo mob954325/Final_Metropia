@@ -17,7 +17,7 @@
 * [261014] 손님 스폰 간격을 랜덤으로 조절하는 SpawnDelayMin/SpawnDelayMax, bSpawnFirstCustomerImmediately 추가
 * [261019] 두 번째 손님 클래스 SecondCustomerClass와 스폰 확률 SecondCustomerSpawnChance 추가
 * [261020] 안내 위젯(BP_InteractionActionWidget)에 표시할 키 행 GuideInputAction과 문장 GuideText 추가
-* [261020] 요리 레벨 첫 방문 장사의 영업 시간/스폰 간격을 따로 정하는 FirstStartTiming(FMetropiaCookingSpawnTiming) 추가
+* [261020] 첫 영업의 영업 시간/스폰 간격을 따로 정하는 FirstStartTiming(FMetropiaCookingSpawnTiming) 추가
 * [261020] Cooking|Time의 SpawnDuration, SpawnStopRemainingSeconds를 Cooking|Spawner 카테고리로 통합, SpawnDuration을 public 영역으로 이동
 * [261020] 재료 스포너가 영업 중에만 상호작용하도록 IsRoundActive() 조회 함수 추가
 * [261021] 가게 셔터 배열(ShutterActors)과 활성/비활성 함수 추가
@@ -255,24 +255,25 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Movement")
 	TArray<TObjectPtr<ATargetPoint>> MoveStopPoints;
 
-	// 요리 레벨 첫 방문(UMetropiaGameProgressSubsystem::IsFirstCookingLevelVisit)의 장사에 적용되는 영업 시간/스폰 간격.
-	// 그 이후 방문의 장사는 아래 SpawnDuration, SpawnDelayMin/Max, bSpawnFirstCustomerImmediately를 쓴다.
+	// 방문 횟수와 관계없이 새 게임의 첫 영업에 적용되는 영업 시간/스폰 간격.
+	// 던전 복귀 전에 영업을 시작하지 않았다면 복귀 후 첫 영업에도 적용된다.
+	// 두 번째 영업부터 아래 SpawnDuration, SpawnDelayMin/Max, bSpawnFirstCustomerImmediately를 쓴다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	FMetropiaCookingSpawnTiming FirstStartTiming;
 
-	// [첫 방문 이후 장사] 영업 제한 시간(초). 첫 방문 장사는 FirstStartTiming.SpawnDuration을 쓴다.
+	// [두 번째 이후 영업] 영업 제한 시간(초). 첫 영업은 FirstStartTiming.SpawnDuration을 쓴다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
 	float SpawnDuration = 60.0f;
 
-	// [첫 방문 이후 장사] true면 영업 시작 즉시 첫 손님을 스폰하고, false면 첫 손님도 랜덤 딜레이 후에 스폰한다.
+	// [두 번째 이후 영업] true면 영업 시작 즉시 첫 손님을 스폰하고, false면 첫 손님도 랜덤 딜레이 후에 스폰한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner")
 	bool bSpawnFirstCustomerImmediately = true;
 
-	// [첫 방문 이후 장사] 손님 사이 스폰 딜레이(초)의 최솟값. 스폰 때마다 [SpawnDelayMin, SpawnDelayMax] 사이에서 랜덤으로 정한다.
+	// [두 번째 이후 영업] 손님 사이 스폰 딜레이(초)의 최솟값. 스폰 때마다 [SpawnDelayMin, SpawnDelayMax] 사이에서 랜덤으로 정한다.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
 	float SpawnDelayMin = 2.0f;
 
-	// [첫 방문 이후 장사] 손님 사이 스폰 딜레이(초)의 최댓값
+	// [두 번째 이후 영업] 손님 사이 스폰 딜레이(초)의 최댓값
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Cooking|Spawner", meta=(ClampMin="0.0", Units="s"))
 	float SpawnDelayMax = 5.0f;
 
@@ -295,7 +296,7 @@ private:
 	void SpawnNextCustomer();
 	void ScheduleNextSpawn();
 	void HandleSpawnTimeElapsed();
-	// 지금 장사에 적용할 영업 시간/스폰 간격. 요리 레벨 첫 방문이면 FirstStartTiming, 아니면(진행 정보가 없을 때 포함) 기존 필드 값이다.
+	// 아직 영업을 시작한 적이 없으면 FirstStartTiming, 아니면(진행 정보가 없을 때 포함) 기존 필드 값을 고른다.
 	FMetropiaCookingSpawnTiming GetActiveTiming() const;
 	// 현재 적용 중인 [SpawnDelayMin, SpawnDelayMax] 사이의 랜덤 스폰 딜레이(초). 0초 타이머는 등록되지 않으므로 항상 0보다 크다.
 	float GetRandomSpawnDelay() const;
@@ -391,6 +392,8 @@ private:
 	// 스폰 ==================================================================================================
 	UPROPERTY()
 	TArray<AMetropiaCookingCustomerCharacter*> SpawnedCustomers;
+	// 첫 영업 시작을 기록한 뒤에도 이번 영업의 스폰 간격은 시작 때 선택한 값을 유지한다.
+	FMetropiaCookingSpawnTiming ActiveSpawnTiming;
 	FTimerHandle SpawnDelayTimerHandle;
 	FTimerHandle SpawnEndTimer; // 스폰 종료 타이머
 	FTimerHandle SpawnStopTimer; // 신규 손님 스폰만 중단하는 타이머

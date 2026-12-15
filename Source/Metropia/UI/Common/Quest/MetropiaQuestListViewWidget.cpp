@@ -1,4 +1,6 @@
 /*
+* [261118] 목표 문구는 그대로 전달하고 소지금 표시 데이터를 별도로 전달
+* @date 2026-11-18
 * [261109] 완료 즉시 제거된 퀘스트를 OnQuestCompleted로 받아 완료 표시 유지·FadeOut 후 다음 퀘스트를 FadeIn하는 연출 큐 추가
 * @date 2026-11-09
 * [261028] Objective 뒤에 선택적 소지금 표시 및 소지금 변경 시 갱신
@@ -90,12 +92,9 @@ void UMetropiaQuestListViewWidget::FillEntryData(UMetropiaQuestEntryData* EntryD
 	EntryData->Title = Row.Title;
 	EntryData->Description = Row.Description;
 	EntryData->Objective = Row.Objective;
-	if (Row.bMoneyView)
-	{
-		EntryData->Objective = FText::Format(
-			NSLOCTEXT("MetropiaQuest", "QuestObjectiveMoney", "{0} ( {1} / {2} )"),
-			Row.Objective, CurrentMoney, Row.TargetMoney);
-	}
+	EntryData->bMoneyView = Row.bMoneyView;
+	EntryData->CurrentMoney = CurrentMoney;
+	EntryData->TargetMoney = Row.TargetMoney;
 	EntryData->CurrentCount = CurrentCount;
 	EntryData->CompleteType = Row.CompleteType;
 	EntryData->Count = Row.Count;

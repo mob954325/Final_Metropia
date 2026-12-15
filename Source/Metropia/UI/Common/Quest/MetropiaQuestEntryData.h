@@ -1,4 +1,6 @@
 /*
+* [261118] 목표 문구와 별도로 소지금 표시 여부와 금액 전달
+* @date 2026-11-18
 * [261109] FadeOut 종료를 목록 위젯에 알리는 OnFadeOutFinished 추가
 * @date 2026-11-09
 * [261006] 퀘스트 목록 ListView 아이템용 데이터 객체 추가
@@ -61,6 +63,10 @@ public:
 	// 퀘스트 목표 내용
 	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
 	FText Objective;
+
+	bool bMoneyView = false;
+	int32 CurrentMoney = 0;
+	int32 TargetMoney = 0;
 
 	// 현재 달성 카운트
 	UPROPERTY(BlueprintReadOnly, Category="MetropiaWidget|Quest|Entry")
